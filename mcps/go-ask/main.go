@@ -4,13 +4,18 @@
 // Tools:
 //
 //	sessions(agents?)      list panes that can be addressed
-//	ask(text, session_id?) paste text into a pane's input and press Enter; returns a request_id at once
+//	ask(text, session_id?, focus?)
+//	                       paste text into a pane's input and press Enter; returns a request_id at once
 //	answer(request_id?)    the reply to an ask, or the state saying why there is none yet; never waits
 //	recap(session_id?, turns?, model?)
 //	                       a recap of a Claude pane's last turns, written by a local Ollama model
+//	projects()             the projects start can open, from ~/.config/goask/config.yaml
+//	start(project?, agent?, text?, focus?)
+//	                       open a new session running an agent in a project's folder; for Claude,
+//	                       send text as ask does once Claude has loaded
 //
-// `go-ask hook` is Claude's UserPromptSubmit and Stop hook: it records each turn of the pane the
-// agent runs in to the journal answer reads.
+// `go-ask hook` is Claude's UserPromptSubmit, Stop and SessionStart hook: it records each turn of
+// the pane the agent runs in to the journal answer reads, and a ready record start waits for.
 //
 // Without flags it serves one client over stdio. With -http it serves many over Streamable HTTP
 // at /mcp; each client names its own pane in the X-Agterm-Session-Id and X-Agterm-Pane headers.
@@ -32,7 +37,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const version = "0.3.0"
+const version = "0.4.0"
 
 type server struct {
 	ctl  agtermctl

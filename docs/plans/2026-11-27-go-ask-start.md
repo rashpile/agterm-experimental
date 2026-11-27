@@ -369,14 +369,14 @@ git commit -m "feat: go-ask start tool opens an agent session in a configured pr
 **Files:**
 - Modify: `main.go` (package comment: the two tools, `SessionStart`; `version = "0.4.0"`), `README.md` (tool table rows for `projects`, `start`, `focus` on `ask`; hook line), `docs/api.md` (sections `## projects`, `## start` after `## ask`, with a `### Remote prompt` subsection and one line that the readiness wait assumes the folder is already trusted by Claude (an untrusted folder's trust dialog was not checked against `SessionStart`; the user accepted that); `focus` in `## ask`; `ready` in `### Turn journal`; `SessionStart` in `## Hook`; `prompts/` in `## State files`), `docs/usage.md` (`### Config` under Install with the spec's YAML including `prompt` and `disallowed_tools`; `SessionStart` in `### Hooks for answer`)
 
-- [ ] **Step 1: Write the docs** in the existing style of each file (short sentences, tables for arguments).
+- [x] **Step 1: Write the docs** in the existing style of each file (short sentences, tables for arguments).
 
-- [ ] **Step 2: Check**
+- [x] **Step 2: Check**
 
 Run: `go test ./... && go vet ./... && go build -o /dev/null .`
 Expected: PASS, build OK.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add main.go README.md docs/api.md docs/usage.md

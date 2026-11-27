@@ -128,20 +128,74 @@ launchctl bootout gui/$(id -u)/com.rashpile.go-ask        # stop and unload
 
 agtermctl finds the agterm socket without any env, so launchd needs none.
 
+### Config
+
+`projects` and `start` read `~/.config/goask/config.yaml`. go-ask needs no config for the other
+tools. Without the file, `projects` and `start` fail and name the path. Write it on the Mac where
+the agents run:
+
+```yaml
+default_dir: ~/workspace/repos
+default_agent: claude
+agents:                 # name -> command line agterm runs as the session's process
+  claude: claude
+  codex: codex
+prompt: |               # optional: appended to Claude's system prompt on every start
+  You are driven remotely: by another agent, or by a person by voice from a phone.
+  Do not use AskUserQuestion or any other tool that shows a menu. Ask questions as
+  plain text in your reply and stop.
+disallowed_tools: [AskUserQuestion]   # optional; this is the default; [] turns it off
+projects:
+  - name: go-ask
+    dir: ~/workspace/repos/agterm-experimental/mcps/go-ask
+  - name: other-project
+    dir: ~/workspace/repos/other-project
+    agent: codex        # optional: this project's default agent
+  - name: scratch
+    dir: ~/tmp/scratch
+    prompt: ""          # optional: this project's own prompt; "" turns it off here
+```
+
+| Key | Required | Meaning |
+|-----|----------|---------|
+| `default_dir` | yes | The folder `start` opens without a project. |
+| `default_agent` | yes | The agent `start` runs when neither the call nor the project names one. Must be in `agents`. |
+| `agents` | yes | Agent names and the command line agterm runs for each. A caller passes the name only. |
+| `prompt` | no | Text added to the system prompt of every Claude `start` opens. |
+| `disallowed_tools` | no | Tools switched off in every Claude `start` opens. Absent means `[AskUserQuestion]`, `[]` means none. |
+| `projects` | no | The projects `start` can open: `name` and `dir`, with an optional `agent` and `prompt` of their own. A project's `prompt` replaces the top-level one, and `""` turns it off for that project. |
+
+A `~` at the start of a path is the home folder. Every other path must be absolute. Project names
+match ignoring case and surrounding spaces, so two names that differ only in case are an error.
+
+go-ask reads the file on every call, so an edit applies at once, with no daemon restart. A file
+that doesn't parse or check fails both tools with the file name and the problem, and the next call
+after a fix works. go-ask checks that a project's `dir` exists only when `start` opens it, so one
+stale entry doesn't break the rest.
+
+The prompt and the tool list apply to Claude only, and only when the agent's command starts with
+the `claude` binary, `VAR=value` words aside: `claude --model opus` counts, `zsh -lc 'claude'` does
+not. A Claude opened through a wrapper gets neither, and `start` gives it no first message.
+
 ### Hooks for answer
 
-`answer` reads the replies from a journal that the target Claude writes through two hooks. Install
-them on the Mac where the agents run. The machine that only calls go-ask needs no hooks.
+`answer` reads the replies from a journal that the target Claude writes through two hooks. A third
+one, on `SessionStart`, tells `start` when a Claude it opened has loaded. Install them on the Mac
+where the agents run. The machine that only calls go-ask needs no hooks.
 
-Add `go-ask hook` to `UserPromptSubmit` and `Stop` in `~/.claude/settings.json`, with the binary's
-absolute path:
+Add `go-ask hook` to `UserPromptSubmit`, `Stop` and `SessionStart` in `~/.claude/settings.json`,
+with the binary's absolute path:
 
 ```json
 {"hooks": {
   "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "/Users/me/.local/bin/go-ask hook"}]}],
-  "Stop": [{"hooks": [{"type": "command", "command": "/Users/me/.local/bin/go-ask hook"}]}]
+  "Stop": [{"hooks": [{"type": "command", "command": "/Users/me/.local/bin/go-ask hook"}]}],
+  "SessionStart": [{"hooks": [{"type": "command", "command": "/Users/me/.local/bin/go-ask hook"}]}]
 }}
 ```
+
+Without the `SessionStart` hook `start` still opens the session, but it never sends `text`: it
+waits 30 seconds for the `ready` record and returns `status: "timeout"`.
 
 Most settings already have hooks for these events. Add each `{"hooks": [...]}` object to the
 event's existing array, beside the entries there, and keep the rest of the file as it is.
@@ -261,11 +315,40 @@ isn't pushed or merged, and what is left. It covers your last 6 prompts in that 
 name another number, at most 50. `recap` works on Claude panes only, your own pane included, since
 it types nothing.
 
+To open a new session in a project from the config, ask for it by the project's name:
+
+> what projects can you start?
+
+> start a session in go-ask and tell it to run the tests
+
+Claude calls `projects`, then `start`:
+
+```json
+{"project": "go-ask", "text": "run the tests"}
+{"project": "other-project", "agent": "claude"}
+{}
+```
+
+The last one opens the default folder with the default agent. With `text`, `start` waits until the
+new Claude has loaded, up to 30 seconds, then sends the text as `ask` does and returns its
+`request_id`, so `answer` gets the reply. Without `text` it returns as soon as the session is
+open. Other agents get the session but not the text: send it with `ask` once they are ready.
+
+A Claude that `start` opens is told it is driven remotely, by the config's `prompt`, and has
+`AskUserQuestion` switched off. It asks its questions in plain text, so its pane never turns
+`blocked` on a menu that a phone can't answer.
+
+For a caller on another machine, `start` selects the new session in agterm and `ask` brings its
+target into view, so you see on the Mac what the phone drives. A Claude in agterm, over stdio or over HTTP with its
+session header, counts as local: its `ask` and `start` leave the focus where it is. `focus: true` or
+`focus: false` in the call overrides either default.
+
 Claude asks permission for each tool the first time. To stop the prompts, add the tools to
 `permissions.allow` in `~/.claude/settings.json`:
 
 ```json
-{"permissions": {"allow": ["mcp__go-ask__sessions", "mcp__go-ask__ask", "mcp__go-ask__answer", "mcp__go-ask__recap"]}}
+{"permissions": {"allow": ["mcp__go-ask__sessions", "mcp__go-ask__ask", "mcp__go-ask__answer", "mcp__go-ask__recap",
+                           "mcp__go-ask__projects", "mcp__go-ask__start"]}}
 ```
 
 ## Things to know
@@ -285,6 +368,13 @@ Claude asks permission for each tool the first time. To stop the prompts, add th
 - go-ask won't send to your own pane, to a pane at a bare shell, or to an agent whose status is
   `blocked`, waiting for someone to answer a permission prompt or a question. Answer it in agterm,
   then ask again.
+- `start` runs only what the config lists: the caller names a project and an agent, and go-ask
+  maps them to a folder and a command. A token holder can't start anything else.
+- `start` waits for Claude's `SessionStart` hook and assumes the folder is already trusted. A
+  trust dialog in a new folder was not checked against that hook. Open a new project's folder in
+  Claude once on the Mac before you start it remotely.
+- A session `start` opened stays open when the first message wasn't sent, or when the call was
+  cancelled during the wait. Close it in agterm if you don't need it.
 - `recap` sends a digest of the transcript to Ollama at `OLLAMA_HOST`. With the default host it
   stays on this Mac.
 - A small local model writes the recap, and it can get a name wrong. Check commit and branch names
@@ -345,6 +435,16 @@ lookup with temp `~/.claude` dirs and a fake `ps`, child claudes with `CLAUDECOD
 `CLAUDE_CODE_CHILD_SESSION=1` included. One test runs the real `/bin/ps` on a helper process. Over
 HTTP they cover the targets, a `:right` split, the caller's own pane, the `turns` limits, the
 `language` default and refusals, and the errors.
+
+For `projects` and `start` they cover the config: parsing, every check and its message, `~`
+expansion, project names in another case or with spaces, the order in which the agent is picked,
+a folder that is missing or a file, and the file read again on every call. They cover the remote
+prompt file and its modes, which commands count as Claude, the shell quoting of the prompt path and
+the tool list, the `ready` record from the `SessionStart` hook, which `answer` ignores, and `start`
+with a `ready` record that comes late, comes from before the call or never comes, a foreground that
+shows up late, a `blocked` pane, a wrapped Claude, another agent, a cancelled call and the focus
+default over stdio and HTTP. For `ask` they cover the focus calls, the default by transport and by
+session header, and a failed focus after a good send.
 
 All of them run against a fake agtermctl, a temp state dir and a fake Ollama, and touch neither
 agterm, `~/.local/state` nor `~/.claude`.
