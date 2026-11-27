@@ -86,7 +86,7 @@ Reply to `initialize`:
 
 ```json
 {"protocolVersion": "2025-06-18",
- "serverInfo": {"name": "go-ask", "version": "0.5.0"},
+ "serverInfo": {"name": "go-ask", "version": "0.6.0"},
  "capabilities": {"logging": {}, "tools": {"listChanged": true}}}
 ```
 
@@ -548,6 +548,39 @@ A call before the turn started:
  "name": "agent", "sent_at": 1793987000000,
  "detail": "No turn has started for this message yet; if this persists, the go-ask hooks may not be installed for this agent, or Claude changed the text."}
 ```
+
+## focus
+
+Shows a session in agterm on the Mac, for a user who wants to look at it without the keyboard:
+Claude picks the session from `sessions` and passes its `target`. go-ask does no fuzzy matching of
+spoken names.
+
+Input:
+
+| Field | Type | Required | Meaning |
+|-------|------|----------|---------|
+| `session_id` | string | yes | A session id, a unique id prefix or an exact session name, with `:right` for the split pane, as for `ask`. `focused` is refused: that pane already has focus. |
+
+go-ask runs `agtermctl session select --target <session>`, which also switches agterm to the
+session's workspace, and then, only when the session has a right split,
+`agtermctl session focus left|right --target <session>`. agterm answers `session has no split`
+to `session focus` on a session without one, so go-ask leaves that call out there.
+
+`focus` types nothing, so none of `ask`'s refusals apply: the caller's own pane, a pane at a bare
+shell and a `blocked` agent can all be shown. Like `sessions`, it sees only agterm's frontmost
+window.
+
+Output:
+
+| Field | Always | Meaning |
+|-------|--------|---------|
+| `target` | yes | The pane that got focus, as `sessions` writes it. |
+| `name` | yes | Session name. |
+| `workspace` | yes | The workspace agterm switched to. |
+| `pane` | yes | `left` or `right`. |
+
+An empty, unknown or ambiguous `session_id` is an error before anything changes, worded as for
+`ask`. When agterm refuses, the error carries its message.
 
 ## recap
 
