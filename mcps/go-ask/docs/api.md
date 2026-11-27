@@ -86,7 +86,7 @@ Reply to `initialize`:
 
 ```json
 {"protocolVersion": "2025-06-18",
- "serverInfo": {"name": "go-ask", "version": "0.4.0"},
+ "serverInfo": {"name": "go-ask", "version": "0.5.0"},
  "capabilities": {"logging": {}, "tools": {"listChanged": true}}}
 ```
 
@@ -241,9 +241,10 @@ Output:
 
 | Field | Always | Meaning |
 |-------|--------|---------|
-| `projects` | yes | `[{name, dir, agent}, ...]` in the config's order. `dir` is absolute, with `~` expanded. `agent` is the project's own agent, else `default_agent`. |
+| `projects` | yes | `[{name, dir, agent, workspace}, ...]` in the config's order. `dir` is absolute, with `~` expanded. `agent` is the project's own agent, else `default_agent`. `workspace` is the project's own agterm workspace, else `default_workspace`. |
 | `default_dir` | yes | The folder `start` opens without a project, absolute. |
 | `default_agent` | yes | The agent `start` runs when nothing else names one. |
+| `default_workspace` | yes | The agterm workspace for a project without its own, `go-ask` unless the config says otherwise. |
 | `agents` | yes | The agent names `start` accepts, sorted. The commands stay on the Mac. |
 
 A project's `prompt` is not in the output.
@@ -253,9 +254,9 @@ Example:
 ```json
 {"jsonrpc": "2.0", "id": 8, "result": {
   "structuredContent": {"projects": [
-    {"name": "go-ask", "dir": "/Users/me/workspace/repos/agterm-experimental/mcps/go-ask", "agent": "claude"},
-    {"name": "other-project", "dir": "/Users/me/workspace/repos/other-project", "agent": "codex"}],
-    "default_dir": "/Users/me/workspace/repos", "default_agent": "claude",
+    {"name": "go-ask", "dir": "/Users/me/workspace/repos/agterm-experimental/mcps/go-ask", "agent": "claude", "workspace": "go-ask"},
+    {"name": "other-project", "dir": "/Users/me/workspace/repos/other-project", "agent": "codex", "workspace": "llms"}],
+    "default_dir": "/Users/me/workspace/repos", "default_agent": "claude", "default_workspace": "go-ask",
     "agents": ["claude", "codex"]},
   "content": [{"type": "text", "text": "{\"projects\":[...],...}"}]}}
 ```
@@ -280,9 +281,12 @@ go-ask:
 1. reads the config, resolves the folder and the agent, and checks that the folder exists and is a
    directory. Any error here comes before a session is created;
 2. adds the remote setup to a Claude command, see [Remote prompt](#remote-prompt);
-3. runs `agtermctl session new --cwd <dir> --command <command> [--name <project>]`, with
-   `--no-select` when focus is off. The session opens in the current workspace of agterm's
-   frontmost window. Without a project agterm names it after the folder;
+3. runs `agtermctl session new --cwd <dir> --command <command> [--name <project>]
+   --workspace-name <workspace> --create-workspace`, with `--no-select` when focus is off. The
+   session opens in the project's `workspace`, else `default_workspace` (`go-ask` by default), in
+   agterm's frontmost window; agterm creates the workspace when it has none of that name. With
+   focus on, agterm switches to that workspace. Without a project agterm names the session after
+   the folder;
 4. returns at once when `text` is empty or blank;
 5. returns `sent: false` with a `detail` when the agent isn't Claude: the first message works for
    Claude only for now, and the caller sends it with `ask` once the agent is ready;
@@ -325,6 +329,7 @@ Output:
 | `dir` | yes | The folder the session opened in. |
 | `project` | no | The project's name as the config writes it. Absent without `project`. |
 | `agent` | yes | The agent name that ran. |
+| `workspace` | yes | The agterm workspace the session opened in. |
 | `sent` | yes | `true` when `text` was typed into the new session. |
 | `request_id` | no | When `sent`. Pass it to `answer` to get the reply. |
 | `status` | no | Why `text` was not sent: `timeout`, `error` (reading the journal, saving the request or typing failed), or the pane's agent status such as `blocked`. |
@@ -341,7 +346,7 @@ Example:
 {"jsonrpc": "2.0", "id": 9, "result": {
   "structuredContent": {"target": "06185230-5D1E-4C2B-9E0F-3A7B8C9D0E1F", "name": "go-ask",
                         "dir": "/Users/me/workspace/repos/agterm-experimental/mcps/go-ask",
-                        "project": "go-ask", "agent": "claude", "sent": true, "request_id": "8c41d2e07fa3"},
+                        "project": "go-ask", "agent": "claude", "workspace": "go-ask", "sent": true, "request_id": "8c41d2e07fa3"},
   "content": [{"type": "text", "text": "{\"target\":\"06185230-...\",...}"}]}}
 ```
 

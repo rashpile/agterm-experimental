@@ -15,29 +15,37 @@ import (
 // every call, so an edit applies without restarting the daemon. The pointer fields tell a key
 // that is absent from one set to "" or [].
 type Config struct {
-	DefaultDir      string            `yaml:"default_dir"`
-	DefaultAgent    string            `yaml:"default_agent"`
-	Agents          map[string]string `yaml:"agents"`
-	Prompt          string            `yaml:"prompt"`
-	DisallowedTools *[]string         `yaml:"disallowed_tools"`
-	Projects        []Project         `yaml:"projects"`
+	DefaultDir   string `yaml:"default_dir"`
+	DefaultAgent string `yaml:"default_agent"`
+	// DefaultWorkspace is the agterm workspace for a project without its own; after loadConfig it
+	// is defaultWorkspace when the key is absent or blank.
+	DefaultWorkspace string            `yaml:"default_workspace"`
+	Agents           map[string]string `yaml:"agents"`
+	Prompt           string            `yaml:"prompt"`
+	DisallowedTools  *[]string         `yaml:"disallowed_tools"`
+	Projects         []Project         `yaml:"projects"`
 }
 
-// Project is one named folder start can open. After loadConfig, Dir is absolute and Agent is
-// filled with the config's default agent when the project names none.
+// Project is one named folder start can open. After loadConfig, Dir is absolute, and Agent and
+// Workspace are filled with the config's defaults when the project names none.
 type Project struct {
-	Name   string  `yaml:"name" json:"name"`
-	Dir    string  `yaml:"dir" json:"dir"`
-	Agent  string  `yaml:"agent,omitempty" json:"agent"`
-	Prompt *string `yaml:"prompt" json:"-"`
+	Name      string  `yaml:"name" json:"name"`
+	Dir       string  `yaml:"dir" json:"dir"`
+	Agent     string  `yaml:"agent,omitempty" json:"agent"`
+	Workspace string  `yaml:"workspace,omitempty" json:"workspace" jsonschema:"the agterm workspace start opens the session in"`
+	Prompt    *string `yaml:"prompt" json:"-"`
 }
 
 // launch is what start runs: the folder, the agent and its command as the config writes it,
 // and the remote prompt and disallowed tools that apply to it.
 type launch struct {
-	Project, Dir, Agent, Command, Prompt string
-	DisallowedTools                      []string
+	Project, Dir, Agent, Command, Prompt, Workspace string
+	DisallowedTools                                 []string
 }
+
+// defaultWorkspace is the agterm workspace start uses when neither the project nor
+// default_workspace names one. agterm creates it on first use.
+const defaultWorkspace = "go-ask"
 
 // defaultDisallowedTools applies when the config has no disallowed_tools key.
 var defaultDisallowedTools = []string{"AskUserQuestion"}
@@ -64,8 +72,12 @@ func loadConfig(path string) (Config, error) {
 	return c, nil
 }
 
-// check expands the dirs, validates the config and fills every project's Agent.
+// check expands the dirs, validates the config and fills every project's Agent and Workspace.
 func (c *Config) check() error {
+	c.DefaultWorkspace = strings.TrimSpace(c.DefaultWorkspace)
+	if c.DefaultWorkspace == "" {
+		c.DefaultWorkspace = defaultWorkspace
+	}
 	if c.DefaultDir == "" {
 		return errors.New("default_dir is not set")
 	}
@@ -107,6 +119,9 @@ func (c *Config) check() error {
 			return fmt.Errorf("project %q dir: %w", p.Name, err)
 		}
 		p.Dir = dir
+		if p.Workspace = strings.TrimSpace(p.Workspace); p.Workspace == "" {
+			p.Workspace = c.DefaultWorkspace
+		}
 		if p.Agent == "" {
 			p.Agent = c.DefaultAgent
 		} else if _, ok := c.Agents[p.Agent]; !ok {
@@ -141,11 +156,11 @@ func sortedKeys(m map[string]string) []string {
 	return keys
 }
 
-// resolveStart picks the folder, agent, prompt and disallowed tools for a start call. project
+// resolveStart picks the folder, agent, workspace, prompt and disallowed tools for a start call. project
 // matches a configured name after trimming spaces, ignoring case; "" means the default folder.
 // agent matches an agent name exactly; "" falls back to the project's agent, then the default.
 func (c Config) resolveStart(project, agent string) (launch, error) {
-	l := launch{Dir: c.DefaultDir, Agent: c.DefaultAgent, Prompt: c.Prompt}
+	l := launch{Dir: c.DefaultDir, Agent: c.DefaultAgent, Prompt: c.Prompt, Workspace: c.DefaultWorkspace}
 	if want := strings.TrimSpace(project); want != "" {
 		p, ok := c.findProject(want)
 		if !ok {
@@ -156,7 +171,7 @@ func (c Config) resolveStart(project, agent string) (launch, error) {
 			sort.Strings(names)
 			return launch{}, fmt.Errorf("unknown project %q; projects: %s", project, strings.Join(names, ", "))
 		}
-		l.Project, l.Dir, l.Agent = p.Name, p.Dir, p.Agent
+		l.Project, l.Dir, l.Agent, l.Workspace = p.Name, p.Dir, p.Agent, p.Workspace
 		if p.Prompt != nil {
 			l.Prompt = *p.Prompt
 		}

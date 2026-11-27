@@ -137,6 +137,7 @@ the agents run:
 ```yaml
 default_dir: ~/workspace/repos
 default_agent: claude
+default_workspace: go-ask # optional; this is the default
 agents:                 # name -> command line agterm runs as the session's process
   claude: claude
   codex: codex
@@ -151,6 +152,7 @@ projects:
   - name: other-project
     dir: ~/workspace/repos/other-project
     agent: codex        # optional: this project's default agent
+    workspace: llms     # optional: the agterm workspace start opens it in
   - name: scratch
     dir: ~/tmp/scratch
     prompt: ""          # optional: this project's own prompt; "" turns it off here
@@ -160,10 +162,11 @@ projects:
 |-----|----------|---------|
 | `default_dir` | yes | The folder `start` opens without a project. |
 | `default_agent` | yes | The agent `start` runs when neither the call nor the project names one. Must be in `agents`. |
+| `default_workspace` | no | The agterm workspace `start` opens a session in when the project names none, or without a project. Absent or blank means `go-ask`. |
 | `agents` | yes | Agent names and the command line agterm runs for each. A caller passes the name only. |
 | `prompt` | no | Text added to the system prompt of every Claude `start` opens. |
 | `disallowed_tools` | no | Tools switched off in every Claude `start` opens. Absent means `[AskUserQuestion]`, `[]` means none. |
-| `projects` | no | The projects `start` can open: `name` and `dir`, with an optional `agent` and `prompt` of their own. A project's `prompt` replaces the top-level one, and `""` turns it off for that project. |
+| `projects` | no | The projects `start` can open: `name` and `dir`, with an optional `agent`, `workspace` and `prompt` of their own. A project's `workspace` is the agterm workspace its sessions open in; agterm creates it the first time. A project's `prompt` replaces the top-level one, and `""` turns it off for that project. |
 
 A `~` at the start of a path is the home folder. Every other path must be absolute. Project names
 match ignoring case and surrounding spaces, so two names that differ only in case are an error.

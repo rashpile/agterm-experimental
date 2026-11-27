@@ -37,7 +37,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const version = "0.4.0"
+const version = "0.5.0"
 
 type server struct {
 	ctl  agtermctl
@@ -296,12 +296,13 @@ func newMCPServer(s *server) *mcp.Server {
 	}, s.recap)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "projects",
-		Description: "List the projects start can open, from the go-ask config on this Mac: name, folder and default agent, " +
-			"plus the default folder, the default agent and the agent names start accepts. Reads only.",
+		Description: "List the projects start can open, from the go-ask config on this Mac: name, folder, default agent and agterm workspace, " +
+			"plus the default folder, the default agent, the default workspace and the agent names start accepts. Reads only.",
 	}, s.projects)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "start",
-		Description: "Open a new agterm session running an agent in a project's folder from the go-ask config (see projects); " +
+		Description: "Open a new agterm session running an agent in a project's folder from the go-ask config (see projects), " +
+			"in the project's agterm workspace (the config's default workspace, go-ask unless set, when it names none; created when missing); " +
 			"without project, in the config's default folder. agent picks one of the config's agents; default: the project's, " +
 			"then the config's. With text, waits up to 30 s for Claude to load and sends text as ask does, returning its " +
 			"request_id for answer; other agents get the session but not the text. focus selects the new session in agterm; " +

@@ -462,18 +462,22 @@ func (a agtermctl) send(ctx context.Context, p Pane, text string) error {
 }
 
 // newSessionOpts is what newSession opens: a session in Cwd running Command (through a shell),
-// named Name ("" leaves the name to agterm), selected unless Select is false.
+// named Name ("" leaves the name to agterm), in the workspace named Workspace (created when
+// missing; "" means the current one), selected unless Select is false.
 type newSessionOpts struct {
-	Cwd, Command, Name string
-	Select             bool
+	Cwd, Command, Name, Workspace string
+	Select                        bool
 }
 
-// newSession opens a session in the current workspace of agterm's frontmost window and returns
-// its id. agterm answers with the id only; the new pane's id is in the tree.
+// newSession opens a session in agterm's frontmost window and returns its id. agterm answers
+// with the id only; the new pane's id is in the tree.
 func (a agtermctl) newSession(ctx context.Context, o newSessionOpts) (string, error) {
 	args := []string{"session", "new", "--cwd", o.Cwd, "--command", o.Command}
 	if o.Name != "" {
 		args = append(args, "--name", o.Name)
+	}
+	if o.Workspace != "" {
+		args = append(args, "--workspace-name", o.Workspace, "--create-workspace")
 	}
 	if !o.Select {
 		args = append(args, "--no-select")
