@@ -13,6 +13,7 @@
 //	start(project?, agent?, text?, focus?)
 //	                       open a new session running an agent in a project's folder; for Claude,
 //	                       send text as ask does once Claude has loaded
+//	focus(session_id)      show a session in agterm: select it, and focus its pane when it is split
 //
 // `go-ask hook` is Claude's UserPromptSubmit, Stop and SessionStart hook: it records each turn of
 // the pane the agent runs in to the journal answer reads, and a ready record start waits for.
@@ -37,7 +38,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const version = "0.5.0"
+const version = "0.6.0"
 
 type server struct {
 	ctl  agtermctl
@@ -309,6 +310,13 @@ func newMCPServer(s *server) *mcp.Server {
 			"default true for a remote client (HTTP without an agterm session header), false for local ones. " +
 			"Never takes a path or a command.",
 	}, s.start)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "focus",
+		Description: "Show an agterm session on the Mac: select it (agterm switches to its workspace) and, for a split session, " +
+			"focus the named pane. Types nothing, so any pane works, the caller's own, a bare shell or a blocked agent included. " +
+			"session_id as for ask: a session id, a unique id prefix or an exact session name, :right for the split pane; " +
+			"get it from sessions. Moves focus only; reads nothing else.",
+	}, s.focus)
 	return srv
 }
 

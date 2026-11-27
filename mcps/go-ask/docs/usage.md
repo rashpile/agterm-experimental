@@ -298,6 +298,14 @@ Send the same text twice, and `answer` for the first message follows the newer o
 `answer` supports Claude only for now. For Pi, codex and the other agents it returns
 `unsupported`, and you read the reply in their session.
 
+To look at a session on the Mac without the keyboard, say which one, in any words:
+
+> show me the kobo session
+
+Claude calls `sessions`, picks the pane you mean from its name, workspace and folder, and passes
+its `target` to `focus`. agterm switches to that session's workspace and selects it. `focus` types
+nothing, so it also shows an agent waiting on a permission prompt.
+
 To catch up on another session without opening it, ask for a recap:
 
 > what has sh:kobo been doing?
@@ -351,7 +359,7 @@ Claude asks permission for each tool the first time. To stop the prompts, add th
 
 ```json
 {"permissions": {"allow": ["mcp__go-ask__sessions", "mcp__go-ask__ask", "mcp__go-ask__answer", "mcp__go-ask__recap",
-                           "mcp__go-ask__projects", "mcp__go-ask__start"]}}
+                           "mcp__go-ask__projects", "mcp__go-ask__start", "mcp__go-ask__focus"]}}
 ```
 
 ## Things to know
