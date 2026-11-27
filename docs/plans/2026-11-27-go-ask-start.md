@@ -95,7 +95,7 @@ id=$(agtermctl session new --cwd "$PWD" --no-select --json \
   - `type launch struct { Project, Dir, Agent, Command, Prompt string; DisallowedTools []string }` — `Command` is `Agents[Agent]` as written; Task 6 appends the remote flags.
   - `func (c Config) resolveStart(project, agent string) (launch, error)` — picks the folder, the agent, the prompt and the tool list; checks the folder is a directory.
 
-- [ ] **Step 1: Write the failing tests in `config_test.go`**
+- [x] **Step 1: Write the failing tests in `config_test.go`**
 
 - `TestLoadConfig`: a file with the spec's example YAML (`~/x` dirs, one project with `agent: codex`) loads; `DefaultDir` and every `Dir` start with the test's `HOME` (set via `t.Setenv("HOME", tmp)`), the project without `agent` has `Agent == "claude"`.
 - `TestLoadConfigErrors`, table, each `err` contains the given substring:
@@ -115,21 +115,21 @@ id=$(agtermctl session new --cwd "$PWD" --no-select --json \
 - `TestResolveStartDir`: empty project → `DefaultDir`, `Project == ""`; project whose dir is missing → error with the dir; project whose dir is a regular file → error with `"not a directory"`.
 - `TestResolvePromptAndTools`, table: top-level `prompt: "P"`, project without the key → `Prompt == "P"`; project `prompt: "Q"` → `"Q"`; project `prompt: ""` → `""`; no project → `"P"`; no `disallowed_tools` key → `[]string{"AskUserQuestion"}`; `disallowed_tools: []` → empty; `disallowed_tools: [AskUserQuestion, ExitPlanMode]` → both, in order.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `go test -run 'TestLoadConfig|TestResolve' ./...`
 Expected: FAIL, undefined `loadConfig`.
 
-- [ ] **Step 3: Implement `config.go`**
+- [x] **Step 3: Implement `config.go`**
 
 Project names match after `strings.TrimSpace` with `strings.EqualFold`; duplicates are checked the same way. Agent names match exactly. Errors listing names list them sorted, comma-separated. Wrap YAML errors as `fmt.Errorf("%s: %w", path, err)` so yaml.v3's `line N` stays in the message.
 
-- [ ] **Step 4: Run them to see them pass**
+- [x] **Step 4: Run them to see them pass**
 
 Run: `go test -run 'TestLoadConfig|TestResolve' ./... && go vet ./...`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add go.mod go.sum config.go config_test.go
