@@ -26,14 +26,29 @@ func fakeAgtermctl(t *testing.T) agtermctl {
 // script has received so far.
 func fakeAgtermctlTree(t *testing.T, tree string) (ctl agtermctl, calls func() string) {
 	t.Helper()
+	ctl, calls, _ = fakeAgtermctlTrees(t, tree)
+	return ctl, calls
+}
+
+// fakeAgtermctlTrees is fakeAgtermctlTree whose tree the test can change mid-call: the script
+// reads the tree file on every `tree` call, and setTree rewrites it. `session new` answers with
+// the id NEW00000-0000.
+func fakeAgtermctlTrees(t *testing.T, tree string) (ctl agtermctl, calls func() string, setTree func(string)) {
+	t.Helper()
 	dir := t.TempDir()
 	treeFile := filepath.Join(dir, "tree.json")
 	logFile := filepath.Join(dir, "calls.log")
-	if err := os.WriteFile(treeFile, []byte(`{"result":{"tree":`+tree+`}}`), 0o600); err != nil {
-		t.Fatal(err)
+	setTree = func(tree string) {
+		// Atomic, so a `tree` call never reads a half-written file.
+		if err := writeFileAtomic(treeFile, []byte(`{"result":{"tree":`+tree+`}}`)); err != nil {
+			t.Error(err)
+		}
 	}
+	setTree(tree)
 	script := "#!/bin/sh\necho \"$*\" >> '" + logFile + "'\n" +
-		"case \"$1\" in tree) cat '" + treeFile + "' ;; *) echo '{\"ok\":true,\"result\":{}}' ;; esac\n"
+		"case \"$1 $2\" in tree*) cat '" + treeFile + "' ;;\n" +
+		"'session new') echo '{\"ok\":true,\"result\":{\"id\":\"NEW00000-0000\"}}' ;;\n" +
+		"*) echo '{\"ok\":true,\"result\":{}}' ;; esac\n"
 	bin := filepath.Join(dir, "agtermctl")
 	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
@@ -41,7 +56,7 @@ func fakeAgtermctlTree(t *testing.T, tree string) (ctl agtermctl, calls func() s
 	return agtermctl{bin: bin}, func() string {
 		b, _ := os.ReadFile(logFile)
 		return string(b)
-	}
+	}, setTree
 }
 
 type headerRT struct {

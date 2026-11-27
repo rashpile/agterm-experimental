@@ -47,6 +47,8 @@ type server struct {
 	// ask and start focus their target by default for it.
 	remote bool
 
+	readyTimeout time.Duration // how long start waits for Claude to load; 0 means defaultReadyTimeout
+
 	mu            sync.Mutex
 	lastRequestID string // the request_id this MCP session's last ask returned
 }
@@ -292,6 +294,15 @@ func newMCPServer(s *server) *mcp.Server {
 		Description: "List the projects start can open, from the go-ask config on this Mac: name, folder and default agent, " +
 			"plus the default folder, the default agent and the agent names start accepts. Reads only.",
 	}, s.projects)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "start",
+		Description: "Open a new agterm session running an agent in a project's folder from the go-ask config (see projects); " +
+			"without project, in the config's default folder. agent picks one of the config's agents; default: the project's, " +
+			"then the config's. With text, waits up to 30 s for Claude to load and sends text as ask does, returning its " +
+			"request_id for answer; other agents get the session but not the text. focus selects the new session in agterm; " +
+			"default true for a remote client (HTTP without an agterm session header), false for local ones. " +
+			"Never takes a path or a command.",
+	}, s.start)
 	return srv
 }
 

@@ -409,6 +409,36 @@ func (a agtermctl) send(ctx context.Context, p Pane, text string) error {
 	return err
 }
 
+// newSessionOpts is what newSession opens: a session in Cwd running Command (through a shell),
+// named Name ("" leaves the name to agterm), selected unless Select is false.
+type newSessionOpts struct {
+	Cwd, Command, Name string
+	Select             bool
+}
+
+// newSession opens a session in the current workspace of agterm's frontmost window and returns
+// its id. agterm answers with the id only; the new pane's id is in the tree.
+func (a agtermctl) newSession(ctx context.Context, o newSessionOpts) (string, error) {
+	args := []string{"session", "new", "--cwd", o.Cwd, "--command", o.Command}
+	if o.Name != "" {
+		args = append(args, "--name", o.Name)
+	}
+	if !o.Select {
+		args = append(args, "--no-select")
+	}
+	res, err := a.run(ctx, nil, args...)
+	if err != nil {
+		return "", err
+	}
+	var r struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(res, &r); err != nil || r.ID == "" {
+		return "", fmt.Errorf("agtermctl session new: no session id in %s", res)
+	}
+	return r.ID, nil
+}
+
 // focus brings p into view: it selects p's session, which also switches agterm to that
 // session's workspace, then, when the session has a right split, moves keyboard focus to p's
 // side. agterm answers "session has no split" to session focus on a session without one.

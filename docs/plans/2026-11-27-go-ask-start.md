@@ -321,11 +321,11 @@ git commit -m "feat: go-ask builds the Claude command with the remote prompt and
 
 Flow: `resolveStart` → `remoteCommand(launch, s.dir)` → `since := time.Now().UnixMilli()` → `newSession` (`Command`: the remote command, `Name: launch.Project`, `Select: focusOn(in.Focus)`) → not Claude and the launch had a prompt or tools: detail "the remote prompt and disallowed tools apply to Claude only; this agent got neither" → no text (after `TrimSpace`): return → not Claude: `sent:false`, detail (joined to any above) "the first message works for Claude only for now; send it with ask once the agent is ready" → `waitReady` → a stage timed out: `sent:false`, `status:"timeout"`, detail naming the stage (for `no ready`: "no ready signal from Claude in 30s: is go-ask hook installed for SessionStart, or is a trust dialog open?") → `checkSendable` fails (here only `blocked` can): `sent:false`, `status` = the pane's status, detail = the error text; this check repeats the one inside `sendRequest` on purpose, so `start` reports a status instead of an error (say so in a comment) → `sendRequest` → `sent:true`, `request_id` (the saved request's `Agent` is `claude`, so `answer` works). `Name` in the result: `launch.Project`, else `filepath.Base(launch.Dir)` (agterm's own default). On cancel, `log.Printf` the created session id before returning the error. `start` itself never focuses after creation: `session new` without `--no-select` already did.
 
-- [ ] **Step 1: Extend the fake**
+- [x] **Step 1: Extend the fake**
 
 `fakeAgtermctlTree` answers `session new` with `{"ok":true,"result":{"id":"NEW00000-0000"}}`; other calls unchanged. The script already `cat`s the tree file on every `tree` call; add `fakeAgtermctlTrees(t, tree) (ctl agtermctl, calls func() string, setTree func(string))` that rewrites it, so a test can change the tree mid-call. Add `startTreeJSON` with a session `NEW00000-0000`, `foreground: ["claude"]`, left surface `paneID: "NEWPANE-1"`, plus a blocked variant and a variant with empty foreground.
 
-- [ ] **Step 2: Write the failing tests in `start_test.go`**
+- [x] **Step 2: Write the failing tests in `start_test.go`**
 
 Each writes a config via `t.TempDir()` with projects `go-ask` (claude) and `pk` (agent codex), sets `readyTimeout: 500 * time.Millisecond`.
 - `TestStartNoText`: config without `prompt`, `disallowed_tools: []`, `{project:"go-ask"}` over stdio → `calls()` has `session new --cwd <dir> --command claude --name go-ask --no-select`; out `Sent == false`, `Detail == ""`, `Target == "NEW00000-0000"`, `Agent == "claude"`.
@@ -341,21 +341,21 @@ Each writes a config via `t.TempDir()` with projects `go-ask` (claude) and `pk` 
 - `TestStartContextCancel`: cancel the context 100 ms in, `readyTimeout` 5 s → returns within 1 s with `context.Canceled`.
 - `TestStartErrors`: unknown project → error listing `go-ask, pk`, and `calls()` has no `session new`; missing config → error with the path.
 
-- [ ] **Step 3: Run them to see them fail**
+- [x] **Step 3: Run them to see them fail**
 
 Run: `go test -run TestStart ./...`
 Expected: FAIL, undefined `startIn`.
 
-- [ ] **Step 4: Implement and register**
+- [x] **Step 4: Implement and register**
 
 Description: "Open a new agterm session running an agent in a project's folder from the go-ask config (see projects); without project, in the config's default folder. agent picks one of the config's agents; default: the project's, then the config's. With text, waits up to 30 s for Claude to load and sends text as ask does, returning its request_id for answer; other agents get the session but not the text. focus selects the new session in agterm; default true for a remote client (HTTP without an agterm session header), false for local ones. Never takes a path or a command."
 
-- [ ] **Step 5: Run all tests**
+- [x] **Step 5: Run all tests**
 
 Run: `go test ./... && go vet ./...`
 Expected: PASS.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add start.go start_test.go agterm.go main.go http_test.go
