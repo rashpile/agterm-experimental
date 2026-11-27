@@ -189,26 +189,26 @@ git commit -m "feat: go-ask projects tool"
 **Interfaces:**
 - Produces: a journal record `{"event":"ready","t":<ms>,"session":"<claude session id>"}` in `journalPath(dir, AGTERM_PANE_ID)` for every `SessionStart`; `requestState` drops `ready` records before anything else.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 - `hook_test.go` `TestHookSessionStart`: input `{"hook_event_name":"SessionStart","session_id":"S1","source":"startup"}` with `hookEnv(hookPaneID)` and `fixedNow(1000)` → `readTurns` gives exactly `[]turnRecord{{Event:"ready", T:1000, Session:"S1"}}`; stdout untouched, exit 0.
 - `answer_test.go` `TestRequestStateIgnoresReady`: take one existing done case and one pending case from `TestRequestStateTable`, insert `ready` records (empty `prompt_id`) before, between and after the prompt/stop records (with `T` inside the window) → the same `requestResult` as without them, including a done case that is `Final` (without the filter, `sessionQueue` would see the empty `prompt_id` and drop `Final`).
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `go test -run 'TestHookSessionStart|TestRequestStateIgnoresReady' ./...`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `case "SessionStart": rec.Event = "ready"`. In `requestState`, filter `recs` to `prompt`/`stop` at the top, after the `Final` and agent checks.
 
-- [ ] **Step 4: Run all tests**
+- [x] **Step 4: Run all tests**
 
 Run: `go test ./... && go vet ./...`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add hook.go hook_test.go turns.go answer.go answer_test.go

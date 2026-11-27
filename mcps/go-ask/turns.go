@@ -76,12 +76,13 @@ func promptHash(s string) string {
 
 // --- journal --------------------------------------------------------------------
 
-// turnRecord is one line of a pane's journal: a prompt (with the prompt's hash) or a stop
-// (with the turn's final text). Reply is a pointer so an empty reply is written as "".
+// turnRecord is one line of a pane's journal: a prompt (with the prompt's hash), a stop
+// (with the turn's final text) or a ready record (Claude's SessionStart, no prompt_id). Reply is
+// a pointer so an empty reply is written as "".
 // PromptID is Claude's prompt_id: a message queued while a turn runs gets the running turn's id,
 // and so does every Stop of that turn.
 type turnRecord struct {
-	Event          string  `json:"event"` // prompt | stop
+	Event          string  `json:"event"` // prompt | stop | ready
 	T              int64   `json:"t"`     // Unix milliseconds
 	Session        string  `json:"session"`
 	PromptID       string  `json:"prompt_id,omitempty"`

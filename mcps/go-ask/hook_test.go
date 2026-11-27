@@ -81,6 +81,22 @@ func TestHookStopWithoutMessage(t *testing.T) {
 	}
 }
 
+func TestHookSessionStart(t *testing.T) {
+	dir := t.TempDir()
+	stderr := runHook(t, dir, hookPaneID, `{"hook_event_name":"SessionStart","session_id":"S1","source":"startup"}`, 1000)
+	if stderr != "" {
+		t.Errorf("stderr: %q", stderr)
+	}
+	got, err := readTurns(journalPath(dir, hookPaneID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []turnRecord{{Event: "ready", T: 1000, Session: "S1"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("journal\n got %+v\nwant %+v", got, want)
+	}
+}
+
 func TestHookSanitizesPaneID(t *testing.T) {
 	dir := t.TempDir()
 	runHook(t, dir, "AB:12/../x", `{"hook_event_name":"UserPromptSubmit","session_id":"s","prompt":"hi"}`, 1)
