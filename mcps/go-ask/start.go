@@ -26,7 +26,7 @@ type startOut struct {
 	Agent     string `json:"agent"`
 	Sent      bool   `json:"sent" jsonschema:"true when text was typed into the new session"`
 	RequestID string `json:"request_id,omitempty" jsonschema:"pass to answer to get the reply to text"`
-	Status    string `json:"status,omitempty" jsonschema:"why text was not sent: timeout, or the pane's agent status such as blocked"`
+	Status    string `json:"status,omitempty" jsonschema:"why text was not sent: timeout, error (the journal read or the send failed), or the pane's agent status such as blocked"`
 	Detail    string `json:"detail,omitempty" jsonschema:"what was not done and why"`
 }
 
@@ -113,7 +113,12 @@ func (s *server) start(ctx context.Context, _ *mcp.CallToolRequest, in startIn) 
 	p, stage, err := s.waitReady(ctx, id, since)
 	if err != nil {
 		log.Printf("start: session %s stays open: %v", id, err)
-		return nil, startOut{}, err
+		if ctx.Err() != nil {
+			return nil, startOut{}, ctx.Err()
+		}
+		out.Status = "error"
+		details = append(details, "The session is open, but waiting for Claude failed: "+err.Error()+". Nothing was sent.")
+		return finish()
 	}
 	wait := s.readyWait()
 	switch stage {
@@ -146,6 +151,7 @@ func (s *server) start(ctx context.Context, _ *mcp.CallToolRequest, in startIn) 
 			log.Printf("start: session %s stays open: %v", id, ctx.Err())
 			return nil, startOut{}, ctx.Err()
 		}
+		out.Status = "error"
 		details = append(details, "The session is open, but sending the first message failed: "+err.Error())
 		return finish()
 	}
@@ -158,7 +164,8 @@ func (s *server) start(ctx context.Context, _ *mcp.CallToolRequest, in startIn) 
 // in the tree; (2) a ready record at or after since in that pane's journal; (3) the tree shows
 // claude in that pane's foreground, or the pane is blocked. Claude's foreground can show up
 // about a second after its SessionStart hook ran. It returns the last pane read and "" when
-// stage 3 passed, else the stage that timed out; the context's error when it is cancelled.
+// stage 3 passed, else the stage that timed out. The error is the context's when it is
+// cancelled, or a turn journal that exists but cannot be read.
 func (s *server) waitReady(ctx context.Context, sessionID string, since int64) (Pane, string, error) {
 	deadline := time.Now().Add(s.readyWait())
 	// next waits one poll and reports false once the deadline has passed.

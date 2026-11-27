@@ -14,16 +14,23 @@ import (
 
 func TestIsClaudeCommand(t *testing.T) {
 	cases := map[string]bool{
-		"claude":                        true,
-		"claude --model opus":           true,
-		"/opt/homebrew/bin/claude":      true,
-		"FOO=1 claude":                  true,
-		"FOO=1 claude --model opus":     true,
-		"zsh -lc 'claude --model opus'": false,
-		"codex":                         false,
-		"pi":                            false,
-		"node claude-wrapper":           false,
-		"":                              false,
+		"claude":                    true,
+		"claude --model opus":       true,
+		"/opt/homebrew/bin/claude":  true,
+		"FOO=1 claude":              true,
+		"FOO=1 claude --model opus": true,
+		"CLAUDE_CONFIG_DIR='/Users/me/Claude Work' claude": true,
+		`CLAUDE_CONFIG_DIR="/Users/me/Claude Work" claude`: true,
+		`A="x \" y" B='p q'r claude --model opus`:          true,
+		`A=x\ y claude`: true,
+		"CLAUDE_CONFIG_DIR='/a b' zsh -lc claude": false,
+		"CLAUDE_CONFIG_DIR='/a b claude":          false,
+		"--x=1 claude":                            false,
+		"zsh -lc 'claude --model opus'":           false,
+		"codex":                                   false,
+		"pi":                                      false,
+		"node claude-wrapper":                     false,
+		"":                                        false,
 	}
 	for cmd, want := range cases {
 		if got := isClaudeCommand(cmd); got != want {

@@ -13,16 +13,11 @@ import (
 )
 
 // isClaudeCommand reports whether an agent command runs Claude Code directly: its first word,
-// after leading VAR=value words, has basename "claude". A wrapper such as `zsh -lc 'claude'`
+// after leading VAR=value words (quoted values included), has basename "claude". A wrapper such as `zsh -lc 'claude'`
 // is not Claude: go-ask cannot add flags to the command inside it.
 func isClaudeCommand(cmd string) bool {
-	for _, w := range strings.Fields(cmd) {
-		if strings.Contains(w, "=") {
-			continue
-		}
-		return filepath.Base(w) == "claude"
-	}
-	return false
+	words := strings.Fields(skipAssignments(cmd))
+	return len(words) > 0 && filepath.Base(words[0]) == "claude"
 }
 
 // writePromptFile stores the remote prompt as <stateDir>/prompts/<sha256 hex>.md (dir 0700,

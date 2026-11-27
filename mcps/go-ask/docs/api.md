@@ -302,8 +302,10 @@ The wait has one deadline of 30 seconds for three stages, each polled every 200 
 The text goes out as soon as stage 3 passes, with no extra delay: a paste sent right after
 `SessionStart` arrives whole. A stage that times out types nothing and gives `status: "timeout"`
 with a `detail` that names it: `no pane`, `no ready` or `no agent`. A pane that is `blocked` gets
-nothing either, and `status` is `blocked`. In both cases `start` still succeeds, since the session
-exists and the caller needs its `target`. go-ask leaves the session open.
+nothing either, and `status` is `blocked`. When the pane's journal exists but can't be read, or
+saving the request or typing the text fails, `status` is `error` and the `detail` quotes the
+error. In all these cases `start` still succeeds, since the session exists and the caller needs its
+`target`. go-ask leaves the session open.
 
 The readiness wait assumes the folder is already trusted by Claude. A new folder's trust dialog
 was not checked against `SessionStart`, since every folder on the Mac it was tested on was trusted.
@@ -325,7 +327,7 @@ Output:
 | `agent` | yes | The agent name that ran. |
 | `sent` | yes | `true` when `text` was typed into the new session. |
 | `request_id` | no | When `sent`. Pass it to `answer` to get the reply. |
-| `status` | no | Why `text` was not sent: `timeout`, or the pane's agent status such as `blocked`. |
+| `status` | no | Why `text` was not sent: `timeout`, `error` (reading the journal, saving the request or typing failed), or the pane's agent status such as `blocked`. |
 | `detail` | no | What was not done and why, in one or more sentences. |
 
 Example:
@@ -360,7 +362,9 @@ agterm runs `--command` through a shell, so go-ask shell-quotes both values. A p
 space and a tool list with odd characters each arrive as one word.
 
 A command is Claude when its first word, after leading `VAR=value` words, has the base name
-`claude`: `claude`, `/opt/homebrew/bin/claude` and `FOO=1 claude --model opus` all count. A
+`claude`: `claude`, `/opt/homebrew/bin/claude`, `FOO=1 claude --model opus` and
+`CLAUDE_CONFIG_DIR='/Users/me/Claude Work' claude` all count. A value may be single- or
+double-quoted. A
 wrapper such as `zsh -lc 'claude'` doesn't, since go-ask can't add flags inside it. Such a command
 runs as it is, gets no first message, and `detail` says agent commands must start with the binary.
 Any other agent runs its command unchanged too, and when the config has a prompt or a tool list,

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -202,12 +203,63 @@ func agentName(argv []string) string {
 	return ""
 }
 
+// skipAssignments returns cmd after its leading NAME=value words. A value may hold POSIX
+// single- or double-quoted parts and backslash escapes, so CLAUDE_CONFIG_DIR='/a b' is one
+// word. A value with an unclosed quote ends the scan there.
+func skipAssignments(cmd string) string {
+	rest := strings.TrimLeft(cmd, " \t\n")
+	for {
+		m := assignmentName.FindString(rest)
+		if m == "" {
+			return rest
+		}
+		end, ok := shellWordEnd(rest, len(m))
+		if !ok {
+			return rest
+		}
+		rest = strings.TrimLeft(rest[end:], " \t\n")
+	}
+}
+
+var assignmentName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
+// shellWordEnd returns the index in s of the first unquoted blank at or after i, or len(s);
+// ok is false when a quote is not closed.
+func shellWordEnd(s string, i int) (int, bool) {
+	for i < len(s) {
+		switch s[i] {
+		case ' ', '\t', '\n':
+			return i, true
+		case '\\':
+			i += 2
+		case '\'':
+			j := strings.IndexByte(s[i+1:], '\'')
+			if j < 0 {
+				return 0, false
+			}
+			i += j + 2
+		case '"':
+			i++
+			for i < len(s) && s[i] != '"' {
+				if s[i] == '\\' {
+					i++
+				}
+				i++
+			}
+			if i >= len(s) {
+				return 0, false
+			}
+			i++
+		default:
+			i++
+		}
+	}
+	return len(s), true
+}
+
 // commandWords splits a shell command string and drops leading VAR=value assignments.
 func commandWords(cmd string) []string {
-	words := strings.Fields(cmd)
-	for len(words) > 0 && strings.Contains(words[0], "=") {
-		words = words[1:]
-	}
+	words := strings.Fields(skipAssignments(cmd))
 	for i, w := range words {
 		words[i] = strings.Trim(w, `'"`)
 	}

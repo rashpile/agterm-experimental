@@ -192,11 +192,21 @@ func TestStartDefaultDir(t *testing.T) {
 func TestStartSendsAfterReady(t *testing.T) {
 	e := newStartEnv(t, startTreeJSON, "")
 	e.s.readyTimeout = 3 * time.Second
+	// The ready record goes in once session new ran, so its time is after start's since. The
+	// goroutine reports with t.Error: t.Fatal must not run outside the test's goroutine.
+	done := make(chan struct{})
 	go func() {
-		time.Sleep(100 * time.Millisecond)
-		e.ready(t, time.Now().UnixMilli())
+		defer close(done)
+		for !strings.Contains(e.calls(), "session new") {
+			time.Sleep(10 * time.Millisecond)
+		}
+		rec := turnRecord{Event: "ready", T: time.Now().UnixMilli(), Session: mainSID}
+		if err := appendTurn(journalPath(e.dir, "NEWPANE-1"), rec); err != nil {
+			t.Error(err)
+		}
 	}()
 	_, out, err := e.s.start(context.Background(), nil, startIn{Project: "go-ask", Text: "hello"})
+	<-done
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,6 +290,93 @@ func TestStartNotSendable(t *testing.T) {
 		}
 		if strings.Contains(e.calls(), "session type") {
 			t.Errorf("typed into a bare shell:\n%s", e.calls())
+		}
+	})
+}
+
+// TestStartJournal: a journal that is missing or holds no ready record times out; one that
+// cannot be read gives status error. Either way the session stays a result with its target.
+func TestStartJournal(t *testing.T) {
+	for _, c := range []struct {
+		name, status, detail string
+		setup                func(t *testing.T, e *startEnv)
+	}{
+		{"absent", "timeout", "No ready signal", func(*testing.T, *startEnv) {}},
+		{"malformed", "timeout", "No ready signal", func(t *testing.T, e *startEnv) {
+			path := journalPath(e.dir, "NEWPANE-1")
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("not json\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"a directory", "error", "read the turn journal of NEW00000-0000", func(t *testing.T, e *startEnv) {
+			if err := os.MkdirAll(journalPath(e.dir, "NEWPANE-1"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"state dir is a file", "error", "read the turn journal of NEW00000-0000", func(t *testing.T, e *startEnv) {
+			file := filepath.Join(t.TempDir(), "state")
+			if err := os.WriteFile(file, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			e.s.dir = file
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newStartEnv(t, startTreeJSON, "")
+			c.setup(t, &e)
+			_, out, err := e.s.start(context.Background(), nil, startIn{Project: "go-ask", Text: "hi"})
+			if err != nil {
+				t.Fatalf("start returned an error, want a result: %v", err)
+			}
+			if out.Target != "NEW00000-0000" || out.Sent || out.Status != c.status || !strings.Contains(out.Detail, c.detail) {
+				t.Errorf("start = %+v, want status %s with %q", out, c.status, c.detail)
+			}
+			if strings.Contains(e.calls(), "session type") {
+				t.Errorf("typed without a ready record:\n%s", e.calls())
+			}
+		})
+	}
+}
+
+// TestStartSendFails: a save or send failure after the session opened is status error, not a
+// tool error.
+func TestStartSendFails(t *testing.T) {
+	t.Run("session type fails", func(t *testing.T) {
+		e := newStartEnv(t, startTreeJSON, "")
+		e.ready(t, time.Now().Add(time.Second).UnixMilli())
+		wrapper := filepath.Join(t.TempDir(), "agtermctl")
+		script := "#!/bin/sh\ncase \"$1 $2\" in 'session type') echo 'no such session' >&2; exit 1 ;; esac\nexec '" + e.s.ctl.bin + "' \"$@\"\n"
+		if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		e.s.ctl.bin = wrapper
+		_, out, err := e.s.start(context.Background(), nil, startIn{Project: "go-ask", Text: "hi"})
+		if err != nil {
+			t.Fatalf("start returned an error, want a result: %v", err)
+		}
+		if out.Target != "NEW00000-0000" || out.Sent || out.RequestID != "" || out.Status != "error" ||
+			!strings.Contains(out.Detail, "sending the first message failed: send to NEW00000-0000") {
+			t.Errorf("start = %+v, want status error", out)
+		}
+	})
+	t.Run("save request fails", func(t *testing.T) {
+		e := newStartEnv(t, startTreeJSON, "")
+		e.ready(t, time.Now().Add(time.Second).UnixMilli())
+		if err := os.WriteFile(filepath.Join(e.dir, "requests"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, out, err := e.s.start(context.Background(), nil, startIn{Project: "go-ask", Text: "hi"})
+		if err != nil {
+			t.Fatalf("start returned an error, want a result: %v", err)
+		}
+		if out.Sent || out.Status != "error" || !strings.Contains(out.Detail, "save request") {
+			t.Errorf("start = %+v, want status error", out)
+		}
+		if strings.Contains(e.calls(), "session type") {
+			t.Errorf("typed without a saved request:\n%s", e.calls())
 		}
 	})
 }
