@@ -22,6 +22,7 @@ projects:
   - name: pk
     dir: /srv/pk
     agent: codex
+    workspace: pk-ws
 `
 
 func TestProjects(t *testing.T) {
@@ -33,13 +34,13 @@ func TestProjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Project{
-		{Name: "go-ask", Dir: filepath.Join(home, "repos/go-ask"), Agent: "claude"},
-		{Name: "pk", Dir: "/srv/pk", Agent: "codex"},
+		{Name: "go-ask", Dir: filepath.Join(home, "repos/go-ask"), Agent: "claude", Workspace: "go-ask"},
+		{Name: "pk", Dir: "/srv/pk", Agent: "codex", Workspace: "pk-ws"},
 	}
 	if !reflect.DeepEqual(out.Projects, want) {
 		t.Errorf("projects = %+v, want %+v", out.Projects, want)
 	}
-	if out.DefaultDir != filepath.Join(home, "repos") || out.DefaultAgent != "claude" {
+	if out.DefaultDir != filepath.Join(home, "repos") || out.DefaultAgent != "claude" || out.DefaultWorkspace != "go-ask" {
 		t.Errorf("defaults = %q %q", out.DefaultDir, out.DefaultAgent)
 	}
 	if !reflect.DeepEqual(out.Agents, []string{"claude", "codex"}) {

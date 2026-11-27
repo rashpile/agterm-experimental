@@ -85,10 +85,10 @@ func TestStartNoText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "session new --cwd " + e.goAsk + " --command claude --name go-ask --no-select --json"; e.sessionNew(t) != want {
+	if want := "session new --cwd " + e.goAsk + " --command claude --name go-ask --workspace-name go-ask --create-workspace --no-select --json"; e.sessionNew(t) != want {
 		t.Errorf("session new:\n got %s\nwant %s", e.sessionNew(t), want)
 	}
-	want := startOut{Target: "NEW00000-0000", Name: "go-ask", Dir: e.goAsk, Project: "go-ask", Agent: "claude"}
+	want := startOut{Target: "NEW00000-0000", Name: "go-ask", Dir: e.goAsk, Project: "go-ask", Agent: "claude", Workspace: "go-ask"}
 	if out != want {
 		t.Errorf("start = %+v, want %+v", out, want)
 	}
@@ -130,7 +130,7 @@ func TestStartRemoteSetup(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := "session new --cwd " + e.pk + " --command codex --name pk --no-select --json"; e.sessionNew(t) != want {
+		if want := "session new --cwd " + e.pk + " --command codex --name pk --workspace-name go-ask --create-workspace --no-select --json"; e.sessionNew(t) != want {
 			t.Errorf("session new:\n got %s\nwant %s", e.sessionNew(t), want)
 		}
 		if !strings.Contains(out.Detail, "Claude only") || out.Agent != "codex" {
@@ -490,5 +490,27 @@ func TestHTTPStartRemoteSelects(t *testing.T) {
 	callTool(t, connect(t, ts.URL+"/mcp", nil), "start", map[string]any{"project": "go-ask"}, &out)
 	if log := e.calls(); strings.Count(log, "--no-select") != 1 {
 		t.Errorf("remote client selected nothing:\n%s", log)
+	}
+}
+
+func TestStartWorkspace(t *testing.T) {
+	e := newStartEnv(t, startTreeJSON, "")
+	cfg, err := os.ReadFile(e.s.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg = []byte(strings.Replace(string(cfg), "    agent: codex\n", "    agent: codex\n    workspace: kobo\n", 1))
+	if err := os.WriteFile(e.s.configPath, cfg, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, out, err := e.s.start(context.Background(), nil, startIn{Project: "pk"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line := e.sessionNew(t); !strings.Contains(line, " --workspace-name kobo --create-workspace ") {
+		t.Errorf("session new: %s", line)
+	}
+	if out.Workspace != "kobo" {
+		t.Errorf("Workspace = %q, want kobo", out.Workspace)
 	}
 }

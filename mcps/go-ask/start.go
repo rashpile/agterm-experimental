@@ -24,6 +24,7 @@ type startOut struct {
 	Dir       string `json:"dir"`
 	Project   string `json:"project,omitempty"`
 	Agent     string `json:"agent"`
+	Workspace string `json:"workspace" jsonschema:"the agterm workspace the session opened in"`
 	Sent      bool   `json:"sent" jsonschema:"true when text was typed into the new session"`
 	RequestID string `json:"request_id,omitempty" jsonschema:"pass to answer to get the reply to text"`
 	Status    string `json:"status,omitempty" jsonschema:"why text was not sent: timeout, error (the journal read or the send failed), or the pane's agent status such as blocked"`
@@ -74,7 +75,7 @@ func (s *server) start(ctx context.Context, _ *mcp.CallToolRequest, in startIn) 
 	wrapped := !claude && agentName(commandWords(l.Command)) == "claude"
 
 	since := time.Now().UnixMilli()
-	id, err := s.ctl.newSession(ctx, newSessionOpts{Cwd: l.Dir, Command: cmd, Name: l.Project, Select: s.focusOn(in.Focus)})
+	id, err := s.ctl.newSession(ctx, newSessionOpts{Cwd: l.Dir, Command: cmd, Name: l.Project, Workspace: l.Workspace, Select: s.focusOn(in.Focus)})
 	if err != nil {
 		return nil, startOut{}, err
 	}
@@ -82,7 +83,7 @@ func (s *server) start(ctx context.Context, _ *mcp.CallToolRequest, in startIn) 
 	if name == "" {
 		name = filepath.Base(l.Dir) // agterm's own default name
 	}
-	out := startOut{Target: id, Name: name, Dir: l.Dir, Project: l.Project, Agent: l.Agent}
+	out := startOut{Target: id, Name: name, Dir: l.Dir, Project: l.Project, Agent: l.Agent, Workspace: l.Workspace}
 
 	var details []string
 	if !claude && (l.Prompt != "" || len(l.DisallowedTools) > 0) {

@@ -250,3 +250,32 @@ func TestResolvePromptAndTools(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	cfg := "default_dir: " + dir + "\ndefault_agent: claude\nagents: {claude: claude}\nprojects:\n" +
+		"  - {name: a, dir: " + dir + "}\n  - {name: b, dir: " + dir + ", workspace: kobo}\n  - {name: c, dir: " + dir + ", workspace: \"  \"}\n"
+	c := mustLoadConfig(t, cfg)
+	if c.DefaultWorkspace != "go-ask" {
+		t.Errorf("DefaultWorkspace = %q, want go-ask", c.DefaultWorkspace)
+	}
+	for i, want := range []string{"go-ask", "kobo", "go-ask"} {
+		if c.Projects[i].Workspace != want {
+			t.Errorf("project %s workspace = %q, want %q", c.Projects[i].Name, c.Projects[i].Workspace, want)
+		}
+	}
+	for _, tc := range []struct{ project, want string }{{"", "go-ask"}, {"a", "go-ask"}, {"B", "kobo"}} {
+		l, err := c.resolveStart(tc.project, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l.Workspace != tc.want {
+			t.Errorf("resolveStart(%q).Workspace = %q, want %q", tc.project, l.Workspace, tc.want)
+		}
+	}
+
+	c = mustLoadConfig(t, "default_workspace: \" main \"\n"+cfg)
+	if c.DefaultWorkspace != "main" || c.Projects[0].Workspace != "main" || c.Projects[1].Workspace != "kobo" {
+		t.Errorf("with default_workspace: %q %q %q", c.DefaultWorkspace, c.Projects[0].Workspace, c.Projects[1].Workspace)
+	}
+}
