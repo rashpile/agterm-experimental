@@ -154,6 +154,34 @@ func TestRequestStateTable(t *testing.T) {
 	})
 }
 
+// readyRec is the record go-ask hook writes on SessionStart: no prompt_id.
+func readyRec(t int64, session string) turnRecord {
+	return turnRecord{Event: "ready", T: t, Session: session}
+}
+
+func TestRequestStateIgnoresReady(t *testing.T) {
+	prompt := promptRec(at(10), mainSID, "p1", "say ALPHA")
+	stop := stopRec(at(20), mainSID, "p1", "ALPHA")
+	nextTurn := promptRec(at(30), mainSID, "p2", "next")
+	runStateCases(t, []stateCase{
+		{name: "done and final with ready records before, between and after",
+			recs: recs(readyRec(at(-5), mainSID), readyRec(at(5), mainSID), prompt,
+				readyRec(at(15), mainSID), stop, readyRec(at(25), nestSID), nextTurn, readyRec(at(35), mainSID)),
+			want: requestResult{State: stateDone, Reply: "ALPHA", FinishedAt: at(20), Final: true}},
+		{name: "done, not final, with a ready record after the stop",
+			recs: recs(prompt, stop, readyRec(at(25), mainSID)),
+			want: requestResult{State: stateDone, Reply: "ALPHA", FinishedAt: at(20)}},
+		{name: "pending: only ready records",
+			recs:   recs(readyRec(at(5), mainSID), readyRec(at(15), mainSID)),
+			want:   requestResult{State: statePending},
+			detail: []string{"hooks may not be installed"}},
+		{name: "running with a ready record before the prompt",
+			recs:   recs(readyRec(at(5), mainSID), prompt),
+			status: "active",
+			want:   requestResult{State: stateRunning}},
+	})
+}
+
 func TestRequestStateMatching(t *testing.T) {
 	alpha := promptRec(at(10), mainSID, "p1", "say ALPHA")
 	runStateCases(t, []stateCase{

@@ -143,7 +143,7 @@ func newRecapEnv(t *testing.T) *recapEnv {
 		jsonLine(t, map[string]any{"type": "summary", "summary": "x"})+"\n"+metaLine(t, "meta only")+"\n")
 
 	deps := recapDeps{ollama: fakeOllama(t, e.ollama.handle(t)), locator: e.loc.loc, model: "gemma4:e4b"}
-	ts := httptest.NewServer(httpHandler(ctl, "", t.TempDir(), deps))
+	ts := httptest.NewServer(httpHandler(ctl, "", t.TempDir(), "", deps))
 	t.Cleanup(ts.Close)
 	e.url = ts.URL + "/mcp"
 	return e
@@ -191,7 +191,7 @@ func TestRecapListed(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{"answer", "ask", "recap", "sessions"}) {
+	if !slices.Equal(names, []string{"answer", "ask", "projects", "recap", "sessions", "start"}) {
 		t.Errorf("tools = %v", names)
 	}
 	if recap == nil {
@@ -373,7 +373,7 @@ func TestRecapOllamaErrors(t *testing.T) {
 			"ollama answered 404: ", "; pull it with: ollama pull gemma4:e4b"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ts := httptest.NewServer(httpHandler(ctl, "", t.TempDir(), recapDeps{ollama: tc.ollama, locator: f.loc}))
+			ts := httptest.NewServer(httpHandler(ctl, "", t.TempDir(), "", recapDeps{ollama: tc.ollama, locator: f.loc}))
 			t.Cleanup(ts.Close)
 			cs := connect(t, ts.URL+"/mcp", nil)
 			got := recapErr(t, cs, map[string]any{"session_id": "RRRR1111-0000"})

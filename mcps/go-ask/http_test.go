@@ -26,14 +26,29 @@ func fakeAgtermctl(t *testing.T) agtermctl {
 // script has received so far.
 func fakeAgtermctlTree(t *testing.T, tree string) (ctl agtermctl, calls func() string) {
 	t.Helper()
+	ctl, calls, _ = fakeAgtermctlTrees(t, tree)
+	return ctl, calls
+}
+
+// fakeAgtermctlTrees is fakeAgtermctlTree whose tree the test can change mid-call: the script
+// reads the tree file on every `tree` call, and setTree rewrites it. `session new` answers with
+// the id NEW00000-0000.
+func fakeAgtermctlTrees(t *testing.T, tree string) (ctl agtermctl, calls func() string, setTree func(string)) {
+	t.Helper()
 	dir := t.TempDir()
 	treeFile := filepath.Join(dir, "tree.json")
 	logFile := filepath.Join(dir, "calls.log")
-	if err := os.WriteFile(treeFile, []byte(`{"result":{"tree":`+tree+`}}`), 0o600); err != nil {
-		t.Fatal(err)
+	setTree = func(tree string) {
+		// Atomic, so a `tree` call never reads a half-written file.
+		if err := writeFileAtomic(treeFile, []byte(`{"result":{"tree":`+tree+`}}`)); err != nil {
+			t.Error(err)
+		}
 	}
+	setTree(tree)
 	script := "#!/bin/sh\necho \"$*\" >> '" + logFile + "'\n" +
-		"case \"$1\" in tree) cat '" + treeFile + "' ;; *) echo '{\"ok\":true,\"result\":{}}' ;; esac\n"
+		"case \"$1 $2\" in tree*) cat '" + treeFile + "' ;;\n" +
+		"'session new') echo '{\"ok\":true,\"result\":{\"id\":\"NEW00000-0000\"}}' ;;\n" +
+		"*) echo '{\"ok\":true,\"result\":{}}' ;; esac\n"
 	bin := filepath.Join(dir, "agtermctl")
 	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
@@ -41,7 +56,7 @@ func fakeAgtermctlTree(t *testing.T, tree string) (ctl agtermctl, calls func() s
 	return agtermctl{bin: bin}, func() string {
 		b, _ := os.ReadFile(logFile)
 		return string(b)
-	}
+	}, setTree
 }
 
 type headerRT struct {
@@ -91,7 +106,7 @@ func selfTargets(t *testing.T, cs *mcp.ClientSession) []string {
 }
 
 func TestHTTPSelfPerSession(t *testing.T) {
-	ts := httptest.NewServer(httpHandler(fakeAgtermctl(t), "", t.TempDir(), recapDeps{}))
+	ts := httptest.NewServer(httpHandler(fakeAgtermctl(t), "", t.TempDir(), "", recapDeps{}))
 	t.Cleanup(ts.Close) // registered first, so it runs after the clients' Close
 	url := ts.URL + "/mcp"
 
@@ -117,7 +132,7 @@ func TestHTTPSelfPerSession(t *testing.T) {
 }
 
 func TestHTTPRejectsBrowserAndRebinding(t *testing.T) {
-	ts := httptest.NewServer(httpHandler(fakeAgtermctl(t), "", t.TempDir(), recapDeps{}))
+	ts := httptest.NewServer(httpHandler(fakeAgtermctl(t), "", t.TempDir(), "", recapDeps{}))
 	defer ts.Close()
 	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
 
@@ -146,7 +161,7 @@ func TestHTTPRejectsBrowserAndRebinding(t *testing.T) {
 
 func TestHTTPBearerToken(t *testing.T) {
 	const token = "0123456789abcdef0123"
-	ts := httptest.NewServer(httpHandler(fakeAgtermctl(t), token, t.TempDir(), recapDeps{}))
+	ts := httptest.NewServer(httpHandler(fakeAgtermctl(t), token, t.TempDir(), "", recapDeps{}))
 	t.Cleanup(ts.Close)
 	url := ts.URL + "/mcp"
 
@@ -220,7 +235,7 @@ func TestIsLoopback(t *testing.T) {
 }
 
 func TestServeHTTPRefusesOpenAddrWithoutToken(t *testing.T) {
-	err := serveHTTP("10.0.0.2:0", "", t.TempDir(), agtermctl{}, recapDeps{})
+	err := serveHTTP("10.0.0.2:0", "", t.TempDir(), "", agtermctl{}, recapDeps{})
 	if err == nil || !strings.Contains(err.Error(), "-token-file") {
 		t.Errorf("serveHTTP without token on 10.0.0.2: %v", err)
 	}
@@ -386,7 +401,7 @@ func callTool(t *testing.T, cs *mcp.ClientSession, name string, args map[string]
 // request_id answers that session's request.
 func TestHTTPAnswerPerSession(t *testing.T) {
 	dir := t.TempDir()
-	ts := httptest.NewServer(httpHandler(fakeAgtermctl(t), "", dir, recapDeps{}))
+	ts := httptest.NewServer(httpHandler(fakeAgtermctl(t), "", dir, "", recapDeps{}))
 	t.Cleanup(ts.Close)
 	url := ts.URL + "/mcp"
 	a := connect(t, url, nil)
@@ -423,5 +438,128 @@ func TestHTTPAnswerPerSession(t *testing.T) {
 	res, err := none.CallTool(context.Background(), &mcp.CallToolParams{Name: "answer", Arguments: map[string]any{}})
 	if err != nil || !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "no ask in this session") {
 		t.Errorf("answer in a session without ask: %v %+v", err, res)
+	}
+}
+
+func boolPtr(b bool) *bool { return &b }
+
+// TestAskFocusDefaults: ask focuses its target after the send exactly when the focus argument
+// says so, or, without one, when the client is remote.
+func TestAskFocusDefaults(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		remote bool
+		focus  *bool
+		want   bool
+	}{
+		{"remote default", true, nil, true},
+		{"local default", false, nil, false},
+		{"remote off", true, boolPtr(false), false},
+		{"remote on", true, boolPtr(true), true},
+		{"local on", false, boolPtr(true), true},
+		{"local off", false, boolPtr(false), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			ctl, calls := fakeAgtermctlTree(t, treeJSON)
+			s := &server{ctl: ctl, dir: t.TempDir(), remote: c.remote}
+			_, out, err := s.ask(context.Background(), nil, askIn{Text: "hi", SessionID: "BBBB2222-0000:right", Focus: c.focus})
+			if err != nil || !out.Sent || out.Detail != "" {
+				t.Fatalf("ask = %+v, %v", out, err)
+			}
+			log := calls()
+			sel := strings.Index(log, "session select --target BBBB2222-0000")
+			foc := strings.Index(log, "session focus right --target BBBB2222-0000")
+			if !c.want {
+				if sel >= 0 || foc >= 0 {
+					t.Errorf("focused without being asked to:\n%s", log)
+				}
+				return
+			}
+			if sel < 0 || foc < sel {
+				t.Fatalf("want session select then session focus right:\n%s", log)
+			}
+			if last := strings.LastIndex(log, "session type"); last > sel {
+				t.Errorf("focus before the last session type:\n%s", log)
+			}
+		})
+	}
+
+	t.Run("left target without split", func(t *testing.T) {
+		t.Parallel()
+		ctl, calls := fakeAgtermctlTree(t, treeJSON)
+		s := &server{ctl: ctl, dir: t.TempDir(), remote: true}
+		if _, _, err := s.ask(context.Background(), nil, askIn{Text: "hi", SessionID: "AAAA1111-0000"}); err != nil {
+			t.Fatal(err)
+		}
+		log := calls()
+		if !strings.Contains(log, "session select --target AAAA1111-0000") || strings.Contains(log, "session focus") {
+			t.Errorf("want session select and no session focus:\n%s", log)
+		}
+	})
+
+	t.Run("left target with split", func(t *testing.T) {
+		t.Parallel()
+		ctl, calls := fakeAgtermctlTree(t, treeJSON)
+		s := &server{ctl: ctl, dir: t.TempDir(), remote: true}
+		if _, _, err := s.ask(context.Background(), nil, askIn{Text: "hi", SessionID: "BBBB2222-0000"}); err != nil {
+			t.Fatal(err)
+		}
+		if log := calls(); !strings.Contains(log, "session focus left --target BBBB2222-0000") {
+			t.Errorf("want session focus left:\n%s", log)
+		}
+	})
+}
+
+// TestAskFocusFailureStillSent: the text is sent before the focus, so a failed focus is a
+// detail, not an error.
+func TestAskFocusFailureStillSent(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "agtermctl")
+	script := "#!/bin/sh\ncase \"$1 $2\" in tree*) echo '{\"result\":{\"tree\":" + strings.ReplaceAll(treeJSON, "\n", "") +
+		"}}' ;; 'session select') echo '{\"ok\":false,\"error\":\"no window\"}' ;; *) echo '{\"ok\":true,\"result\":{}}' ;; esac\n"
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s := &server{ctl: agtermctl{bin: bin}, dir: t.TempDir(), remote: true}
+	_, out, err := s.ask(context.Background(), nil, askIn{Text: "hi", SessionID: "AAAA1111-0000"})
+	if err != nil || !out.Sent || out.RequestID == "" {
+		t.Fatalf("ask = %+v, %v; want sent", out, err)
+	}
+	if !strings.Contains(out.Detail, "sent, but focusing failed") || !strings.Contains(out.Detail, "no window") {
+		t.Errorf("detail %q", out.Detail)
+	}
+}
+
+func TestAskRefusedNoFocus(t *testing.T) {
+	ctl, calls := fakeAgtermctlTree(t, blockedTreeJSON)
+	s := &server{ctl: ctl, dir: t.TempDir(), remote: true}
+	if _, _, err := s.ask(context.Background(), nil, askIn{Text: "yes", SessionID: "DDDD5555-0000"}); err == nil {
+		t.Fatal("ask to a blocked pane succeeded")
+	}
+	if log := calls(); strings.Contains(log, "session select") || strings.Contains(log, "session focus") {
+		t.Errorf("focused after a refused ask:\n%s", log)
+	}
+}
+
+// TestHTTPRemoteByHeader: an HTTP client without an agterm session header is remote and its
+// ask focuses the target; a local agent that sends the header does not move focus.
+func TestHTTPRemoteByHeader(t *testing.T) {
+	ctl, calls := fakeAgtermctlTree(t, treeJSON)
+	ts := httptest.NewServer(httpHandler(ctl, "", t.TempDir(), "", recapDeps{}))
+	t.Cleanup(ts.Close)
+	url := ts.URL + "/mcp"
+
+	local := connect(t, url, http.Header{headerSessionID: {"CCCC4444-0000"}})
+	var out askOut
+	callTool(t, local, "ask", map[string]any{"text": "hi", "session_id": "AAAA1111-0000"}, &out)
+	if log := calls(); strings.Contains(log, "session select") {
+		t.Fatalf("a local client's ask moved focus:\n%s", log)
+	}
+
+	phone := connect(t, url, nil)
+	callTool(t, phone, "ask", map[string]any{"text": "hi", "session_id": "AAAA1111-0000"}, &out)
+	if log := calls(); !strings.Contains(log, "session select --target AAAA1111-0000") {
+		t.Errorf("a remote client's ask did not focus:\n%s", log)
 	}
 }

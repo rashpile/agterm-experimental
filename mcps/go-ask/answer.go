@@ -66,8 +66,17 @@ func requestState(r request, recs []turnRecord, target Pane, tree treeLookup) re
 		return requestResult{State: stateUnsupported, Detail: detail, Final: true}
 	}
 
-	var earlier, window []turnRecord
+	// Only prompt and stop records describe turns; a ready record (SessionStart) has no prompt_id
+	// and would read as a turn without one.
+	turns := make([]turnRecord, 0, len(recs))
 	for _, rec := range recs {
+		if rec.Event == "prompt" || rec.Event == "stop" {
+			turns = append(turns, rec)
+		}
+	}
+
+	var earlier, window []turnRecord
+	for _, rec := range turns {
 		if rec.T >= r.SentAt {
 			window = append(window, rec)
 		} else {

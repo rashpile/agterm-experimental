@@ -152,7 +152,7 @@ see. Contents:
   "agterm_session_id": "b41c…",
   "pane": "left",
   "pane_id": "…",
-  "cwd": "/Users/pkoptilin/workspace/repos/foo",
+  "cwd": "/Users/me/workspace/repos/foo",
   "updated_at": "2026-08-03T13:58:00Z"
 }
 ```
@@ -210,8 +210,8 @@ essential when it is on — write it unconditionally and let the setting decide.
   "base_claude_id": "7a3f…",
   "base_agterm_sid": "b41c…",
   "base_pane": "left",
-  "base_cwd": "/Users/pkoptilin/workspace/repos/foo",
-  "transcript": "/Users/pkoptilin/.claude/projects/…/7a3f….jsonl",
+  "base_cwd": "/Users/me/workspace/repos/foo",
+  "transcript": "/Users/me/.claude/projects/…/7a3f….jsonl",
   "watermark": 412,
   "forked_at": "2026-08-03T14:02:11Z",
   "sync_count": 0,

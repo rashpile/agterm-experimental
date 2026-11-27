@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -202,12 +203,63 @@ func agentName(argv []string) string {
 	return ""
 }
 
+// skipAssignments returns cmd after its leading NAME=value words. A value may hold POSIX
+// single- or double-quoted parts and backslash escapes, so CLAUDE_CONFIG_DIR='/a b' is one
+// word. A value with an unclosed quote ends the scan there.
+func skipAssignments(cmd string) string {
+	rest := strings.TrimLeft(cmd, " \t\n")
+	for {
+		m := assignmentName.FindString(rest)
+		if m == "" {
+			return rest
+		}
+		end, ok := shellWordEnd(rest, len(m))
+		if !ok {
+			return rest
+		}
+		rest = strings.TrimLeft(rest[end:], " \t\n")
+	}
+}
+
+var assignmentName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
+// shellWordEnd returns the index in s of the first unquoted blank at or after i, or len(s);
+// ok is false when a quote is not closed.
+func shellWordEnd(s string, i int) (int, bool) {
+	for i < len(s) {
+		switch s[i] {
+		case ' ', '\t', '\n':
+			return i, true
+		case '\\':
+			i += 2
+		case '\'':
+			j := strings.IndexByte(s[i+1:], '\'')
+			if j < 0 {
+				return 0, false
+			}
+			i += j + 2
+		case '"':
+			i++
+			for i < len(s) && s[i] != '"' {
+				if s[i] == '\\' {
+					i++
+				}
+				i++
+			}
+			if i >= len(s) {
+				return 0, false
+			}
+			i++
+		default:
+			i++
+		}
+	}
+	return len(s), true
+}
+
 // commandWords splits a shell command string and drops leading VAR=value assignments.
 func commandWords(cmd string) []string {
-	words := strings.Fields(cmd)
-	for len(words) > 0 && strings.Contains(words[0], "=") {
-		words = words[1:]
-	}
+	words := strings.Fields(skipAssignments(cmd))
 	for i, w := range words {
 		words[i] = strings.Trim(w, `'"`)
 	}
@@ -270,6 +322,16 @@ func resolveTarget(panes []Pane, arg string) (Pane, error) {
 		}
 	}
 	return Pane{}, fmt.Errorf("session %s has no %s pane (is the split open?)", ids[0], want)
+}
+
+// hasSplit reports whether the session with id sessionID has a right pane in panes.
+func hasSplit(panes []Pane, sessionID string) bool {
+	for _, p := range panes {
+		if p.sessionID == sessionID && p.Pane == "right" {
+			return true
+		}
+	}
+	return false
 }
 
 // checkSendable refuses targets where typed text would do harm. A blocked agent shows a menu
@@ -396,5 +458,49 @@ func (a agtermctl) send(ctx context.Context, p Pane, text string) error {
 	case <-time.After(submitDelay):
 	}
 	_, err := a.run(ctx, []byte("\r"), args...)
+	return err
+}
+
+// newSessionOpts is what newSession opens: a session in Cwd running Command (through a shell),
+// named Name ("" leaves the name to agterm), selected unless Select is false.
+type newSessionOpts struct {
+	Cwd, Command, Name string
+	Select             bool
+}
+
+// newSession opens a session in the current workspace of agterm's frontmost window and returns
+// its id. agterm answers with the id only; the new pane's id is in the tree.
+func (a agtermctl) newSession(ctx context.Context, o newSessionOpts) (string, error) {
+	args := []string{"session", "new", "--cwd", o.Cwd, "--command", o.Command}
+	if o.Name != "" {
+		args = append(args, "--name", o.Name)
+	}
+	if !o.Select {
+		args = append(args, "--no-select")
+	}
+	res, err := a.run(ctx, nil, args...)
+	if err != nil {
+		return "", err
+	}
+	var r struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(res, &r); err != nil || r.ID == "" {
+		return "", fmt.Errorf("agtermctl session new: no session id in %s", res)
+	}
+	return r.ID, nil
+}
+
+// focus brings p into view: it selects p's session, which also switches agterm to that
+// session's workspace, then, when the session has a right split, moves keyboard focus to p's
+// side. agterm answers "session has no split" to session focus on a session without one.
+func (a agtermctl) focus(ctx context.Context, p Pane, split bool) error {
+	if _, err := a.run(ctx, nil, "session", "select", "--target", p.sessionID); err != nil {
+		return err
+	}
+	if !split {
+		return nil
+	}
+	_, err := a.run(ctx, nil, "session", "focus", p.Pane, "--target", p.sessionID)
 	return err
 }

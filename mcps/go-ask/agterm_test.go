@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -131,6 +132,8 @@ func TestAgentName(t *testing.T) {
 		{[]string{"pi", "", ""}, "pi"},
 		{[]string{"zsh", "-lc", "claude"}, "claude"},
 		{[]string{"zsh", "-ic", "CLAUDE_CODE_X=false claude --settings '{}'"}, "claude"},
+		{[]string{"zsh", "-ic", "CLAUDE_CONFIG_DIR='/a b' claude"}, "claude"},
+		{[]string{"zsh", "-ic", `D="/a b" codex`}, "codex"},
 		{[]string{"node", "/opt/homebrew/bin/codex"}, "codex"},
 		{[]string{"watch", "-n", "300", "claude-usage-badge"}, ""},
 		{[]string{"ssh", "host"}, ""},
@@ -140,6 +143,21 @@ func TestAgentName(t *testing.T) {
 	for _, c := range cases {
 		if got := agentName(c.argv); got != c.want {
 			t.Errorf("agentName(%q) = %q, want %q", c.argv, got, c.want)
+		}
+	}
+}
+
+func TestCommandWords(t *testing.T) {
+	cases := map[string][]string{
+		"claude --model opus":                 {"claude", "--model", "opus"},
+		"  FOO=1 claude":                      {"claude"},
+		"D='/a b' E=\"c d\" zsh -lc 'claude'": {"zsh", "-lc", "claude"},
+		"D='/a b":                             {"D='/a", "b"},
+		"FOO=1":                               {},
+	}
+	for cmd, want := range cases {
+		if got := commandWords(cmd); !reflect.DeepEqual(got, want) {
+			t.Errorf("commandWords(%q) = %q, want %q", cmd, got, want)
 		}
 	}
 }

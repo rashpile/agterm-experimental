@@ -14,6 +14,11 @@ go-ask speaks MCP as JSON-RPC 2.0, over stdio or over Streamable HTTP. Both carr
 Logs go to stderr in both modes. In HTTP mode go-ask logs every new MCP session with the pane it
 treats as the caller's.
 
+A client is remote when it connects over HTTP and the request that opens its MCP session has no
+`X-Agterm-Session-Id`, such as claude.ai on a phone. Every other client is local: stdio, and a
+Claude in agterm that connects over HTTP with its session header. `ask` and `start` bring their
+target into view for a remote client by default, see [ask](#ask) and [start](#start).
+
 ### HTTP
 
 The endpoint is `http://127.0.0.1:7275/mcp` unless `-addr` says otherwise. It follows the MCP
@@ -67,7 +72,7 @@ client                                   go-ask
   │◀──────────────── serverInfo, capabilities
   │── notifications/initialized ─────────▶│  notification, no reply
   │── tools/list ────────────────────────▶│
-  │◀──────────────── sessions, ask, answer, recap + schemas
+  │◀──────────────── sessions, ask, answer, recap, projects, start + schemas
   │── tools/call ask {text} ─────────────▶│  saves a request, types the text
   │◀──────────────── sent, request_id     │  returns once Enter is sent
   │                                       │
@@ -81,12 +86,12 @@ Reply to `initialize`:
 
 ```json
 {"protocolVersion": "2025-06-18",
- "serverInfo": {"name": "go-ask", "version": "0.3.0"},
+ "serverInfo": {"name": "go-ask", "version": "0.4.0"},
  "capabilities": {"logging": {}, "tools": {"listChanged": true}}}
 ```
 
 Claude Code shows the tools to the model as `mcp__go-ask__sessions`, `mcp__go-ask__ask`,
-`mcp__go-ask__answer` and `mcp__go-ask__recap`.
+`mcp__go-ask__answer`, `mcp__go-ask__recap`, `mcp__go-ask__projects` and `mcp__go-ask__start`.
 
 ## sessions
 
@@ -130,11 +135,11 @@ Example:
 {"jsonrpc": "2.0", "id": 3, "result": {
   "structuredContent": {"sessions": [
     {"target": "7E1C11A9-3D4B-4609-AFAB-0DFD423D961C", "workspace": "ops", "name": "agent",
-     "pane": "left", "cwd": "/Users/pkoptilin/workspace/ops",
+     "pane": "left", "cwd": "/Users/me/workspace/ops",
      "foreground": "claude --resume 636abdbb-8439-493f-a620-cf7952b447f6", "agent": "claude"},
     {"target": "885D35D1-0109-4B67-A106-4064E0A1F435", "workspace": "agterm-experimental",
      "name": "sh:agterm-experimental", "pane": "left",
-     "cwd": "/Users/pkoptilin/workspace/repos/agterm-experimental",
+     "cwd": "/Users/me/workspace/repos/agterm-experimental",
      "foreground": "claude", "agent": "claude", "status": "active", "self": true}]},
   "content": [{"type": "text", "text": "{\"sessions\":[...]}"}]}}
 ```
@@ -152,6 +157,7 @@ Input:
 |-------|------|----------|---------|
 | `text` | string | yes | The message. Newlines are kept. |
 | `session_id` | string | no | Which pane to send to, see below. Omitted means `focused`. |
+| `focus` | bool | no | Bring the target into view in agterm after the send. Omitted means `true` for a remote client and `false` for a local one, see [Transports](#transports). |
 
 go-ask resolves `session_id` in this order:
 
@@ -189,6 +195,12 @@ Every send is three writes through `agtermctl session type --stdin`:
 
 go-ask doesn't read the target's screen after that and doesn't wait for a reply.
 
+With `focus` on, after the last write go-ask runs `agtermctl session select --target <session>`,
+which also switches agterm to the session's workspace. When the session has a right split, it then
+runs `agtermctl session focus left|right --target <session>` for the pane it sent to. A refused
+`ask` moves no focus. A focus call that fails doesn't fail `ask`: the text is already sent, and
+`detail` says what went wrong. `sessions`, `answer`, `recap` and `projects` never move focus.
+
 Before the first write, `ask` saves a request to `requests/<request_id>.json` in the state dir, see
 [Requests](#requests). If go-ask can't save it, `ask` returns an error and types nothing. The
 `request_id` in the output is what `answer` takes. The MCP session also remembers it as its last
@@ -203,6 +215,7 @@ Output:
 | `name` | yes | Session name. |
 | `agent` | no | Agent CLI found in the target pane. |
 | `request_id` | yes | 12 lowercase hex characters. Pass it to `answer` to get the reply. |
+| `detail` | no | What went wrong after the send, such as a failed focus. |
 
 Example:
 
@@ -217,6 +230,145 @@ Example:
                         "name": "agent", "agent": "claude", "request_id": "3f9a0c1b2d4e"},
   "content": [{"type": "text", "text": "{\"sent\":true,...}"}]}}
 ```
+
+## projects
+
+Lists the projects `start` can open, from the config file `~/.config/goask/config.yaml`, see
+[usage.md](usage.md#config). go-ask reads the file on every call, so an edit applies without a
+restart. It takes no input and moves no focus.
+
+Output:
+
+| Field | Always | Meaning |
+|-------|--------|---------|
+| `projects` | yes | `[{name, dir, agent}, ...]` in the config's order. `dir` is absolute, with `~` expanded. `agent` is the project's own agent, else `default_agent`. |
+| `default_dir` | yes | The folder `start` opens without a project, absolute. |
+| `default_agent` | yes | The agent `start` runs when nothing else names one. |
+| `agents` | yes | The agent names `start` accepts, sorted. The commands stay on the Mac. |
+
+A project's `prompt` is not in the output.
+
+Example:
+
+```json
+{"jsonrpc": "2.0", "id": 8, "result": {
+  "structuredContent": {"projects": [
+    {"name": "go-ask", "dir": "/Users/me/workspace/repos/agterm-experimental/mcps/go-ask", "agent": "claude"},
+    {"name": "other-project", "dir": "/Users/me/workspace/repos/other-project", "agent": "codex"}],
+    "default_dir": "/Users/me/workspace/repos", "default_agent": "claude",
+    "agents": ["claude", "codex"]},
+  "content": [{"type": "text", "text": "{\"projects\":[...],...}"}]}}
+```
+
+## start
+
+Opens a new agterm session running an agent in a configured folder and, for Claude, sends it a
+first message once Claude has loaded. The caller passes names only. The config maps them to a
+folder and a command, so a caller can't run anything the config doesn't list.
+
+Input:
+
+| Field | Type | Required | Meaning |
+|-------|------|----------|---------|
+| `project` | string | no | A project name as `projects` lists it. Case and surrounding spaces are ignored. Omitted means `default_dir`, with no project. |
+| `agent` | string | no | An agent name from the config's `agents`, matched exactly. Omitted means the project's `agent`, else `default_agent`. |
+| `text` | string | no | The first message, sent as `ask` sends it once the agent is ready. Claude only. |
+| `focus` | bool | no | Select the new session in agterm. Omitted means `true` for a remote client and `false` for a local one, see [Transports](#transports). |
+
+go-ask:
+
+1. reads the config, resolves the folder and the agent, and checks that the folder exists and is a
+   directory. Any error here comes before a session is created;
+2. adds the remote setup to a Claude command, see [Remote prompt](#remote-prompt);
+3. runs `agtermctl session new --cwd <dir> --command <command> [--name <project>]`, with
+   `--no-select` when focus is off. The session opens in the current workspace of agterm's
+   frontmost window. Without a project agterm names it after the folder;
+4. returns at once when `text` is empty or blank;
+5. returns `sent: false` with a `detail` when the agent isn't Claude: the first message works for
+   Claude only for now, and the caller sends it with `ask` once the agent is ready;
+6. waits for Claude, see below, and sends `text` the way `ask` does: the same checks, the request
+   saved before the send, the same bytes. The saved request's `agent` is `claude`, so `answer`
+   works on the `request_id`.
+
+The wait has one deadline of 30 seconds for three stages, each polled every 200 ms:
+
+1. the new session's primary pane shows up in agterm's tree with a pane id;
+2. that pane's journal holds a `ready` record written at or after the moment before
+   `session new`. `go-ask hook` writes it on Claude's `SessionStart`, see [Hook](#hook). An older
+   `ready` record doesn't count;
+3. the tree shows `claude` in the pane's foreground, or the pane is `blocked`. Claude's foreground
+   can show up about a second after its `SessionStart` hook ran.
+
+The text goes out as soon as stage 3 passes, with no extra delay: a paste sent right after
+`SessionStart` arrives whole. A stage that times out types nothing and gives `status: "timeout"`
+with a `detail` that names it: `no pane`, `no ready` or `no agent`. A pane that is `blocked` gets
+nothing either, and `status` is `blocked`. When the pane's journal exists but can't be read, or
+saving the request or typing the text fails, `status` is `error` and the `detail` quotes the
+error. In all these cases `start` still succeeds, since the session exists and the caller needs its
+`target`. go-ask leaves the session open.
+
+The readiness wait assumes the folder is already trusted by Claude. A new folder's trust dialog
+was not checked against `SessionStart`, since every folder on the Mac it was tested on was trusted.
+
+When the client cancels the call during the wait, `start` returns the context's error at once and
+logs the id of the session it leaves open.
+
+`start` itself never moves focus after creating the session: without `--no-select`,
+`session new` already selected it.
+
+Output:
+
+| Field | Always | Meaning |
+|-------|--------|---------|
+| `target` | yes | The new session's id. Pass it to `ask`, `recap` and `sessions`. |
+| `name` | yes | Session name: the project's name, else the folder's base name. |
+| `dir` | yes | The folder the session opened in. |
+| `project` | no | The project's name as the config writes it. Absent without `project`. |
+| `agent` | yes | The agent name that ran. |
+| `sent` | yes | `true` when `text` was typed into the new session. |
+| `request_id` | no | When `sent`. Pass it to `answer` to get the reply. |
+| `status` | no | Why `text` was not sent: `timeout`, `error` (reading the journal, saving the request or typing failed), or the pane's agent status such as `blocked`. |
+| `detail` | no | What was not done and why, in one or more sentences. |
+
+Example:
+
+```json
+{"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+ "params": {"name": "start", "arguments": {"project": "go-ask", "text": "run the tests"}}}
+```
+
+```json
+{"jsonrpc": "2.0", "id": 9, "result": {
+  "structuredContent": {"target": "06185230-5D1E-4C2B-9E0F-3A7B8C9D0E1F", "name": "go-ask",
+                        "dir": "/Users/me/workspace/repos/agterm-experimental/mcps/go-ask",
+                        "project": "go-ask", "agent": "claude", "sent": true, "request_id": "8c41d2e07fa3"},
+  "content": [{"type": "text", "text": "{\"target\":\"06185230-...\",...}"}]}}
+```
+
+### Remote prompt
+
+A Claude that `start` opens can't show a menu: a menu turns its pane `blocked`, `ask` won't type
+into it, and a phone can't answer it. So go-ask adds two flags to the command of every Claude it
+starts, over HTTP and stdio alike:
+
+- `--append-system-prompt-file <path>` with the prompt. The prompt is the project's `prompt` when
+  the project sets the key, even to `""`, else the top-level `prompt`. An empty prompt adds no
+  flag. go-ask writes the text to `prompts/<sha256 hex of the text>.md` in the state dir, see
+  [State files](#state-files), and the same text reuses the same file;
+- `--disallowedTools <names>` with `disallowed_tools` joined by commas. An absent key means
+  `AskUserQuestion`, and `[]` adds no flag.
+
+agterm runs `--command` through a shell, so go-ask shell-quotes both values. A prompt path with a
+space and a tool list with odd characters each arrive as one word.
+
+A command is Claude when its first word, after leading `VAR=value` words, has the base name
+`claude`: `claude`, `/opt/homebrew/bin/claude`, `FOO=1 claude --model opus` and
+`CLAUDE_CONFIG_DIR='/Users/me/Claude Work' claude` all count. A value may be single- or
+double-quoted. A
+wrapper such as `zsh -lc 'claude'` doesn't, since go-ask can't add flags inside it. Such a command
+runs as it is, gets no first message, and `detail` says agent commands must start with the binary.
+Any other agent runs its command unchanged too, and when the config has a prompt or a tool list,
+`detail` says the agent got neither.
 
 ## answer
 
@@ -455,7 +607,7 @@ Example:
 {"jsonrpc": "2.0", "id": 7, "result": {
   "structuredContent": {"recap": "1. Что сделано\n- ...", "language": "Russian", "target": "7E1C11A9-3D4B-4609-AFAB-0DFD423D961C",
                         "name": "agent", "model": "gemma4:e4b", "turns": 6,
-                        "transcript": "/Users/pkoptilin/.claude/projects/-Users-pkoptilin-workspace-ops/636abdbb-8439-493f-a620-cf7952b447f6.jsonl",
+                        "transcript": "/Users/me/.claude/projects/-Users-me-workspace-ops/636abdbb-8439-493f-a620-cf7952b447f6.jsonl",
                         "duration_ms": 36214, "prompt_tokens": 3889, "output_tokens": 1392},
   "content": [{"type": "text", "text": "{\"recap\":\"...\",...}"}]}}
 ```
@@ -540,8 +692,9 @@ holds the model in memory for 5 minutes, so a second recap soon after skips the 
 
 ## Hook
 
-`go-ask hook` is the Claude Code hook that feeds `answer`. Install it for `UserPromptSubmit` and
-`Stop`, see [usage.md](usage.md#hooks-for-answer). Claude runs it with the hook input on stdin, in
+`go-ask hook` is the Claude Code hook that feeds `answer` and tells `start` that Claude has loaded.
+Install it for `UserPromptSubmit`, `Stop` and `SessionStart`, see
+[usage.md](usage.md#hooks-for-answer). Claude runs it with the hook input on stdin, in
 the environment of the pane Claude runs in. The hook reads `hook_event_name`, `session_id`,
 `prompt_id`, `prompt`, `last_assistant_message` and `stop_hook_active` from the input, and
 `AGTERM_PANE_ID` from the environment. It appends one record to the pane's journal:
@@ -549,7 +702,10 @@ the environment of the pane Claude runs in. The hook reads `hook_event_name`, `s
 - `UserPromptSubmit` gives a prompt record with the `prompt_id` and the hash of the normalized
   prompt;
 - `Stop` gives a stop record with the `prompt_id`, `last_assistant_message`, which may be `""`, and
-  `stop_hook_active`.
+  `stop_hook_active`;
+- `SessionStart` gives a ready record with the time and Claude's `session_id`. Claude also fires it
+  on resume, `/clear` and compaction. `start` counts only a record newer than the session it
+  created.
 
 Other events write nothing. So does a Claude outside agterm, which has no `AGTERM_PANE_ID`.
 
@@ -563,8 +719,8 @@ two have to agree.
 ## State files
 
 go-ask keeps its state in `$GO_ASK_STATE_DIR`, or `~/.local/state/go-ask` when the variable is
-unset. It creates the `turns/` and `requests/` directories on first write with mode `700`. Every
-file it writes has mode `600`, since the journal holds reply text. A rewrite goes through a temp
+unset. It creates the `turns/`, `requests/` and `prompts/` directories on first write with mode
+`700`. Every file it writes has mode `600`, since the journal holds reply text. A rewrite goes through a temp
 file and a rename, so no reader sees half a file.
 
 ### Turn journal
@@ -578,14 +734,15 @@ One JSON object per line:
 ```json
 {"event":"prompt","t":1793987000123,"session":"f1637954-e014-4317-99a6-a9c9c6a07f69","prompt_id":"5d0c2b7e-61a4-4f0e-9b1d-3c8a2e7f4a10","hash":"<64 hex>"}
 {"event":"stop","t":1793987004567,"session":"f1637954-e014-4317-99a6-a9c9c6a07f69","prompt_id":"5d0c2b7e-61a4-4f0e-9b1d-3c8a2e7f4a10","reply":"ALPHA"}
+{"event":"ready","t":1793987100000,"session":"0b9e4c21-7d3a-4f5e-8a6b-2c1d0e9f8a7b"}
 ```
 
 | Field | Meaning |
 |-------|---------|
-| `event` | `prompt` or `stop`. |
+| `event` | `prompt`, `stop` or `ready`. `answer` ignores `ready` records. |
 | `t` | When the hook ran, Unix milliseconds. |
 | `session` | Claude's `session_id` from the hook input. |
-| `prompt_id` | Claude's `prompt_id` from the hook input, left out when Claude sends none. A message queued while a turn runs gets that turn's id. |
+| `prompt_id` | Claude's `prompt_id` from the hook input, left out when Claude sends none. A message queued while a turn runs gets that turn's id. Ready records have none. |
 | `hash` | Prompt records only. The normalized prompt's hash. The journal never holds the prompt. |
 | `reply` | Stop records only, always present, possibly `""`. The turn's final text. |
 | `stop_hook_active` | Stop records only, present as `true` when a `Stop` hook made Claude carry on before this stop. |
@@ -615,7 +772,13 @@ skip lines that don't parse.
 | `final` | `true` once a final result is stored. `answer` then returns it without reading the journal. |
 
 Requests live on disk, so `answer` works long after the `ask` and across server restarts. go-ask
-never deletes them.
+never deletes them. A `start` that sent its first message saves a request the same way.
+
+### Prompts
+
+`prompts/<sha256 hex>.md` holds one remote prompt, see [Remote prompt](#remote-prompt). The name
+is the lowercase hex sha256 of the text. go-ask writes the file only when it is missing and never
+deletes it, so a Claude started earlier still finds its prompt.
 
 ## Errors
 
@@ -661,12 +824,24 @@ not a JSON-RPC error, so the model reads the reason and can retry, for example a
 | `read the ollama answer: ...`, `ollama answered something other than a chat response ...` | The answer broke off midway, or isn't the JSON of a chat response. |
 | `ollama did not answer within 10m0s; try fewer turns or a smaller model than <model>` | The model took longer than 10 minutes. |
 | `ollama host "<host>": ...` | `OLLAMA_HOST` is not a URL go-ask can use. |
+| `go-ask config: open <path>: no such file or directory` | `projects` or `start`, and the config file is missing. go-ask doesn't fall back to another folder. |
+| `<path>: yaml: line N: ...` | The config is not valid YAML. |
+| `<path>: default_dir is not set`, `<path>: default_agent "x" is not in agents (...)`, `<path>: duplicate project "x" ...`, `<path>: project "x" has no dir`, ... | The config parses but fails a check. The message names the key or the project. |
+| `unknown project "x"; projects: a, b` | `start` with a `project` the config doesn't list. No session is created. |
+| `unknown agent "x"; agents: a, b` | `start` with an `agent` the config doesn't list. No session is created. |
+| `folder <dir>: ...`, `folder <dir> is not a directory` | The folder `start` would open is missing or is a file. No session is created. |
+| `write the remote prompt: ...` | `start` could not write the prompt file to the state dir. No session is created. |
+| `agtermctl session new: no session id in ...` | agterm created no session, or answered without an id. |
+| `context canceled` | The client cancelled `start` during the wait. The session stays open. |
 
 `answer` gives no error when agterm's tree fails. It answers from the journal and says in `detail`
 that it could not check the target's status.
 
 `recap` gives the same target errors as `ask`, from `no listed pane has focus` to `has no right
 pane`, and the `agtermctl` ones.
+
+`start` reports a session that opened but didn't get its text as a result with `sent: false`, not
+as an error, see [start](#start).
 
 ## Environment
 
