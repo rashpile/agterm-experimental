@@ -40,6 +40,8 @@ type server struct {
 	dir  string    // state dir: turn journals and requests
 	deps recapDeps // what recap needs: Ollama, the transcript locator, the default model
 
+	configPath string // the go-ask config projects and start read on every call
+
 	mu            sync.Mutex
 	lastRequestID string // the request_id this MCP session's last ask returned
 }
@@ -250,6 +252,11 @@ func newMCPServer(s *server) *mcp.Server {
 			"English or Russian (default English); pass the language you answer the user in. Types nothing into the pane, so the caller's " +
 			"own pane can be recapped too. Supports Claude panes only and needs Ollama running on this machine.",
 	}, s.recap)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "projects",
+		Description: "List the projects start can open, from the go-ask config on this Mac: name, folder and default agent, " +
+			"plus the default folder, the default agent and the agent names start accepts. Reads only.",
+	}, s.projects)
 	return srv
 }
 
@@ -274,14 +281,15 @@ func main() {
 	ctl := agtermctl{bin: findAgtermctl()}
 	dir := stateDir()
 	deps := newRecapDeps(os.Getenv)
+	configPath := defaultConfigPath(os.Getenv)
 
 	if *httpMode {
-		if err := serveHTTP(*addr, *tokenFile, dir, ctl, deps); err != nil {
+		if err := serveHTTP(*addr, *tokenFile, dir, configPath, ctl, deps); err != nil {
 			log.Fatal(err)
 		}
 		return
 	}
-	s := &server{ctl: ctl, self: selfFromEnv(), dir: dir, deps: deps}
+	s := &server{ctl: ctl, self: selfFromEnv(), dir: dir, deps: deps, configPath: configPath}
 	if err := newMCPServer(s).Run(context.Background(), &mcp.StdioTransport{}); err != nil {
 		log.Fatal(err)
 	}

@@ -151,27 +151,27 @@ git commit -m "feat: go-ask config file with projects and agents"
   - `type projectsOut struct { Projects []Project \`json:"projects"\`; DefaultDir string \`json:"default_dir"\`; DefaultAgent string \`json:"default_agent"\`; Agents []string \`json:"agents"\` }` (agents sorted)
   - `func (s *server) projects(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, projectsOut, error)`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 - `TestProjects`: config with two projects → `out.Projects` in file order with expanded dirs and filled agents, `Agents == []string{"claude","codex"}`, empty projects list encodes as `[]`, not `null`.
 - `TestProjectsReadsEveryCall`: call, overwrite the file with invalid YAML, call → error with the path; fix the file, call → the new content.
 - `TestHTTPProjects`: over `httptest` with `connect`/`callTool` from `http_test.go`, `projects` returns the configured names.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `go test -run 'TestProjects|TestHTTPProjects' ./...`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement and register**
+- [x] **Step 3: Implement and register**
 
 Description: "List the projects start can open, from the go-ask config on this Mac: name, folder and default agent, plus the default folder, the default agent and the agent names start accepts. Reads only."
 
-- [ ] **Step 4: Run all tests**
+- [x] **Step 4: Run all tests**
 
 Run: `go test ./... && go vet ./...`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add projects.go projects_test.go main.go http.go http_test.go recap_test.go
