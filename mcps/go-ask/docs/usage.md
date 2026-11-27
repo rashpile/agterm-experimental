@@ -90,7 +90,7 @@ With a wrong token `claude mcp get go-ask` says `Server rejected the configured 
 An SSH tunnel needs no token and no open port. On the other machine:
 
 ```sh
-ssh -N -L 7275:127.0.0.1:7275 pkoptilin@10.0.0.2
+ssh -N -L 7275:127.0.0.1:7275 me@10.0.0.2
 ```
 
 It then registers `http://127.0.0.1:7275/mcp` as if the server ran there.
@@ -99,7 +99,7 @@ It then registers `http://127.0.0.1:7275/mcp` as if the server ran there.
 
 To keep the HTTP server running, give it to launchd. Save this as
 `~/Library/LaunchAgents/com.rashpile.go-ask.plist`. For other machines, add `-addr 10.0.0.2:7275`
-and `-token-file /Users/pkoptilin/.config/go-ask/token` to `ProgramArguments`, one `<string>` per
+and `-token-file /Users/me/.config/go-ask/token` to `ProgramArguments`, one `<string>` per
 word:
 
 ```xml
@@ -110,12 +110,12 @@ word:
   <key>Label</key><string>com.rashpile.go-ask</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/Users/pkoptilin/.local/bin/go-ask</string>
+    <string>/Users/me/.local/bin/go-ask</string>
     <string>-http</string>
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
-  <key>StandardErrorPath</key><string>/Users/pkoptilin/Library/Logs/go-ask.log</string>
+  <key>StandardErrorPath</key><string>/Users/me/Library/Logs/go-ask.log</string>
 </dict>
 </plist>
 ```
@@ -138,8 +138,8 @@ absolute path:
 
 ```json
 {"hooks": {
-  "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "/Users/pkoptilin/.local/bin/go-ask hook"}]}],
-  "Stop": [{"hooks": [{"type": "command", "command": "/Users/pkoptilin/.local/bin/go-ask hook"}]}]
+  "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "/Users/me/.local/bin/go-ask hook"}]}],
+  "Stop": [{"hooks": [{"type": "command", "command": "/Users/me/.local/bin/go-ask hook"}]}]
 }}
 ```
 
@@ -154,7 +154,7 @@ The hook prints nothing, never fails a turn and does nothing outside agterm. It 
 front of the hook command:
 
 ```json
-{"type": "command", "command": "GO_ASK_STATE_DIR=/path/to/state /Users/pkoptilin/.local/bin/go-ask hook"}
+{"type": "command", "command": "GO_ASK_STATE_DIR=/path/to/state /Users/me/.local/bin/go-ask hook"}
 ```
 
 ### Ollama for recap

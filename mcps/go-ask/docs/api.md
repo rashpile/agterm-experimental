@@ -130,11 +130,11 @@ Example:
 {"jsonrpc": "2.0", "id": 3, "result": {
   "structuredContent": {"sessions": [
     {"target": "7E1C11A9-3D4B-4609-AFAB-0DFD423D961C", "workspace": "ops", "name": "agent",
-     "pane": "left", "cwd": "/Users/pkoptilin/workspace/ops",
+     "pane": "left", "cwd": "/Users/me/workspace/ops",
      "foreground": "claude --resume 636abdbb-8439-493f-a620-cf7952b447f6", "agent": "claude"},
     {"target": "885D35D1-0109-4B67-A106-4064E0A1F435", "workspace": "agterm-experimental",
      "name": "sh:agterm-experimental", "pane": "left",
-     "cwd": "/Users/pkoptilin/workspace/repos/agterm-experimental",
+     "cwd": "/Users/me/workspace/repos/agterm-experimental",
      "foreground": "claude", "agent": "claude", "status": "active", "self": true}]},
   "content": [{"type": "text", "text": "{\"sessions\":[...]}"}]}}
 ```
@@ -455,7 +455,7 @@ Example:
 {"jsonrpc": "2.0", "id": 7, "result": {
   "structuredContent": {"recap": "1. Что сделано\n- ...", "language": "Russian", "target": "7E1C11A9-3D4B-4609-AFAB-0DFD423D961C",
                         "name": "agent", "model": "gemma4:e4b", "turns": 6,
-                        "transcript": "/Users/pkoptilin/.claude/projects/-Users-pkoptilin-workspace-ops/636abdbb-8439-493f-a620-cf7952b447f6.jsonl",
+                        "transcript": "/Users/me/.claude/projects/-Users-me-workspace-ops/636abdbb-8439-493f-a620-cf7952b447f6.jsonl",
                         "duration_ms": 36214, "prompt_tokens": 3889, "output_tokens": 1392},
   "content": [{"type": "text", "text": "{\"recap\":\"...\",...}"}]}}
 ```
