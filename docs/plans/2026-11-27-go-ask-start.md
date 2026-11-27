@@ -274,26 +274,26 @@ git commit -m "feat: go-ask ask focuses the target, by default over HTTP only"
   - `func shellQuote(s string) string` — POSIX single-quoting (`'` → `'\''`); words of `[A-Za-z0-9_./,=-]+` stay bare.
   - `func remoteCommand(l launch, stateDir string) (cmd string, applied bool, err error)` — for a Claude command: `l.Command` + ` --append-system-prompt-file <quoted path>` when `l.Prompt != ""` + ` --disallowedTools <quoted comma-joined>` when the list is non-empty; `applied` is true when anything was appended. Not Claude: `l.Command`, `false`, nil.
 
-- [ ] **Step 1: Write the failing tests in `remote_test.go`**
+- [x] **Step 1: Write the failing tests in `remote_test.go`**
 
 - `TestIsClaudeCommand`: `claude`, `claude --model opus`, `/opt/homebrew/bin/claude`, `FOO=1 claude` → true; `zsh -lc 'claude --model opus'`, `codex`, `pi`, `node claude-wrapper` → false.
 - `TestWritePromptFile`: same text twice → same path, file content equals the text, mode 0600; other text → other path.
 - `TestRemoteCommand`: `launch{Command:"claude", Prompt:"P", DisallowedTools:[]string{"AskUserQuestion"}}` → `claude --append-system-prompt-file <dir>/prompts/<hex>.md --disallowedTools AskUserQuestion`, `applied`; empty prompt and nil tools → `claude`, not applied; `Command:"codex"` with prompt and tools → `codex`, not applied, no file written.
 - `TestRemoteCommandQuoting`: state dir `t.TempDir()+"/a b"`, prompt with `'`, `"`, `$HOME`, a backtick, a newline and Cyrillic, tools `[AskUserQuestion, ExitPlanMode]`; a fake `claude` script on `PATH` (`t.Setenv("PATH", fakeDir+":"+os.Getenv("PATH"))`) prints its arguments NUL-separated; `exec.Command("/bin/sh", "-c", cmd)` (and `/bin/zsh -c` when it exists: agterm runs `--command` through a shell) prints exactly `--append-system-prompt-file`, <path with the space>, `--disallowedTools`, `AskUserQuestion,ExitPlanMode`; the file holds the prompt byte for byte. Do not use `commandWords` here: it does not honour quotes.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `go test -run 'TestIsClaudeCommand|TestWritePromptFile|TestRemoteCommand' ./...`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement `remote.go`** (`--command` runs through a shell, live check 5).
+- [x] **Step 3: Implement `remote.go`** (`--command` runs through a shell, live check 5).
 
-- [ ] **Step 4: Run all tests**
+- [x] **Step 4: Run all tests**
 
 Run: `go test ./... && go vet ./...`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add remote.go remote_test.go
