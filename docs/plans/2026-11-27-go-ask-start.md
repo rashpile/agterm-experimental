@@ -231,28 +231,28 @@ git commit -m "feat: go-ask hook records SessionStart as a ready record"
   - `func (s *server) sendRequest(ctx context.Context, p Pane, text string) (string, error)` — the body of today's `ask` from `checkSendable` through `setLastRequest`; returns the `request_id`. `ask` = resolve target + `sendRequest` + focus.
   - `func (a agtermctl) focus(ctx context.Context, p Pane, split bool) error` — `session select --target <sessionID>` (it switches the workspace itself), then, only when `split` (the session has a right pane in the tree), `session focus left|right --target <sessionID>`: on a session without a split agterm answers `session has no split` (checked live 2026-11-27).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 - `TestAskFocusDefaults`, table over `remote` × `Focus` (nil/true/false) with `fakeAgtermctlTree(t, treeJSON)`: `calls()` contains `session select --target <id>` and `session focus right --target <id>` (for a `:right` target) exactly when `focusOn` is true; remote+nil → focus, local+nil → none, `false` remote → none, `true` local → focus. The focus calls come after the last `session type`. A left target in a session without a right split → `session select` and no `session focus`.
 - `TestHTTPRemoteByHeader`: over `httptest`, a client without `X-Agterm-Session-Id` that calls `ask` causes `session select`; a client with the header (another pane than the target) does not.
 - `TestAskRefusedNoFocus`: `remote: true`, `blockedTreeJSON` → error, and `calls()` has no `session select`.
 - Existing `TestAsk*` and `TestHTTP*` still pass unchanged.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `go test -run 'TestAskFocus|TestAskRefusedNoFocus' ./...`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 A focus failure after a successful send does not fail `ask`: the text is already sent. Return the result with `Detail` set (add `askOut.Detail string \`json:"detail,omitempty"\``) to "sent, but focusing failed: …".
 
-- [ ] **Step 4: Run all tests**
+- [x] **Step 4: Run all tests**
 
 Run: `go test ./... && go vet ./...`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add main.go agterm.go http.go http_test.go

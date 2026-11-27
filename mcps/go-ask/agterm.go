@@ -272,6 +272,16 @@ func resolveTarget(panes []Pane, arg string) (Pane, error) {
 	return Pane{}, fmt.Errorf("session %s has no %s pane (is the split open?)", ids[0], want)
 }
 
+// hasSplit reports whether the session with id sessionID has a right pane in panes.
+func hasSplit(panes []Pane, sessionID string) bool {
+	for _, p := range panes {
+		if p.sessionID == sessionID && p.Pane == "right" {
+			return true
+		}
+	}
+	return false
+}
+
 // checkSendable refuses targets where typed text would do harm. A blocked agent shows a menu
 // (permission prompt, question) where the paste and the Enter would pick an answer.
 func checkSendable(p Pane) error {
@@ -396,5 +406,19 @@ func (a agtermctl) send(ctx context.Context, p Pane, text string) error {
 	case <-time.After(submitDelay):
 	}
 	_, err := a.run(ctx, []byte("\r"), args...)
+	return err
+}
+
+// focus brings p into view: it selects p's session, which also switches agterm to that
+// session's workspace, then, when the session has a right split, moves keyboard focus to p's
+// side. agterm answers "session has no split" to session focus on a session without one.
+func (a agtermctl) focus(ctx context.Context, p Pane, split bool) error {
+	if _, err := a.run(ctx, nil, "session", "select", "--target", p.sessionID); err != nil {
+		return err
+	}
+	if !split {
+		return nil
+	}
+	_, err := a.run(ctx, nil, "session", "focus", p.Pane, "--target", p.sessionID)
 	return err
 }

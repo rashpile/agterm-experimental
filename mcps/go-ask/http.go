@@ -41,7 +41,10 @@ func httpHandler(ctl agtermctl, token, dir, configPath string, deps recapDeps) h
 		} else {
 			log.Printf("new session from %s, self %s:%s", r.RemoteAddr, self.SessionID, self.Pane)
 		}
-		return newMCPServer(&server{ctl: ctl, self: self, dir: dir, deps: deps, configPath: configPath})
+		// A client without an agterm session header runs outside agterm: its user is not at the
+		// Mac's screen, so ask and start focus their target by default.
+		remote := self.SessionID == ""
+		return newMCPServer(&server{ctl: ctl, self: self, dir: dir, deps: deps, configPath: configPath, remote: remote})
 	}, &mcp.StreamableHTTPOptions{SessionTimeout: 24 * time.Hour})
 
 	mux := http.NewServeMux()

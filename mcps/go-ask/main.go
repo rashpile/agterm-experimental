@@ -42,6 +42,11 @@ type server struct {
 
 	configPath string // the go-ask config projects and start read on every call
 
+	// remote is true for an HTTP client whose first request had no X-Agterm-Session-Id: a
+	// client outside agterm, such as claude.ai on the phone, whose user cannot see the Mac.
+	// ask and start focus their target by default for it.
+	remote bool
+
 	mu            sync.Mutex
 	lastRequestID string // the request_id this MCP session's last ask returned
 }
@@ -58,6 +63,15 @@ func (s *server) lastRequest() string {
 	return s.lastRequestID
 }
 
+// focusOn says whether a tool brings its target into view: the focus argument when given,
+// else the client's default.
+func (s *server) focusOn(arg *bool) bool {
+	if arg != nil {
+		return *arg
+	}
+	return s.remote
+}
+
 type sessionsIn struct {
 	Agents bool `json:"agents,omitempty" jsonschema:"only panes running an agent CLI (claude, codex, pi, ...)"`
 }
@@ -69,6 +83,7 @@ type sessionsOut struct {
 type askIn struct {
 	Text      string `json:"text" jsonschema:"message to type into the session and submit"`
 	SessionID string `json:"session_id,omitempty" jsonschema:"focused for the pane the user has focus on in agterm; or a session id, unique id prefix or exact session name, with :right appended for the split pane. Omitted: the focused pane"`
+	Focus     *bool  `json:"focus,omitempty" jsonschema:"bring the session into view in agterm after sending. Default: true for a remote client (HTTP without an agterm session header), false for local ones"`
 }
 
 type askOut struct {
@@ -77,6 +92,7 @@ type askOut struct {
 	Name      string `json:"name"`
 	Agent     string `json:"agent,omitempty"`
 	RequestID string `json:"request_id" jsonschema:"pass to answer to get the reply to this message"`
+	Detail    string `json:"detail,omitempty" jsonschema:"what went wrong after the text was sent, such as a failed focus"`
 }
 
 type answerIn struct {
@@ -126,12 +142,29 @@ func (s *server) ask(ctx context.Context, _ *mcp.CallToolRequest, in askIn) (*mc
 	if err != nil {
 		return nil, askOut{}, err
 	}
-	if err := checkSendable(p); err != nil {
+	id, err := s.sendRequest(ctx, p, in.Text)
+	if err != nil {
 		return nil, askOut{}, err
+	}
+	out := askOut{Sent: true, Target: p.Target, Name: p.Name, Agent: p.Agent, RequestID: id}
+	if s.focusOn(in.Focus) {
+		// The text is already sent: a failed focus does not fail ask.
+		if err := s.ctl.focus(ctx, p, hasSplit(panes, p.sessionID)); err != nil {
+			out.Detail = "sent, but focusing failed: " + err.Error()
+		}
+	}
+	return nil, out, nil
+}
+
+// sendRequest types text into p and submits it, after checking p can take it and saving the
+// request answer reads. It returns the request_id and makes it this MCP session's last.
+func (s *server) sendRequest(ctx context.Context, p Pane, text string) (string, error) {
+	if err := checkSendable(p); err != nil {
+		return "", err
 	}
 	id, err := newRequestID()
 	if err != nil {
-		return nil, askOut{}, fmt.Errorf("new request_id: %w", err)
+		return "", fmt.Errorf("new request_id: %w", err)
 	}
 	// The request is saved before the send: a reply must never arrive for a request that answer
 	// cannot find. The hash is of the text pastePayload types, which has ESC removed.
@@ -141,17 +174,17 @@ func (s *server) ask(ctx context.Context, _ *mcp.CallToolRequest, in askIn) (*mc
 		PaneID: p.paneID,
 		Name:   p.Name,
 		Agent:  p.Agent,
-		Hash:   promptHash(strings.ReplaceAll(in.Text, "\x1b", "")),
+		Hash:   promptHash(strings.ReplaceAll(text, "\x1b", "")),
 		SentAt: time.Now().UnixMilli(),
 	}
 	if err := saveRequest(s.dir, req); err != nil {
-		return nil, askOut{}, fmt.Errorf("save request: %w. Nothing was sent", err)
+		return "", fmt.Errorf("save request: %w. Nothing was sent", err)
 	}
-	if err := s.ctl.send(ctx, p, in.Text); err != nil {
-		return nil, askOut{}, fmt.Errorf("send to %s: %w", p.Target, err)
+	if err := s.ctl.send(ctx, p, text); err != nil {
+		return "", fmt.Errorf("send to %s: %w", p.Target, err)
 	}
 	s.setLastRequest(id)
-	return nil, askOut{Sent: true, Target: p.Target, Name: p.Name, Agent: p.Agent, RequestID: id}, nil
+	return id, nil
 }
 
 func (s *server) answer(ctx context.Context, _ *mcp.CallToolRequest, in answerIn) (*mcp.CallToolResult, answerOut, error) {
@@ -229,6 +262,8 @@ func newMCPServer(s *server) *mcp.Server {
 			"Pass the request_id to answer later to get the reply. " +
 			"Without session_id it goes to the pane the user has focus on in agterm. " +
 			"Whatever was already typed in the target's input is cleared first. " +
+			"focus brings the target into view in agterm after sending; default true for a remote client " +
+			"(HTTP without an agterm session header), false for local ones. " +
 			"Refuses the caller's own pane and any pane at a bare shell, where the text would run as commands.",
 	}, s.ask)
 	mcp.AddTool(srv, &mcp.Tool{
