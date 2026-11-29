@@ -70,8 +70,9 @@ ask (which of the worktree (`mode`) and `leftovers` questions the run asks: the 
 preset's, none under autonomous and both otherwise; a question left out needs its `defaults` key),
 defaults, brainstorm_entry, plan_entry, plan_reviewer, plan_reviewer_model (the reviewer's
 frontmatter `model`), exec_root (the exec companion), exec_scripts, exec_rules, exec_data
-(<profile>/data/<exec companion>), review_entry, review_scripts, review_data; paths are absolute
-and a skipped phase's keys are null. default_branch is the last line <exec_scripts>/detect-branch.sh
+(<profile>/data/<exec companion>), review_entry, review_scripts, review_data, review_confirming
+(phases.review.confirming, the revmux profile of the leftovers fix's confirming round, `final`
+when absent); paths are absolute and a skipped phase's keys are null. default_branch is the last line <exec_scripts>/detect-branch.sh
 prints within 60 s (else local git steps). The check warnings (a review `requires` command missing
 on PATH among them) and one for a review phase that is `skip` join init's warnings. `status` warns
 on a run whose state has none of these keys (started before profiles).
@@ -177,7 +178,8 @@ their $VAR forms, a ${VAR:-x}-style form) or ${user_config.…}; a `template: tr
 scanned as an install would leave it. Any other $CLAUDE_… variable is a warning. `rewritten_for`
 (the dir install-default, import and accept rewrote the copies for) other than the profile's dir
 is an error: the profile was copied or moved. A review `requires` command missing on PATH is a
-warning (`requires` is a review field only); `updates` are outdated's for the make-task: and
+warning (`requires` is a review field only); `confirming` (review only) must be one id-shaped
+word; `updates` are outdated's for the make-task: and
 plugin: sources (one it cannot read is a warning). `status` prints autonomy, gates and ask (resolved),
 defaults, phases and every companion with its source, version and `modified` (companions/<id>
 differs from upstream/<id>; null without an upstream/<id>).
@@ -3191,12 +3193,15 @@ PROFILE_PHASES = tuple(p for p in PHASE_IDS if p != "finalize")
 SKIPPABLE_PHASES = ("brainstorm", "review")
 PHASE_FIELDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     # phase: (required fields, optional fields); `requires` (commands on PATH) only on review, where a
-    # missing one counts as a failed preflight: no other phase has a step that acts on it
+    # missing one counts as a failed preflight: no other phase has a step that acts on it; `confirming`
+    # (review only) is the revmux profile of the leftovers fix's confirming round, `final` when absent
     "brainstorm": (("companion", "entry"), ()),
     "plan": (("companion", "entry"), ("reviewer",)),
     "exec": (("companion", "scripts", "rules"), ()),
-    "review": (("companion", "entry", "scripts"), ("requires",)),
+    "review": (("companion", "entry", "scripts"), ("requires", "confirming")),
 }
+# the revmux profile of the leftovers fix's confirming round when phases.review has no `confirming`
+CONFIRMING_DEFAULT = "final"
 # the exec companion contract: its `scripts` dir holds these, `scripts`/../references/prompts/ the prompts
 # (where resolve-file.sh reads them)
 EXEC_CONTRACT_SCRIPTS = (
@@ -3267,6 +3272,7 @@ PROFILE_STATE_KEYS = (
     "review_entry",
     "review_scripts",
     "review_data",
+    "review_confirming",
 )
 
 
@@ -3552,6 +3558,12 @@ def check_phase(d: Path, pid: str, spec: Any, errors: list[str], warnings: list[
             for cmd in requires:
                 if shutil.which(cmd) is None:
                     warnings.append(f"{where} requires {cmd!r}, which is not on PATH; the {pid} phase cannot run")
+    # a revmux profile name goes into `--profile <name>` unquoted: one id-shaped word (its existence is
+    # the run's check, against the main checkout's `revmux config`)
+    if "confirming" in fields and "confirming" in spec:
+        name = spec["confirming"]
+        if not isinstance(name, str) or not re.fullmatch(ID, name):
+            errors.append(f"{where}.confirming: expected a revmux profile name (letters, digits, . _ -), got {name!r}")
     comp = spec.get("companion")
     if comp in (None, ""):
         return
@@ -3859,6 +3871,7 @@ def run_profile(d: Path) -> tuple[dict[str, Any], list[str]]:
             review_entry=path(root, spec, "entry"),
             review_scripts=path(root, spec, "scripts"),
             review_data=str(d / "data" / spec["companion"]),
+            review_confirming=spec.get("confirming") or CONFIRMING_DEFAULT,
         )
     else:
         warnings.append(f"profile {name}: phases.review is skip; the review phase does not run")

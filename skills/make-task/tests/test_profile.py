@@ -322,6 +322,10 @@ FAILURES: list[tuple[str, Callable[[Path], None], str]] = [
         "not valid YAML",
     ),
     ("requires with an empty name", phase("review", requires=["revmux", " "]), "requires: expected a list"),
+    ("confirming empty", phase("review", confirming=""), "confirming: expected a revmux profile name"),
+    ("confirming not a string", phase("review", confirming=["final"]), "confirming: expected a revmux profile name"),
+    ("confirming not a shell word", phase("review", confirming="claude only"), "confirming: expected a revmux profile name"),
+    ("confirming with a shell char", phase("review", confirming="final;rm"), "confirming: expected a revmux profile name"),
     ("requires with a non-string", phase("review", requires=["revmux", 3]), "requires: expected a list"),
     ("schema too new", config(schema=2), "newer than this make-task"),
     ("schema too old", config(schema=0), "older than this make-task"),
@@ -551,6 +555,24 @@ def test_check_requires_only_on_review(mt: Callable[..., Result], profile_factor
     _, out = check(mt, d)
     assert out["ok"] is True, out
     assert out["warnings"] == ["phases.plan: unknown field 'requires' (fields: companion, entry, reviewer)"]
+
+
+def test_review_confirming_defaults_to_final(mt: Callable[..., Result], profile_factory: Factory) -> None:
+    """The leftovers fix's confirming round runs under `final` unless phases.review.confirming names another
+    revmux profile; a skipped review has none."""
+    d = profile_factory()
+    values, _ = MT.run_profile(d)
+    assert values["review_confirming"] == "final"
+    reconfig(d, lambda c: c["phases"]["review"].update(confirming="claude-only"))
+    _, out = check(mt, d)
+    assert (out["ok"], out["warnings"]) == (True, []), out
+    values, _ = MT.run_profile(d)
+    assert values["review_confirming"] == "claude-only"
+    _, st = profile(mt, "status", "--dir", str(d))
+    assert st["phases"]["review"]["confirming"] == "claude-only"
+    reconfig(d, lambda c: c["phases"].update(review="skip"))
+    values, _ = MT.run_profile(d)
+    assert values["review_confirming"] is None
 
 
 def test_non_string_yaml_values_are_errors_not_tracebacks(mt: Callable[..., Result], profile_factory: Factory) -> None:

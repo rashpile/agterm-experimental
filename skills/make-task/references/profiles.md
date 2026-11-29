@@ -52,10 +52,13 @@ The `phases` map in `profile.md` names a companion for each phase and paths insi
 | `brainstorm` | `companion`, `entry` | — | yes |
 | `plan` | `companion`, `entry` | `reviewer` | no |
 | `exec` | `companion`, `scripts`, `rules` | — | no |
-| `review` | `companion`, `entry`, `scripts` | `requires` | yes |
+| `review` | `companion`, `entry`, `scripts` | `requires`, `confirming` | yes |
 
 `requires` (review only) lists commands that must be on PATH. A missing one is a `check` warning, and
-SKILL.md Start step 3 counts it as a failed preflight, so the run asks the preflight question. Finalize is not
+SKILL.md Start step 3 counts it as a failed preflight, so the run asks the preflight question.
+`confirming` (review only) names the revmux profile of the leftovers fix's confirming round, `final` when
+absent; the `## review` section steers only the loop's rounds. `check` takes one id-shaped word; the run's
+preflight, against the main checkout's `revmux config`, reports a profile revmux does not know. Finalize is not
 in the map: it always runs with the exec companion. A `## finalize` section in the body is the user's own
 step at the end of the run (SKILL.md Completion step 5), not an instruction to the finalizer. `autonomy` is `autonomous`, `default` or
 `interactive`; `gates`, when present, replaces the preset's gates; `ask`, when present, lists which of
@@ -137,6 +140,9 @@ one line or one map entry at a time, never by rewriting the whole frontmatter.
      When it runs a skill, that skill becomes a copy in the profile like any companion (Replacing a
      phase, steps 1, 2 and 4, with no `phases` entry), and the section names its file by the path inside
      the profile, `companions/<id>/<file>`.
+     `## review` text that picks the revmux profile or its agents (Claude only, no Codex) does not reach
+     the leftovers fix's confirming round: ask whether that round should follow it too, and write the
+     answer as `confirming: <revmux profile>` in `phases.review` (one of `revmux config`'s profile names).
    - `skip`: write `<phase>: skip` in the `phases` map. Say what it means first. Without brainstorm the
      task text is the design. Without review no review round runs and the run ends `review skipped`,
      never `clean`; make-task records that as an assumption and asks no question about it.
