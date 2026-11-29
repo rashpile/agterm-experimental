@@ -313,6 +313,7 @@ def run_profile_values(d: Path) -> dict:
         "review_entry": str(companion_path(d, "review", "entry")),
         "review_scripts": str(companion_path(d, "review", "scripts")),
         "review_data": str(d / "data" / phases["review"]["companion"]),
+        "review_confirming": "final",
     }
 
 
@@ -391,7 +392,7 @@ def test_init_skipped_phases_have_null_keys_and_a_review_warning(mt, git_repo, p
     d = profile_factory("p", config={"phases": phases})
     info = init(mt, git_repo, profile=d)
     expected = run_profile_values(d)
-    for key in ("brainstorm_entry", "review_entry", "review_scripts", "review_data"):
+    for key in ("brainstorm_entry", "review_entry", "review_scripts", "review_data", "review_confirming"):
         expected[key] = None
     assert {k: info[k] for k in MT.PROFILE_STATE_KEYS} == expected
     assert info["warnings"] == ["profile p: phases.review is skip; the review phase does not run"]

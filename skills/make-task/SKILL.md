@@ -79,6 +79,7 @@ when the part below `companions/<id>/` holds it (a `phases` path in `profile.md`
 | `<exec_rules>` | its custom-rules script |
 | `<exec_data>` | its data dir: the user-level prompt and rule overrides (starts empty, may not exist) |
 | `<review_entry>`, `<review_scripts>`, `<review_data>` | the review companion's entry file, its scripts (`preflight.sh`, `task-state.sh`), its data dir |
+| `<review_confirming>` | the revmux profile of the leftovers fix's confirming round: the profile's `phases.review.confirming`, `final` when it has none |
 
 **`<branch>` is always the `branch` init reported** (where the user started, null on a detached HEAD),
 never the feature branch.
@@ -746,8 +747,9 @@ copy already carries make-task's other changes to revmux (`assets/profiles/defau
 drop them:
 
 - **Step 0**: before round 1 run preflight again with the profile round 1 will use:
-  `(cd <main_checkout> && bash <review_scripts>/preflight.sh <profile>)`; failure → Errors row for revmux
-  exit 2. The linked-worktree notice becomes `mt event "<notice>"`.
+  `(cd <main_checkout> && bash <review_scripts>/preflight.sh <profile>)`, and, when `<review_confirming>`
+  is another profile, with `<review_confirming>` too (it reports a profile `revmux config` does not
+  know); failure → Errors row for revmux exit 2. The linked-worktree notice becomes `mt event "<notice>"`.
 - **Step 0.5**: never create or offer the project profile (`.revmux/profile.md`) and never write a
   round-local `input/profile.md`: either would set the review standard of the user's repository unasked.
   If `revmux config` shows no `paths.profile_fallback`,
@@ -863,8 +865,9 @@ the final report.
 
 The fix answer runs one fixer subagent between `mt checkpoint begin review.fix.leftovers` and
 `mt checkpoint end review.fix.leftovers` (`FINDINGS_LIST` = the open gating and deferred findings, or the
-listed minors, narrowed by the free text) and one confirming round with revmux profile `final` (its
-`goal.md` is the merge gate), recorded with
+listed minors, narrowed by the free text) and one confirming round with revmux profile
+`<review_confirming>` (its `goal.md` is the merge gate; neither the profile's `## review` section nor the
+review companion's copy picks another), recorded with
 `mt review result <state_dir>/revmux/round-<n>.json --round <n> --confirming`: that settles the deferred
 findings carried from earlier rounds.
 Whatever that round reports is final: no further loop; new gating findings or a degraded round make the run
