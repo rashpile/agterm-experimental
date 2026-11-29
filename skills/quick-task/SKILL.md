@@ -95,11 +95,19 @@ git commit -m "<message>" -- <task's paths>
 
 ## 8. Report
 
-- what changed (files, one line each) and the commit sha;
-- tests and linters run, with their result;
-- review: findings fixed, findings rejected and why;
-- assumptions made;
-- the user's dirty paths still uncommitted, when there are any.
+The report is the user's whole picture of the task: they read it without having followed the work.
+It has these parts, in this order, each in plain words:
+
+1. **Problem** — what was wrong or missing and how it showed, in the user's terms (the symptom or the
+   need, not the files).
+2. **What was done** — the change in one or two sentences, then the files, one line each, and the
+   commit sha.
+3. **Why this way** — the approach taken and the reason; each alternative that was considered and why
+   it lost; the assumptions made (Questions).
+4. **Checked** — the tests and linters run, with their result; the review's findings fixed, and those
+   rejected with the reason.
+5. **Left** — what the task did not cover, and the user's dirty paths still uncommitted. Omit the part
+   when both are empty.
 
 ## Run in an agterm companion
 
