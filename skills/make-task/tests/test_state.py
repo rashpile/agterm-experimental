@@ -785,6 +785,89 @@ def test_set_worktree_path_turns_on_worktree_mode(mt, git_repo, run_state):
     assert s["worktree"] is True and s["worktree_path"] == "/abs/wt"
 
 
+def test_head_stores_the_trees_head(mt, git_repo, run_state):
+    """`mt head` reads HEAD itself, so no Bash call needs `$(git rev-parse HEAD)`, which the worktree guard refuses."""
+    run = Path(init(mt, git_repo)["state_dir"])
+    sha = git(git_repo, "rev-parse", "HEAD")
+    r = mt("head", "review_base", "loop_start_sha")
+    assert r.code == 0, r.err
+    assert r.out.split() == [f"review_base={sha}", f"loop_start_sha={sha}"]
+    s = run_state(run)
+    assert (s["review_base"], s["loop_start_sha"]) == (sha, sha)
+    r = mt("head", "mode")
+    assert r.code == 1 and "unknown key 'mode'" in r.err
+
+
+def test_head_keeps_reviewed_sha_written_once(mt, git_repo, run_state):
+    run = Path(init(mt, git_repo)["state_dir"])
+    assert mt("head", "reviewed_sha").code == 0
+    assert mt("head", "reviewed_sha").code == 0, "the same HEAD again is harmless"
+    first = run_state(run)["reviewed_sha"]
+    (git_repo / "b.txt").write_text("b\n")
+    git(git_repo, "add", "b.txt")
+    git(git_repo, "commit", "-q", "-m", "b")
+    r = mt("head", "loop_start_sha", "reviewed_sha")
+    assert r.code == 1 and "reviewed_sha is already" in r.err
+    s = run_state(run)
+    assert s["reviewed_sha"] == first and s["loop_start_sha"] is None, "a refused head changes nothing"
+
+
+def test_head_refuses_a_cwd_outside_the_worktree(mt, git_repo, tmp_path):
+    init(mt, git_repo)
+    wt = tmp_path / "wt"
+    git(git_repo, "worktree", "add", "-q", "-b", "feat", str(wt))
+    assert mt("set", f"worktree_path={wt.resolve()}").code == 0
+    r = mt("head", "review_base", cwd=git_repo)
+    assert r.code == 1 and "run mt from inside" in r.err
+    assert mt("head", "review_base", cwd=wt).code == 0
+
+
+def test_main_branch_checks_the_main_checkout(mt, git_repo, tmp_path):
+    """From inside the worktree, the main checkout's branch is read by mt, never by `git -C <main_checkout>`."""
+    init(mt, git_repo)
+    wt = tmp_path / "wt"
+    git(git_repo, "worktree", "add", "-q", "-b", "feat", str(wt))
+    r = mt("main-branch", "--expect", "main", cwd=wt)
+    assert r.code == 0 and r.out.strip() == "main_branch=main"
+    git(git_repo, "checkout", "-q", "-b", "other")
+    r = mt("main-branch", "--expect", "main", cwd=wt)
+    assert r.code == 1 and "is on other, not main" in r.err
+    git(git_repo, "checkout", "-q", "--detach")
+    assert mt("main-branch", "--expect", "", cwd=wt).code == 0
+
+
+def test_revmux_exclude_writes_the_shared_info_exclude(mt, git_repo, tmp_path):
+    wt = tmp_path / "wt"
+    git(git_repo, "worktree", "add", "-q", "-b", "feat", str(wt))
+    exclude = git_repo / ".git" / "info" / "exclude"
+    exclude.write_text("# keep\n*.log")
+    r = mt("revmux", "exclude", "--toplevel", str(wt))
+    assert r.code == 0 and r.out.strip() == "revmux_exclude=added"
+    assert exclude.read_text() == "# keep\n*.log\n.revmux/tasks/\n"
+    for top in (wt, git_repo):
+        r = mt("revmux", "exclude", "--toplevel", str(top))
+        assert r.code == 0 and r.out.strip() == "revmux_exclude=already"
+    assert exclude.read_text().count(".revmux/tasks/") == 1
+
+
+def test_revmux_archive_copies_the_task_dir(mt, tmp_path):
+    src = tmp_path / "wt" / ".revmux" / "tasks"
+    (src / "feat" / "01-initial").mkdir(parents=True)
+    (src / "feat" / "01-initial" / "report.json").write_text("{}")
+    dest = tmp_path / "main" / ".revmux" / "tasks"
+    args = ("revmux", "archive", "--task", "feat", "--from", str(src), "--to", str(dest))
+    r = mt(*args)
+    assert r.code == 0 and r.out.strip() == f"revmux_archive={dest / 'feat'}"
+    assert (dest / "feat" / "01-initial" / "report.json").read_text() == "{}"
+    r = mt(*args)
+    taken = Path(r.out.strip().removeprefix("revmux_archive="))
+    assert r.code == 0 and taken.parent == dest and taken.name.startswith("feat.")
+    assert (taken / "01-initial" / "report.json").is_file(), "a taken name never overwrites an earlier archive"
+    r = mt("revmux", "archive", "--task", "gone", "--from", str(src), "--to", str(dest))
+    assert r.code == 0 and r.out.strip() == "revmux_archive=none"
+    assert mt("revmux", "archive", "--task", "../x", "--from", str(src), "--to", str(dest)).code == 1
+
+
 def test_status_prints_phase_values_and_begun(mt, git_repo, run_state):
     run = Path(init(mt, git_repo)["state_dir"])
     mt("phase", "exec", "--activity", "Task 1")

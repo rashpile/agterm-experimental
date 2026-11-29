@@ -14,6 +14,8 @@ Usage:
     mt [--run DIR] init --title T --profile-dir DIR
     mt [--run DIR] status
     mt [--run DIR] set KEY=VALUE ...
+    mt [--run DIR] head KEY ...
+    mt [--run DIR] main-branch --expect BRANCH
     mt [--run DIR] phase ID [--activity A] [--note N] [--skipped]
     mt [--run DIR] activity A [--wait]
     mt [--run DIR] assume TEXT --why W
@@ -35,6 +37,8 @@ Usage:
     mt [--run DIR] done --status S [--note N]
     mt [--run DIR] revmux aside --state-dir DIR --toplevel DIR
     mt [--run DIR] revmux put-back --state-dir DIR --toplevel DIR
+    mt [--run DIR] revmux exclude --toplevel DIR
+    mt [--run DIR] revmux archive --task T --from DIR --to DIR
     mt profile resolve|check|status|install-default [--profile NAME | --dir DIR]
     mt profile import ID --source S [--replace] [--profile NAME | --dir DIR]
     mt profile outdated [--network] [--profile NAME | --dir DIR]
@@ -294,6 +298,8 @@ CLEARABLE_KEYS = ("stash_ref", "worktree_path")
 # keys set once: a second, different value is refused (reviewed_sha set again after finalize would vouch
 # for the finalizer's own commits)
 WRITE_ONCE_KEYS = ("reviewed_sha",)
+# keys `mt head` fills with the HEAD of the tree the commits go to
+HEAD_KEYS = ("review_base", "loop_start_sha", "reviewed_sha")
 SET_CHOICES = {
     "mode": ("worktree", "inplace"),
     "stop_reason": ("clean", "not-converging", "round-cap", "degraded", "skipped"),
@@ -978,6 +984,39 @@ def cmd_set(args: argparse.Namespace) -> int:
         if key == "worktree_path" and value:
             state["worktree"] = True
     save(run, state)
+    return 0
+
+
+def cmd_head(args: argparse.Namespace) -> int:
+    """Store HEAD of cwd's toplevel (the worktree in worktree mode) under each KEY; print KEY=SHA."""
+    for key in args.keys:
+        if key not in HEAD_KEYS:
+            raise MtError(f"head: unknown key {key!r}; allowed: {', '.join(HEAD_KEYS)}")
+    run = resolve_run(args.run)
+    state = load(run)
+    sha = git("rev-parse", "HEAD", cwd=cwd_toplevel(state))
+    for key in args.keys:
+        if key in WRITE_ONCE_KEYS and state.get(key) and sha != state[key]:
+            raise MtError(f"head: {key} is already {state[key]}; it is written once; a rerun keeps the first value")
+    for key in args.keys:
+        state[key] = sha
+    save(run, state)
+    for key in args.keys:
+        print(f"{key}={sha}")
+    return 0
+
+
+def cmd_main_branch(args: argparse.Namespace) -> int:
+    """Check that the main checkout is still on BRANCH ('' for a detached HEAD); print main_branch=<name>."""
+    run = resolve_run(args.run)
+    state = load(run)
+    current = git("branch", "--show-current", cwd=state["main_checkout"])
+    if current != args.expect:
+        raise MtError(
+            f"main-branch: the main checkout {state['main_checkout']} is on {current or 'a detached HEAD'!s}, "
+            f"not {args.expect or 'a detached HEAD'}"
+        )
+    print(f"main_branch={current}")
     return 0
 
 
@@ -3075,6 +3114,45 @@ def cmd_revmux(args: argparse.Namespace) -> int:
     return result.code
 
 
+def cmd_revmux_exclude(args: argparse.Namespace) -> int:
+    """Make git ignore .revmux/tasks/ through the shared info/exclude; print revmux_exclude=already|added."""
+    top = args.toplevel
+    r = subprocess.run(["git", "check-ignore", "-q", ".revmux/tasks/x"], cwd=top, capture_output=True, check=False)
+    if r.returncode == 0:
+        print("revmux_exclude=already")
+        return 0
+    if r.returncode != 1:
+        raise MtError(f"revmux exclude: git check-ignore failed: {r.stderr.decode(errors='replace').strip()}")
+    common = git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=top)
+    exclude = Path(common) / "info" / "exclude"
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    old = exclude.read_bytes() if exclude.exists() else b""
+    with exclude.open("ab") as f:
+        f.write((b"" if not old or old.endswith(b"\n") else b"\n") + b".revmux/tasks/\n")
+    print("revmux_exclude=added")
+    return 0
+
+
+def cmd_revmux_archive(args: argparse.Namespace) -> int:
+    """Copy <from>/<task> into <to>/<task> (a free <task>.<stamp> name when taken); print revmux_archive=..."""
+    if not args.task or "/" in args.task or args.task in (".", ".."):
+        raise MtError(f"revmux archive: bad task name {args.task!r}")
+    src = Path(args.src) / args.task
+    if not src.is_dir():
+        print("revmux_archive=none")
+        return 0
+    dest_root = Path(args.dest)
+    dest = dest_root / args.task
+    if dest.exists():
+        dest = dest_root / f"{args.task}.{time.strftime('%Y%m%d-%H%M%S')}"
+    if dest.exists():
+        raise MtError(f"revmux archive: {dest} exists")
+    dest_root.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(src, dest, symlinks=True)
+    print(f"revmux_archive={dest}")
+    return 0
+
+
 # ---------------------------------------------------------------- frontmatter
 
 FRONTMATTER = re.compile(r"\A---[ \t]*\r?\n(.*?)^---[ \t]*(?:\r?\n|\Z)", re.DOTALL | re.MULTILINE)
@@ -4636,6 +4714,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_set)
 
+    p = sub.add_parser("head", help=f"store HEAD of the tree the commits go to; keys: {', '.join(HEAD_KEYS)}")
+    p.add_argument("keys", nargs="+", metavar="KEY")
+    p.set_defaults(func=cmd_head)
+
+    p = sub.add_parser("main-branch", help="check that the main checkout is still on BRANCH ('' = detached)")
+    p.add_argument("--expect", required=True, metavar="BRANCH", help="the branch init reported ('' for detached)")
+    p.set_defaults(func=cmd_main_branch)
+
     p = sub.add_parser("phase", help="finish the running phase and start (or skip) ID")
     p.add_argument("id", metavar="ID", help=f"one of: {', '.join(PHASE_IDS)}")
     p.add_argument("--activity", help="new 'now' line")
@@ -4744,7 +4830,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--note", metavar="N", help="closing note shown on the now line and in the timeline")
     p.set_defaults(func=cmd_done)
 
-    p = sub.add_parser("revmux", help="set the tracked .revmux/ working copies aside and put them back (in place)")
+    p = sub.add_parser(
+        "revmux", help="the .revmux/ working copies (aside, put-back), the tasks dir's ignore rule and its archive copy"
+    )
     rx = p.add_subparsers(dest="action", required=True, metavar="ACTION")
     for action, text in (
         ("aside", "save raw copies, check out HEAD's version; revmux_tree=aside|none (0), differs|unsafe|failed (1)"),
@@ -4754,6 +4842,15 @@ def build_parser() -> argparse.ArgumentParser:
         a.add_argument("--state-dir", required=True, metavar="DIR", help="the run's state_dir (holds revmux-tree/)")
         a.add_argument("--toplevel", required=True, metavar="DIR", help="the checkout's toplevel")
         a.set_defaults(func=cmd_revmux)
+
+    a = rx.add_parser("exclude", help="ignore .revmux/tasks/ via the shared info/exclude; revmux_exclude=already|added")
+    a.add_argument("--toplevel", required=True, metavar="DIR", help="the tree the review runs on")
+    a.set_defaults(func=cmd_revmux_exclude)
+    a = rx.add_parser("archive", help="copy a worktree's revmux task dir into the main archive; revmux_archive=DIR|none")
+    a.add_argument("--task", required=True, metavar="T", help="the revmux task id")
+    a.add_argument("--from", dest="src", required=True, metavar="DIR", help="the worktree's tasks dir")
+    a.add_argument("--to", dest="dest", required=True, metavar="DIR", help="the main checkout's tasks dir")
+    a.set_defaults(func=cmd_revmux_archive)
 
     # every profile command names its profile the same way: --profile NAME or --dir DIR, never --run
     def target_parser(dir_help: str) -> argparse.ArgumentParser:

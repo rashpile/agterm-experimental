@@ -128,10 +128,32 @@ the Question rule, no menus, the review scope fixed); `assets/profiles/default/U
 
 A `cd` in one Bash call carries into the next, so **never run a bare `cd`**.
 
-- Commands that must run in the main checkout: a subshell `(cd <main_checkout> && …)` or `git -C <main_checkout> …`.
+- Commands that must run in the main checkout: a subshell `(cd <main_checkout> && …)`, with no git in
+  that Bash call (Worktree isolation). Git on the main checkout goes through `mt` (`mt main-branch`,
+  `mt revmux exclude`).
 - The session's cwd changes only through `EnterWorktree`.
-- In worktree mode `mt refresh` (and `mt plan`, `mt artifact changes`) compare cwd's toplevel with the
-  stored `worktree_path` and fail when they differ. That failure means the session left its tree: stop.
+- In worktree mode `mt refresh` (and `mt plan`, `mt artifact changes`, `mt head`) compare cwd's toplevel
+  with the stored `worktree_path` and fail when they differ. That failure means the session left its
+  tree: stop.
+
+## Worktree isolation
+
+After `EnterWorktree`, Claude Code checks every Bash command's text, and every Write and Edit, and refuses
+what could reach the main checkout. A refusal is not an error of the run: rewrite the call by these rules
+and run it again. Never work around one by changing what a step does. From `EnterWorktree` on, every Bash
+call of this session and of its subagents follows them:
+
+- Git runs in the worktree: `git …` from cwd, or `git -C <toplevel>` with the path written out. Never
+  `git -C <main_checkout>`, and never a `cd <main_checkout>` in a Bash call that also names git (a
+  subshell counts).
+- Git never runs inside `$(…)` or backticks. A HEAD that goes into the run state goes through
+  `mt head <key>`; a value a later call needs (a branch name, a sha) is read in its own call and written
+  out in the next.
+- Every word of a git command is written out: no unquoted variable that expands to a path list.
+- Write and Edit never target a path in the main checkout. A file the run needs from there is moved or
+  copied with `mv`/`cp` in Bash; the revmux tasks dir lives in the worktree (Where revmux runs).
+- `(cd <main_checkout> && revmux …)`, `(cd <main_checkout> && bash <script> …)` and every `mt` call are
+  fine: the check reads the command's text, not what a program runs.
 
 ## Recovery
 
@@ -401,6 +423,10 @@ MAKE-TASK HARNESS RULES (they override anything above that conflicts):
   Do not use stage-and-commit.sh: it ends in a bare git commit, which commits everything staged, not
   only your paths. Never git add -A, git add ., git commit -a, git stash or git checkout -- on
   paths you did not change. Never stage anything under .revmux/.
+- Write every word of a git command out: each path in full, no shell variable holding paths, no git
+  inside $(...) or backticks. Change files with the Edit and Write tools, not with shell heredocs or
+  scripts that write files. When a command is refused because the session is isolated in a worktree,
+  rewrite it by these rules and run it again.
 - The user's own uncommitted edits to these paths are stashed and come back at the end: <pre-existing paths>.
   Never git stash, git stash pop/apply/drop or git checkout them; edit and commit one only when the plan
   needs that file changed.
@@ -549,11 +575,12 @@ file: this section is the playbook.
      `name` differs from `base` → `mt assume "branch <name>" --why "<base> is taken by an earlier branch or
      worktree"`. Never run `create-branch.sh <plan>` itself: it checks out an existing branch of that name.
    - worktree chosen → the `EnterWorktree` tool with `name` (the session moves into
-     `.claude/worktrees/<name>/` on branch `worktree-<name>`); `git -C <wt> branch -m <name>` (never `-M`:
-     it would overwrite a branch of the user's; failing → Errors row "worktree branch"); verify
-     `git -C <main_checkout> branch --show-current` still prints the `branch` init reported (changed →
-     `mt fail` and stop: isolation breach); `mt set worktree_path=<wt>`; then `mkdir -p` the plan's
-     directory in the worktree and `mv` the untracked plan file there from the main checkout;
+     `.claude/worktrees/<name>/` on branch `worktree-<name>`; Worktree isolation applies from here on);
+     `git branch -m <name>` (never `-M`: it would overwrite a branch of the user's; failing → Errors row
+     "worktree branch"); verify with `mt main-branch --expect '<branch>'` (`''` when `branch` is null)
+     that the main checkout is still on the `branch` init reported (exit 1 → `mt fail` and stop: isolation
+     breach); `mt set worktree_path=<wt>`; then `mkdir -p` the plan's directory in the worktree and `mv`
+     the untracked plan file there from the main checkout;
    - in place (or dirty linked worktree), in this order, so that nothing that can fail runs while the
      user's edits sit only in the stash:
      1. **Branch first.** When the name recipe ran: `git -C <toplevel> checkout -b <name>`. It starts at the
@@ -651,12 +678,13 @@ file: this section is the playbook.
         - anything else → Errors row "stash push fails".
    - then, in both modes and in the tree the commits go to (`<toplevel>` is the worktree in worktree
      mode), record where the task's work starts and commit the plan (only that path):
-     `mt set review_base=$(git -C <toplevel> rev-parse HEAD)` (the review, the Changes view and the
+     `mt head review_base` (the review, the Changes view and the
      finalizer's squash limit all start there; the next `mt plan` turns the Changes button on, so the
      user can follow the task's work while it runs), then
      `git -C <toplevel> --literal-pathspecs add -- <plan> && git -C <toplevel> --literal-pathspecs commit -m "docs: add <topic> plan" -- <plan>`.
-2. **Progress**: `bash <exec_scripts>/init-progress.sh /tmp/progress-<plan-stem>.txt <plan> "$(git -C <toplevel> branch --show-current)"`
-   (the feature branch the commits go to, not `<branch>`), then
+2. **Progress**: `bash <exec_scripts>/init-progress.sh /tmp/progress-<plan-stem>.txt <plan> <feature branch>`
+   (the branch the commits go to, not `<branch>`: `<name>`, or `<branch>` in place on a branch of the
+   user's; `git branch --show-current` in its own call prints it), then
    `mt plan <absolute plan path in the current toplevel> --progress /tmp/progress-<plan-stem>.txt`.
 3. **Prompt**: build the task prompt from `prompts/task.md` per Subagent prompts (task → the profile's
    `## exec` section, then the harness addendum).
@@ -698,8 +726,12 @@ profile.
 ### Where revmux runs
 
 - **Every revmux command** (config, `task-state.sh`, `revmux new`, the launch, re-runs) runs as
-  `(cd <main_checkout> && revmux … --tasks-dir <D> …)`, so the archive, the project profile and the normal
-  config layers are the main checkout's. The launch adds `--workdir <toplevel>`.
+  `(cd <main_checkout> && revmux … --tasks-dir <D> …)`, so the project profile and the normal config
+  layers are the main checkout's. The launch adds `--workdir <toplevel>`. No git in those Bash calls
+  (Worktree isolation).
+- **The tasks dir `<D>`** is `<main_checkout>/.revmux/tasks` in place, and `<worktree_path>/.revmux/tasks`
+  in worktree mode, where the round files can be written; Completion step 2 copies the task's rounds
+  into the main checkout's archive.
 - Fill the flags slot of revmux's round-preparation brief (Step 2) with `--tasks-dir <D>`, and add this
   line to the brief: "`<D>` is an allowed write location; run every revmux command as
   `(cd <main_checkout> && revmux … --tasks-dir <D>)`". Expand every path in the brief (no `${CLAUDE_SKILL_DIR}`).
@@ -734,13 +766,13 @@ drop them:
 ### Before round 1
 
 1. `mt phase review --activity "Review · preparing round 1"`.
-2. If `git -C <main_checkout> check-ignore -q .revmux/tasks/x` fails, append `.revmux/tasks/` to
-   `$(git -C <main_checkout> rev-parse --path-format=absolute --git-common-dir)/info/exclude` (local, never
-   committed, shared by worktrees; mention it in the final report).
+2. `mt revmux exclude --toplevel <toplevel>`: when git does not ignore `.revmux/tasks/` yet, it appends
+   that line to the repository's `info/exclude` (local, never committed, shared by worktrees) and prints
+   `revmux_exclude=added` (mention it in the final report), else `revmux_exclude=already`.
 3. `git -C <toplevel> status --porcelain -- . ':(exclude).revmux'` must print nothing, else
    `mt fail "working dir dirty before review"` and the error question. `.revmux/` stays out of the check: the
    project profile lives there, untracked or edited, and is never committed.
-4. `mt set loop_start_sha=$(git -C <toplevel> rev-parse HEAD) revmux_tasks_dir=<main_checkout>/.revmux/tasks`
+4. `mt head loop_start_sha`, then `mt set revmux_tasks_dir=<D>` with `<D>` as Where revmux runs says
    (`review_base` was set at Exec step 1), then `mt artifact changes`.
 5. Read `<review_entry>` and follow it (Running a companion) for a review loop over `<review_base>..HEAD`
    in `<toplevel>`, then the profile's `## review` section, with the overrides above: the `revmux config`
@@ -842,7 +874,7 @@ Whatever that round reports is final: no further loop; new gating findings or a 
 
 1. `mt phase finalize --activity "Finalize · rebase and clean up"`. Then, only while `reviewed_sha` is unset
    in `mt status` (a rerun after a compact skips this; `set` refuses a second value):
-   `mt set reviewed_sha=$(git -C <toplevel> rev-parse HEAD)`. It names the tree the review vouches for,
+   `mt head reviewed_sha`. It names the tree the review vouches for,
    so it must be the `head` of the last finished round in `rounds` (the HEAD `mt review start` recorded
    for it). When HEAD is not that `head`, a commit landed after the last round: a leftovers fix whose
    confirming round has not run → run that round first (Recovery), then set it. Any other cause → set it
@@ -925,7 +957,11 @@ here is reported and does not block completion.
 1. Decisions report: `grep -E '^\[(decision|deviation)\]' <progress_path>` → a section "Decisions made
    autonomously / Deviations from the plan", one bullet each (or "none were logged").
 2. `bash <exec_scripts>/append-progress.sh <progress_path> "completed"`, then
-   `bash <exec_scripts>/move-plan.sh <plan_path>` (best-effort), then `mt refresh`.
+   `bash <exec_scripts>/move-plan.sh <plan_path>` (best-effort), then `mt refresh`. In worktree mode, when a
+   review round ran: `mt revmux archive --task <revmux_task> --from <worktree_path>/.revmux/tasks --to
+   <main_checkout>/.revmux/tasks` copies the task's rounds into the main checkout's archive and prints
+   `revmux_archive=<dir>` (`<task>.<time>` when an earlier archive holds that name) or `none`
+   (best-effort: a failure goes into the final report).
 3. In place, once Exec step 1 ran the push recipe, restore in one Bash call, with `<stash_ref>` the
    `stash_ref` sha, or `''` when it is unset (nothing was stashed, but staged deletions may still need
    staging again), and `<run_id>` as in Exec step 1. The recipe applies the sha and never drops a stash
@@ -1093,7 +1129,8 @@ here is reported and does not block completion.
    `mt artifact wrapup <absolute path of the page>`. The dashboard's Wrapup button, disabled until then,
    opens that file as it is, with its directory as the working directory.
 6. Final report: final status, the branch and (worktree mode) `worktree_path`, which tree was reviewed
-   (`reviewed_sha`) and the final HEAD, the `info/exclude` edit if one was made, the stash outcome of
+   (`reviewed_sha`) and the final HEAD, the `info/exclude` edit if one was made, the archive copy of
+   step 2 (worktree mode), the stash outcome of
    step 3 (the spare `make-task <run_id>` entry when `entry=` named one), skipped archive housekeeping,
    the changes table below, the stats, the decisions report, and the outcome of step 5 (the page's path,
    or what failed).

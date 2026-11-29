@@ -637,12 +637,37 @@ def test_review_base_is_taken_after_the_branch_exists_and_before_the_plan_commit
     """EnterWorktree (worktree.baseRef) moves HEAD, so review_base must be read after the branch steps of
     both modes, right before the plan commit."""
     step1 = exec_step1()
-    take = step1.index("mt set review_base=$(git -C <toplevel> rev-parse HEAD)")
-    assert step1.count("mt set review_base=") == 1
+    take = step1.index("`mt head review_base`")
+    assert step1.count("mt head review_base") == 1 and "mt set review_base" not in TEXT
     assert step1.index("the `EnterWorktree`") < take
     assert step1.index("`git -C <toplevel> checkout -b <name>`") < take
     assert take < step1.index('commit -m "docs: add <topic> plan"')
     assert "forks from it" not in TEXT, "EnterWorktree does not fork the user's branch under worktree.baseRef=fresh"
+
+
+def test_worktree_mode_names_no_git_the_isolation_guard_refuses() -> None:
+    """After EnterWorktree Claude Code refuses `git -C <main_checkout>`, git inside `$(...)`, a `cd` into the main
+    checkout next to git, and Write/Edit into the main checkout; those reads go through mt."""
+    assert "git -C <main_checkout>" not in TEXT[TEXT.index("the `EnterWorktree` tool with `name`") :]
+    step1 = exec_step1()
+    worktree_steps = [
+        step1[step1.index("   - worktree chosen") : step1.index("   - in place (or dirty linked worktree)")],
+        step1[step1.index("   - then, in both modes") :],
+        TEXT[TEXT.index("2. **Progress**") : TEXT.index("3. **Prompt**")],
+        section(TEXT, "### Before round 1", "### Each round `<n>`"),
+        TEXT[TEXT.index("### Finalize") : TEXT.index("2. **In place only")],
+        TEXT[TEXT.index("### Completion") : TEXT.index("3. In place, once Exec step 1")],
+    ]
+    for text in worktree_steps:
+        assert "$(git " not in text, text[:60]
+    for cmd in ("mt head review_base", "mt head loop_start_sha", "mt head reviewed_sha",
+                "mt main-branch --expect", "mt revmux exclude --toplevel <toplevel>", "mt revmux archive --task"):
+        assert cmd in TEXT, cmd
+    review = section(TEXT, "### Where revmux runs", "### revmux step overrides")
+    assert "`<worktree_path>/.revmux/tasks`" in review
+    harness = TEXT[TEXT.index("MAKE-TASK HARNESS RULES") : TEXT.index("### Fixer addendum")]
+    assert "no git\n  inside $(...)" in harness and "Edit and Write tools" in harness
+    assert "## Worktree isolation" in TEXT
 
 
 def test_in_place_branch_uses_the_free_name_and_runs_before_anything_is_stashed() -> None:
