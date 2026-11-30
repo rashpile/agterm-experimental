@@ -283,8 +283,8 @@ starts a new attempt; `end` on an `ended` key is a harmless no-op. Keys match `[
    `TaskUpdate` as the phases change.
 
 Phase changes go through `mt phase <id> [--activity A] [--note N] [--skipped]` (ids: `brainstorm`, `plan`,
-`exec`, `review`, `finalize`). It finishes the running phase, clears an error and re-asserts the sidebar
-status `active`. Smaller steps: `mt activity "<what is happening now>"`. Timeline lines: `mt event "<text>"`.
+`exec`, `review`, `finalize`). It finishes the running phase, clears an error, re-asserts the sidebar
+status `active` and sets the line under the sidebar row to `Phase: <id>` (`mt done` clears it). Smaller steps: `mt activity "<what is happening now>"`. Timeline lines: `mt event "<text>"`.
 
 ## Question rule
 
