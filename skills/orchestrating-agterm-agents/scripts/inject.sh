@@ -9,7 +9,8 @@
 #   * "-/xxx" -> "/xxx": pako-telegram treats any message that starts with "/" as one of ITS commands,
 #     so a slash command meant for the session (pi's /continue, Claude's /clear) can never arrive
 #     as "/o /continue". Send "/o -/continue" instead; the leading "-" is stripped here.
-#   * no "[tg] " prefix for a tavern session (registered name starts with "tavern-"): the prefix is
+#   * no "[tg] " prefix for a tavern session (registered name starts with "tavern-", or with "π" for
+#     pi-tavern sessions such as "π - Amy - tavern"): the prefix is
 #     an instruction to a Claude orchestrator to answer via notify.sh, and a tavern character would
 #     read it as part of the user's line.
 #
@@ -150,7 +151,7 @@ esac
 # (a pi session was seen stuck at native=active while idle at its prompt, so /o kept refusing with
 # "busy"). A tavern has no permission menus to mis-answer, so just type and submit.
 case "$name" in
-  tavern-*)
+  tavern-*|π*)
     # Only on a re-route: with the registered session the user already knows who they are talking to.
     if [ -n "$routed" ]; then
       echo "→ $name"
