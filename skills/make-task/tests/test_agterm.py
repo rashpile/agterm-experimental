@@ -331,6 +331,35 @@ def test_status_failure_only_warns(mt, git_repo, isolate, in_agterm, monkeypatch
     assert next(p for p in st["phases"] if p["id"] == "brainstorm")["status"] == "run"
 
 
+def info_calls(isolate) -> list[list[str]]:
+    return [c for c in isolate.agterm_calls() if c[:2] == ["session", "info"]]
+
+
+def test_phase_sets_info_line_and_done_clears_it(mt, git_repo, isolate, in_agterm):
+    run = reviewed_run(mt, git_repo)
+    assert info_calls(isolate) == [
+        ["session", "info", "--markdown", "--target", SID, f'Phase: ^[{p}](color: "{MT.PHASE_COLORS[p]}")']
+        for p in ("brainstorm", "plan", "exec", "review", "finalize")
+    ]
+    assert mt("done", "--status", "clean").code == 0
+    assert info_calls(isolate)[-1] == ["session", "info", "--clear", "--target", SID]
+
+
+def test_skipped_phase_leaves_info_line(mt, git_repo, isolate, in_agterm):
+    init(mt, git_repo)
+    assert mt("phase", "brainstorm", "--skipped").code == 0
+    assert info_calls(isolate) == []
+
+
+def test_info_failure_only_warns(mt, git_repo, isolate, in_agterm, monkeypatch, run_state):
+    info = init(mt, git_repo)
+    monkeypatch.setenv("FAKE_AGTERMCTL_FAIL", "session info")
+    r = mt("phase", "plan")
+    assert r.code == 0
+    assert "mt: warning: agtermctl session info" in r.err
+    assert run_state(Path(info["state_dir"]))["agterm"] is True
+
+
 def test_no_status_when_init_fell_back(mt, git_repo, isolate, in_agterm, monkeypatch):
     monkeypatch.setenv("FAKE_AGTERMCTL_FAIL", "tree")
     init(mt, git_repo)

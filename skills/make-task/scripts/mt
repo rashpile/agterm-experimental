@@ -93,7 +93,9 @@ page `artifact wrapup PATH` registered, as it is). While a
 round is live (live_round's rule, repeated in the page's script) Review shows `live` and
 the round's row in the phase rail gets a compact block from its `live` summary.
 `phase` and `activity` (not `--wait`) re-assert the sidebar status `active`, `fail`
-sets `blocked`; these are best-effort and only warn on failure.
+sets `blocked`; `phase` (not `--skipped`) also sets the session info line under the
+sidebar row to `Phase: <id>` and `done` clears it. These are best-effort and only warn on
+failure.
 
 Artifacts render to <run>/artifacts/<id>.html, again only when the source mtime
 changed (on `artifact`, `plan` and `refresh`): mt renders the markdown itself
@@ -140,7 +142,7 @@ deletions, rename sources), the only ones the stash recipe unstages.
 
 Completion: `done --status S` (clean, "not clean", "review skipped", "review stale",
 stopped) stamps the run and its running phase finished (an `error` phase keeps its
-status), sets now_kind done and the sidebar status completed. `clean` is refused while
+status), sets now_kind done and the sidebar status completed and clears the info line. `clean` is refused while
 findings are unresolved or deferred, the review is stale, skipped, never ran, has no
 recorded round, its latest round has no result or was degraded, reviewed_sha is not the
 `head` of the latest finished round (commits after it were never reviewed), verify-final
@@ -630,6 +632,23 @@ def set_status(state: dict[str, Any], status: str, sound: str | None = None, tim
         warn(f"agtermctl session status {status}: {r.why()}")
 
 
+PHASE_COLORS = {"brainstorm": "purple", "plan": "blue", "exec": "orange", "review": "teal", "finalize": "green"}
+
+
+def set_phase_info(state: dict[str, Any], phase: str | None) -> None:
+    """Best-effort info line under this session's sidebar row: `Phase: <id>`, or cleared for None."""
+    sid = agterm_session()
+    if not state.get("agterm") or sid is None:
+        return
+    if phase is None:
+        argv = ["session", "info", "--clear", "--target", sid]
+    else:
+        argv = ["session", "info", "--markdown", "--target", sid, f'Phase: ^[{phase}](color: "{PHASE_COLORS[phase]}")']
+    r = agtermctl(*argv)
+    if not r.ok:
+        warn(f"agtermctl session info: {r.why()}")
+
+
 def find_session(node: Any, sid: str) -> dict[str, Any] | None:
     """The session node with id `sid` anywhere in a `tree --json` reply."""
     if isinstance(node, dict):
@@ -1058,6 +1077,8 @@ def cmd_phase(args: argparse.Namespace) -> int:
         add_event(state, event)
     save(run, state)
     set_status(state, "active")
+    if not args.skipped:
+        set_phase_info(state, args.id)
     return 0
 
 
@@ -1297,6 +1318,7 @@ def cmd_done(args: argparse.Namespace) -> int:
         add_event(state, f"Run finished: {status}{note}" if first else f"Final status: {status}{note}")
     save(run, state)
     set_status(state, "completed")
+    set_phase_info(state, None)
     return 0
 
 
