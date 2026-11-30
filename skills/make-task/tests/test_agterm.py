@@ -338,11 +338,41 @@ def info_calls(isolate) -> list[list[str]]:
 def test_phase_sets_info_line_and_done_clears_it(mt, git_repo, isolate, in_agterm):
     run = reviewed_run(mt, git_repo)
     assert info_calls(isolate) == [
-        ["session", "info", "--markdown", "--target", SID, f'Phase: ^[{p}](color: "{MT.PHASE_COLORS[p]}")']
+        ["session", "info", "--markdown", "--target", SID, f'phase: ^[{p}](color: "{MT.PHASE_COLORS[p]}")']
         for p in ("brainstorm", "plan", "exec", "review", "finalize")
     ]
     assert mt("done", "--status", "clean").code == 0
     assert info_calls(isolate)[-1] == ["session", "info", "--clear", "--target", SID]
+
+
+def info_line(phase: str, extra: str = "") -> list[str]:
+    text = f'phase: ^[{phase}](color: "{MT.PHASE_COLORS[phase]}")' + (f" ^[{extra}](dim: true)" if extra else "")
+    return ["session", "info", "--markdown", "--target", SID, text]
+
+
+def test_info_line_counts_exec_tasks_and_review_rounds(mt, git_repo, isolate, in_agterm, tmp_path):
+    init(mt, git_repo)
+    plan = git_repo / "docs" / "plans" / "x.md"
+    plan.parent.mkdir(parents=True)
+    plan.write_text("### Task 1: A\n- [ ] one\n### Task 2: B\n- [ ] two\n### Task 3: C\n- [ ] three\n")
+    assert mt("phase", "plan").code == 0
+    assert mt("plan", "docs/plans/x.md", cwd=git_repo).code == 0
+    assert info_calls(isolate) == [info_line("plan")], "outside exec the line stays the bare phase"
+    assert mt("phase", "exec").code == 0
+    assert info_calls(isolate)[-1] == info_line("exec", "1/3")
+    assert mt("refresh", cwd=git_repo).code == 0
+    assert len(info_calls(isolate)) == 2, "an unchanged line is not sent again"
+    plan.write_text(plan.read_text().replace("- [ ] one", "- [x] one"))
+    assert mt("refresh", cwd=git_repo).code == 0
+    assert info_calls(isolate)[-1] == info_line("exec", "2/3")
+    assert mt("phase", "review").code == 0
+    assert info_calls(isolate)[-1] == info_line("review")
+    assert mt("set", "revmux_task=x").code == 0
+    for n in (1, 2):
+        round_dir = tmp_path / f"round{n}"
+        round_dir.mkdir()
+        assert mt("review", "start", "--round", str(n), "--run", f"0{n}-r", "--round-dir", str(round_dir)).code == 0
+        assert info_calls(isolate)[-1] == info_line("review", f"r{n}")
 
 
 def test_skipped_phase_leaves_info_line(mt, git_repo, isolate, in_agterm):

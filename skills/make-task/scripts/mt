@@ -93,8 +93,10 @@ page `artifact wrapup PATH` registered, as it is). While a
 round is live (live_round's rule, repeated in the page's script) Review shows `live` and
 the round's row in the phase rail gets a compact block from its `live` summary.
 `phase` and `activity` (not `--wait`) re-assert the sidebar status `active`, `fail`
-sets `blocked`; `phase` (not `--skipped`) also sets the session info line under the
-sidebar row to `Phase: <id>` and `done` clears it. These are best-effort and only warn on
+sets `blocked`. The session info line under the sidebar row shows the running phase,
+`phase: <id>`, with `<task>/<tasks>` in exec and `r<n>` in review (phase_info_text): `phase`
+always sends it (a skipped phase leaves it), `plan`, `refresh` and `review start` only when it
+changed from `info_line`, and `done` clears it. These are best-effort and only warn on
 failure.
 
 Artifacts render to <run>/artifacts/<id>.html, again only when the source mtime
@@ -635,17 +637,48 @@ def set_status(state: dict[str, Any], status: str, sound: str | None = None, tim
 PHASE_COLORS = {"brainstorm": "purple", "plan": "blue", "exec": "orange", "review": "teal", "finalize": "green"}
 
 
-def set_phase_info(state: dict[str, Any], phase: str | None) -> None:
-    """Best-effort info line under this session's sidebar row: `Phase: <id>`, or cleared for None."""
+def phase_info_text(state: dict[str, Any]) -> str | None:
+    """The info line for the running phase: `phase: <id>`, plus `<task>/<tasks>` in exec (the
+    current plan task) and `r<n>` in review (the latest round); None when no phase is running."""
+    cur = running_phase(state)
+    if cur is None:
+        return None
+    pid = cur["id"]
+    extra = None
+    if pid == "exec":
+        tasks = state.get("tasks") or []
+        task = next((t for t in tasks if t.get("status") == "run"), None)
+        if task is not None:
+            extra = f"{task['n']}/{len(tasks)}"
+    elif pid == "review":
+        rounds = [r.get("round", 0) for r in state.get("review") or []]
+        if rounds:
+            extra = f"r{max(rounds)}"
+    text = f'phase: ^[{pid}](color: "{PHASE_COLORS[pid]}")'
+    return f"{text} ^[{extra}](dim: true)" if extra else text
+
+
+def sync_phase_info(state: dict[str, Any], force: bool = False, clear: bool = False) -> None:
+    """Best-effort info line under this session's sidebar row (phase_info_text, or cleared with
+    `clear`). Sent only when it differs from `info_line`, the last line sent, unless `force`; no
+    running phase leaves the line as it is. Only when the run has agterm; a failure only warns.
+    Call before save: it records `info_line`."""
     sid = agterm_session()
     if not state.get("agterm") or sid is None:
         return
-    if phase is None:
+    text = None if clear else phase_info_text(state)
+    if text is None and not clear:
+        return
+    if text == state.get("info_line") and not force:
+        return
+    if text is None:
         argv = ["session", "info", "--clear", "--target", sid]
     else:
-        argv = ["session", "info", "--markdown", "--target", sid, f'Phase: ^[{phase}](color: "{PHASE_COLORS[phase]}")']
+        argv = ["session", "info", "--markdown", "--target", sid, text]
     r = agtermctl(*argv)
-    if not r.ok:
+    if r.ok:
+        state["info_line"] = text
+    else:
         warn(f"agtermctl session info: {r.why()}")
 
 
@@ -1075,10 +1108,9 @@ def cmd_phase(args: argparse.Namespace) -> int:
         state["now_kind"] = ""
     if event:
         add_event(state, event)
+    sync_phase_info(state, force=not args.skipped)
     save(run, state)
     set_status(state, "active")
-    if not args.skipped:
-        set_phase_info(state, args.id)
     return 0
 
 
@@ -1316,9 +1348,9 @@ def cmd_done(args: argparse.Namespace) -> int:
     if first or changed or args.note is not None:
         note = f" · {args.note}" if args.note else ""
         add_event(state, f"Run finished: {status}{note}" if first else f"Final status: {status}{note}")
+    sync_phase_info(state, clear=True)
     save(run, state)
     set_status(state, "completed")
-    set_phase_info(state, None)
     return 0
 
 
@@ -1836,6 +1868,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
     render_changed(run, state)
     changes_early(state, toplevel)
     add_event(state, f"Plan {plan_rel}")
+    sync_phase_info(state)
     save(run, state)
     return 0
 
@@ -1849,6 +1882,7 @@ def cmd_refresh(args: argparse.Namespace) -> int:
     sync_plan(state, toplevel)
     render_changed(run, state)
     changes_early(state, toplevel)
+    sync_phase_info(state)
     save(run, state)
     return 0
 
@@ -1978,6 +2012,7 @@ def cmd_review_start(args: argparse.Namespace) -> int:
     state["activity"] = f"Review round {n} · starting"
     state["now_kind"] = ""
     write_review_data(run, state)  # the Review tab follows the round from here
+    sync_phase_info(state)
     save(run, state)
     print(json.dumps({"round": n, "run": name, "round_dir": round_dir, "report": str(report)}))
     return 0
