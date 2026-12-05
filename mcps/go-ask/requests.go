@@ -26,6 +26,7 @@ type request struct {
 	State      string `json:"state"`
 	Reply      string `json:"reply"`
 	FinishedAt int64  `json:"finished_at"`
+	EndedBy    string `json:"ended_by,omitempty"` // requestResult.EndedBy of the stored result
 	Final      bool   `json:"final"`
 }
 

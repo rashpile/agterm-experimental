@@ -86,7 +86,7 @@ Reply to `initialize`:
 
 ```json
 {"protocolVersion": "2025-06-18",
- "serverInfo": {"name": "go-ask", "version": "0.7.0"},
+ "serverInfo": {"name": "go-ask", "version": "0.8.0"},
  "capabilities": {"logging": {}, "tools": {"listChanged": true}}}
 ```
 
@@ -410,6 +410,34 @@ Output:
 | `finished_at` | no | When the turn ended, Unix milliseconds. Set for `done` and `interrupted`. |
 | `detail` | no | One sentence on why there is no reply yet, or on what go-ask could not check. |
 | `dialogs` | no | In state `blocked`, the pane's pending dialogs the go-ask hook recorded, oldest first, in the shape [dialog](#dialog) gives. Absent when none is recorded. |
+| `later_turns` | no | In state `done` or `interrupted`, how many turns the pane ran after the answered one, see [Later turns](#later-turns). Absent when there are none. |
+| `running` | no | With `later_turns`, `true` when a turn runs in the pane now: its agterm status is `active` or `blocked`. |
+| `last_activity_at` | no | With `later_turns`, the time of the last of those turns' records, Unix milliseconds. |
+
+### Later turns
+
+A `done` or `interrupted` reply answers the turn the message started, and the pane may have gone on
+since: a person typed in the terminal, another `ask` arrived, or a `/clear` started a new Claude in
+the pane. `answer` then says so. It counts the turns in the pane's journal that started after the
+answered turn ended, across every Claude session of the pane, and returns that count as
+`later_turns`, with `running` and `last_activity_at`. `detail` gets one sentence: how many turns the
+pane ran after this one, that the reply is not the pane's latest state, and that `recap` reads what
+happened since. `answer` gives no text of the
+later turns.
+
+A turn is the prompt and stop records of one Claude session with one `prompt_id`. A prompt record
+without a `prompt_id` is a turn of its own; a stop without one adds none, and neither does a stop
+with `stop_hook_active`, which continues a turn. The answered turn ends either at its own last stop
+or at the first record of the next turn (an interrupted turn); go-ask remembers which, so a record
+at `finished_at` counts unless it is the answered turn's own stop. A result stored by go-ask 0.7 or
+earlier lacks that, and only a prompt record at `finished_at` counts for it.
+
+`running` is reported only together with later turns: agterm's status can lag behind a turn's
+`Stop`, so the status alone does not show a new turn.
+
+A stored final result is still answered from the request, but `answer` reads the journal and the
+tree for these fields on every call. When the journal cannot be read, the stored result comes back
+as it is and `detail` says the later turns were not checked.
 
 ### States
 
@@ -440,7 +468,8 @@ all of these hold:
 
 Any other `done` or `interrupted` is go-ask's best answer, with `final` `false`. When it can never
 become final, `detail` says why. The first `answer` that returns a final result stores it in the
-request, and every later call returns the stored result without reading the journal. A result that
+request, and every later call returns the stored result instead of computing it again (the journal is still
+read for [Later turns](#later-turns)). A result that
 isn't final is never stored. `unsupported` is final too, since it depends only on the agent `ask`
 recorded. The other states describe the journal at the time of the call.
 
@@ -1056,6 +1085,7 @@ skip lines that don't parse.
 | `hash` | Hash of the normalized text, ESC bytes removed. |
 | `sent_at` | Unix milliseconds, taken right before the send. |
 | `state`, `reply`, `finished_at` | Empty until `answer` returns a final `done` or `interrupted`, then that result. A result that isn't final is never stored. |
+| `ended_by` | Stored with the final result: which record ended the turn, the turn's own last stop or the next turn. [Later turns](#later-turns) reads it. Absent in results stored by go-ask 0.7 or earlier. |
 | `final` | `true` once a final result is stored. `answer` then returns it without reading the journal. |
 
 Requests live on disk, so `answer` works long after the `ask` and across server restarts. go-ask

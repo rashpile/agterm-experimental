@@ -32,8 +32,12 @@ type requestResult struct {
 	State      string
 	Reply      string
 	FinishedAt int64 // Unix milliseconds; 0 while the turn has not ended
-	Detail     string
-	Final      bool // the result can no longer change
+	// EndedBy says which journal record at FinishedAt ended the turn: endKey of the turn's own
+	// last stop, or endByNext when a record of the next turn ended it. Empty while the turn runs,
+	// and in a result stored before go-ask kept it.
+	EndedBy string
+	Detail  string
+	Final   bool // the result can no longer change
 }
 
 // Details of a done or interrupted result that can never become final.
@@ -60,7 +64,7 @@ const (
 // final; a final result is stored and returned as it is.
 func requestState(r request, recs []turnRecord, target Pane, tree treeLookup) requestResult {
 	if r.Final {
-		return requestResult{State: r.State, Reply: r.Reply, FinishedAt: r.FinishedAt, Final: true}
+		return requestResult{State: r.State, Reply: r.Reply, FinishedAt: r.FinishedAt, EndedBy: r.EndedBy, Final: true}
 	}
 	if r.Agent != "claude" {
 		detail := "answer supports Claude only for now, and no agent was detected in the target."
@@ -210,7 +214,7 @@ func matchedTurnState(earlier, window []turnRecord, m int, target Pane, tree tre
 	case lastStop == nil && next != nil:
 		// Stop does not run when the user interrupts a turn: the next turn is the only sign that
 		// the turn ended.
-		res.State, res.FinishedAt = stateInterrupted, next.T
+		res.State, res.FinishedAt, res.EndedBy = stateInterrupted, next.T, endByNext
 	case lastStop == nil || ownTurnRunning:
 		res.State = stateRunning
 		if tree == paneInTree && target.Status == "blocked" {
@@ -219,9 +223,9 @@ func matchedTurnState(earlier, window []turnRecord, m int, target Pane, tree tre
 		}
 		return res
 	case lastStop.Reply != nil && *lastStop.Reply != "":
-		res.State, res.Reply, res.FinishedAt = stateDone, *lastStop.Reply, lastStop.T
+		res.State, res.Reply, res.FinishedAt, res.EndedBy = stateDone, *lastStop.Reply, lastStop.T, endKey(*lastStop)
 	default:
-		res.State, res.FinishedAt = stateInterrupted, lastStop.T
+		res.State, res.FinishedAt, res.EndedBy = stateInterrupted, lastStop.T, endKey(*lastStop)
 	}
 	queue := sessionQueue(sess)
 	switch {
@@ -290,6 +294,73 @@ func treeNote(tree treeLookup) string {
 		return "agterm's tree is unavailable, so the target's status was not checked."
 	}
 	return ""
+}
+
+// endByNext is requestResult.EndedBy for a turn that a record of the next turn ended.
+const endByNext = "next"
+
+// endKey names a turn's own last stop record for requestResult.EndedBy.
+func endKey(rec turnRecord) string {
+	return "own:" + rec.Session + "\x00" + rec.PromptID
+}
+
+// laterTurns counts the turns in a pane's journal that started after a turn that ended at
+// finishedAt, and returns the time of the last record it looked at (0 when there is no later
+// turn). Every Claude session of the pane counts, so a /clear and a new Claude in the pane count
+// too. A turn is the prompt and stop records of one session with one prompt_id; a prompt record
+// without a prompt_id is a turn of its own, a stop without one adds none, and a stop with
+// stop_hook_active continues a turn and adds none.
+//
+// endedBy (requestResult.EndedBy) settles the records at finishedAt itself: the turn's own last
+// stop is skipped, every other record there counts. An empty endedBy (a result stored by an older
+// go-ask) counts only prompt records there.
+func laterTurns(recs []turnRecord, finishedAt int64, endedBy string) (n int, lastAt int64) {
+	seen := map[string]bool{}
+	for _, rec := range recs {
+		if rec.Event != "prompt" && rec.Event != "stop" {
+			continue
+		}
+		if rec.T < finishedAt {
+			continue
+		}
+		if rec.T == finishedAt {
+			switch {
+			case endedBy == "" && rec.Event != "prompt":
+				continue
+			case endedBy != endByNext && rec.Event == "stop" && endKey(rec) == endedBy:
+				continue
+			}
+		}
+		lastAt = max(lastAt, rec.T)
+		switch {
+		case rec.Event == "stop" && rec.StopHookActive:
+		case rec.PromptID != "":
+			key := rec.Session + "\x00" + rec.PromptID
+			if !seen[key] {
+				seen[key] = true
+				n++
+			}
+		case rec.Event == "prompt":
+			n++
+		}
+	}
+	if n == 0 {
+		lastAt = 0
+	}
+	return n, lastAt
+}
+
+// laterTurnsDetail is the detail sentence for a reply the pane has gone past.
+func laterTurnsDetail(n int, running bool) string {
+	turns := "1 more turn"
+	if n != 1 {
+		turns = fmt.Sprintf("%d more turns", n)
+	}
+	s := "The pane ran " + turns + " after this one"
+	if running {
+		s += ", and one is running now"
+	}
+	return s + ", so this reply is not the pane's latest state; call recap to see what happened since."
 }
 
 func joinDetail(a, b string) string {

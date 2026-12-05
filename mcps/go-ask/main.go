@@ -43,7 +43,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const version = "0.7.0"
+const version = "0.8.0"
 
 type server struct {
 	ctl  agtermctl
@@ -125,6 +125,10 @@ type answerOut struct {
 	Detail     string `json:"detail,omitempty" jsonschema:"why there is no reply yet, or what could not be checked"`
 
 	Dialogs []dialogView `json:"dialogs,omitempty" jsonschema:"when state is blocked: the pending dialogs the go-ask hook recorded, oldest first, as dialog shows them; answer one with respond"`
+
+	LaterTurns     int   `json:"later_turns,omitempty" jsonschema:"when state is done or interrupted: how many turns the pane ran after this one, any Claude session of the pane; absent when none. The reply is then not the session's latest state; call recap to read on"`
+	Running        bool  `json:"running,omitempty" jsonschema:"with later_turns: a turn is running in the pane now (agterm status active or blocked)"`
+	LastActivityAt int64 `json:"last_activity_at,omitempty" jsonschema:"with later_turns: the time of the pane's last turn record, Unix milliseconds"`
 }
 
 func (s *server) sessions(ctx context.Context, _ *mcp.CallToolRequest, in sessionsIn) (*mcp.CallToolResult, sessionsOut, error) {
@@ -217,10 +221,15 @@ func (s *server) answer(ctx context.Context, _ *mcp.CallToolRequest, in answerIn
 	}
 	var recs []turnRecord
 	target, tree := Pane{}, treeUnavailable
-	// A final result and a non-Claude target are answered from the request alone.
-	if !r.Final && r.Agent == "claude" {
+	journalNote := ""
+	// A non-Claude target is answered from the request alone. A final result is too, but the
+	// journal and the tree are still read to tell whether the session went on after it.
+	if r.Agent == "claude" {
 		if recs, err = readTurns(journalPath(s.dir, r.PaneID)); err != nil {
-			return nil, answerOut{}, fmt.Errorf("read the turn journal of %s: %w", r.Target, err)
+			if !r.Final {
+				return nil, answerOut{}, fmt.Errorf("read the turn journal of %s: %w", r.Target, err)
+			}
+			recs, journalNote = nil, "Whether the session went on after this reply was not checked: reading its turn journal failed: "+err.Error()
 		}
 		target, tree = s.findTarget(ctx, r.PaneID)
 	}
@@ -229,7 +238,7 @@ func (s *server) answer(ctx context.Context, _ *mcp.CallToolRequest, in answerIn
 		// Only a final result is stored; later calls return it without reading the journal. The
 		// caller gets the result even when it cannot be stored; the next call computes it again.
 		next := r
-		next.State, next.Reply, next.FinishedAt, next.Final = res.State, res.Reply, res.FinishedAt, true
+		next.State, next.Reply, next.FinishedAt, next.EndedBy, next.Final = res.State, res.Reply, res.FinishedAt, res.EndedBy, true
 		if err := saveRequest(s.dir, next); err != nil {
 			log.Printf("answer %s: store the result: %v", r.ID, err)
 		}
@@ -244,6 +253,14 @@ func (s *server) answer(ctx context.Context, _ *mcp.CallToolRequest, in answerIn
 		SentAt:     r.SentAt,
 		FinishedAt: res.FinishedAt,
 		Detail:     res.Detail,
+	}
+	if (res.State == stateDone || res.State == stateInterrupted) && res.FinishedAt > 0 {
+		if n, last := laterTurns(recs, res.FinishedAt, res.EndedBy); n > 0 {
+			out.LaterTurns, out.LastActivityAt = n, last
+			out.Running = tree == paneInTree && (target.Status == "active" || target.Status == "blocked")
+			out.Detail = joinDetail(out.Detail, laterTurnsDetail(n, out.Running))
+		}
+		out.Detail = joinDetail(out.Detail, journalNote)
 	}
 	if res.State == stateBlocked {
 		// blocked means the tree shows the pane blocked now, so its records are shown.
@@ -303,7 +320,9 @@ func newMCPServer(s *server) *mcp.Server {
 			"final says the result can no longer change; once any message reached the agent while it was busy, " +
 			"no result from that Claude session is final, and the reply is the best guess. " +
 			"Supports Claude agents only for now. In state blocked, dialogs holds the pending dialog when the go-ask hook " +
-			"recorded it, as dialog shows it; answer it with respond.",
+			"recorded it, as dialog shows it; answer it with respond. " +
+			"When the pane ran more turns after the answered one, later_turns counts them, running says one is running now, " +
+			"and detail says so: the reply is then not the session's latest state, so tell the user and call recap to read on.",
 	}, s.answer)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "dialog",

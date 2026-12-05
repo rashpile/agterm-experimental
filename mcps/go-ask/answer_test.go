@@ -62,6 +62,7 @@ func runStateCases(t *testing.T, cases []stateCase) {
 			got := requestState(r, tc.recs, target, tc.tree)
 			detail := got.Detail
 			got.Detail = ""
+			got.EndedBy = "" // TestRequestStateEndedBy covers it
 			if got != tc.want {
 				t.Errorf("state\n got %+v\nwant %+v", got, tc.want)
 			}
@@ -574,6 +575,9 @@ func TestAnswerAfterAsk(t *testing.T) {
 		}
 		want := r
 		want.State, want.Reply, want.FinishedAt, want.Final = state, reply, finishedAt, final
+		if final {
+			want.EndedBy = endKey(stopRec(finishedAt, mainSID, "p1", reply))
+		}
 		if got != want {
 			t.Errorf("stored request\n got %+v\nwant %+v", got, want)
 		}
@@ -593,21 +597,174 @@ func TestAnswerAfterAsk(t *testing.T) {
 	// The session's next turn started: final, and stored.
 	writeTurns(t, journal, promptRec(r.SentAt+30, mainSID, "p2", "next"))
 	done := with(stateDone, "ALPHA", r.SentAt+20, true)
-	answer(done, "")
+	// That next turn is a later turn: the reply is no longer the session's latest state.
+	movedOn := func(n int, last int64) answerOut {
+		o := done
+		o.LaterTurns, o.LastActivityAt = n, last
+		return o
+	}
+	answer(movedOn(1, r.SentAt+30), "The pane ran 1 more turn after this one")
 	storedIs(stateDone, "ALPHA", r.SentAt+20, true)
 
-	// A stored final result is no longer read from the journal: neither a newer matching turn nor
-	// a journal that cannot be read changes it.
+	// A stored final result is no longer computed from the journal: a newer matching turn does not
+	// change it, it only counts as one more later turn.
 	writeTurns(t, journal, stopRec(r.SentAt+40, mainSID, "p2", "NEXT"),
 		promptRec(r.SentAt+50, mainSID, "p3", "say ALPHA"), stopRec(r.SentAt+60, mainSID, "p3", "NEWER"))
-	answer(done, "")
+	answer(movedOn(2, r.SentAt+60), "The pane ran 2 more turns after this one")
+	// A journal that cannot be read does not fail a final result; detail says what was not checked.
 	if err := os.Remove(journal); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Mkdir(journal, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	answer(done, "")
+	answer(done, "was not checked")
+}
+
+// TestLaterTurns: which journal records count as turns after the answered one.
+func TestLaterTurns(t *testing.T) {
+	const fin = 100
+	own := endKey(stopRec(fin, mainSID, "p1", "A"))
+	cases := []struct {
+		name     string
+		recs     []turnRecord
+		endedBy  string
+		wantN    int
+		wantLast int64
+	}{
+		{name: "empty journal", endedBy: own},
+		{name: "only earlier records and the turn's own stop", endedBy: own,
+			recs: recs(promptRec(90, mainSID, "p1", "a"), stopRec(fin, mainSID, "p1", "A"))},
+		{name: "the turn's own continuation stop at finishedAt is skipped", endedBy: endKey(contRec(fin, mainSID, "p9", "A2")),
+			recs: recs(stopRec(90, mainSID, "p1", "A"), contRec(fin, mainSID, "p9", "A2"))},
+		{name: "another session's stop at finishedAt counts", endedBy: own,
+			recs: recs(stopRec(fin, mainSID, "p1", "A"), stopRec(fin, "s2", "p1", "B")), wantN: 1, wantLast: fin},
+		{name: "interrupted by the next turn's prompt", endedBy: endByNext,
+			recs: recs(promptRec(fin, mainSID, "p2", "b")), wantN: 1, wantLast: fin},
+		{name: "interrupted by a queued message's own turn, which starts with a stop", endedBy: endByNext,
+			recs:  recs(promptRec(10, mainSID, "p1", "alpha"), promptRec(20, mainSID, "p1", "beta"), stopRec(fin, mainSID, "p2", "GOLF")),
+			wantN: 1, wantLast: fin},
+		{name: "legacy stored result: a prompt at finishedAt counts", endedBy: "",
+			recs: recs(promptRec(fin, mainSID, "p2", "b")), wantN: 1, wantLast: fin},
+		{name: "legacy stored result: a stop at finishedAt is taken as the turn's own", endedBy: "",
+			recs: recs(stopRec(fin, mainSID, "p1", "A"))},
+		{name: "prompt and stop of one turn count once", endedBy: own,
+			recs: recs(promptRec(110, mainSID, "p2", "b"), stopRec(120, mainSID, "p2", "B")), wantN: 1, wantLast: 120},
+		{name: "a continuation stop with another prompt_id adds no turn", endedBy: own,
+			recs:  recs(promptRec(110, mainSID, "p2", "b"), stopRec(120, mainSID, "p2", "B"), contRec(130, mainSID, "p9", "B2")),
+			wantN: 1, wantLast: 130},
+		{name: "a queued prompt with the running turn's id adds no turn", endedBy: own,
+			recs: recs(promptRec(110, mainSID, "p2", "b"), promptRec(115, mainSID, "p2", "c")), wantN: 1, wantLast: 115},
+		{name: "another Claude session in the pane (after /clear) counts", endedBy: own,
+			recs: recs(readyRec(105, "s2"), promptRec(110, "s2", "p1", "b")), wantN: 1, wantLast: 110},
+		{name: "same prompt_id in two sessions are two turns", endedBy: own,
+			recs: recs(promptRec(110, mainSID, "p9", "b"), promptRec(120, "s2", "p9", "c")), wantN: 2, wantLast: 120},
+		{name: "prompts without prompt_id each count; a stop without one adds none", endedBy: own,
+			recs:  recs(promptRec(110, mainSID, "", "b"), stopRec(120, mainSID, "", "B"), promptRec(130, mainSID, "", "c")),
+			wantN: 2, wantLast: 130},
+		{name: "a stop alone with a new prompt_id is a turn (queued message's own turn)", endedBy: own,
+			recs: recs(stopRec(110, mainSID, "p3", "C")), wantN: 1, wantLast: 110},
+		{name: "a ready record alone is no turn", endedBy: own,
+			recs: recs(readyRec(110, "s2"))},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			n, last := laterTurns(c.recs, fin, c.endedBy)
+			if n != c.wantN || last != c.wantLast {
+				t.Errorf("laterTurns = %d, %d; want %d, %d", n, last, c.wantN, c.wantLast)
+			}
+		})
+	}
+}
+
+// TestRequestStateEndedBy: a done or interrupted result names the record that ended its turn.
+func TestRequestStateEndedBy(t *testing.T) {
+	r := testRequest("0123456789ab")
+	target := Pane{Target: r.Target, Name: r.Name, Agent: r.Agent, paneID: r.PaneID}
+	for _, c := range []struct {
+		name  string
+		recs  []turnRecord
+		state string
+		want  string
+	}{
+		{"done ends at its own stop", recs(promptRec(at(10), mainSID, "p1", "say ALPHA"), stopRec(at(20), mainSID, "p1", "ALPHA")),
+			stateDone, endKey(stopRec(at(20), mainSID, "p1", "ALPHA"))},
+		{"done after a continuation ends at the continuation stop",
+			recs(promptRec(at(10), mainSID, "p1", "say ALPHA"), stopRec(at(20), mainSID, "p1", "A1"), contRec(at(30), mainSID, "p9", "A2")),
+			stateDone, endKey(contRec(at(30), mainSID, "p9", "A2"))},
+		{"empty stop ends an interrupted turn itself",
+			recs(promptRec(at(10), mainSID, "p1", "say ALPHA"), stopRec(at(20), mainSID, "p1", "")),
+			stateInterrupted, endKey(stopRec(at(20), mainSID, "p1", ""))},
+		{"the next prompt ends an interrupted turn",
+			recs(promptRec(at(10), mainSID, "p1", "say ALPHA"), promptRec(at(20), mainSID, "p2", "next")),
+			stateInterrupted, endByNext},
+		{"running has none", recs(promptRec(at(10), mainSID, "p1", "say ALPHA")), stateRunning, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := requestState(r, c.recs, target, paneInTree)
+			if got.State != c.state || got.EndedBy != c.want {
+				t.Errorf("state %s ended_by %q, want %s %q", got.State, got.EndedBy, c.state, c.want)
+			}
+		})
+	}
+}
+
+// TestAnswerLaterTurnsRunning: running is set only with later turns, from the pane's agterm
+// status, and detail says a turn is running.
+func TestAnswerLaterTurnsRunning(t *testing.T) {
+	for _, c := range []struct {
+		name, status string
+		later        bool
+		wantRunning  bool
+	}{
+		{"later turn, pane active", "active", true, true},
+		{"later turn, pane blocked", "blocked", true, true},
+		{"later turn, pane idle", "idle", true, false},
+		{"no later turn, pane active (status lags behind the stop)", "active", false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			ctl, _ := fakeAgtermctlTree(t, answerTree(c.status, "PANE-A1-RIGHT"))
+			s := &server{ctl: ctl, dir: dir}
+			r := testRequest("0123456789ab")
+			if err := saveRequest(dir, r); err != nil {
+				t.Fatal(err)
+			}
+			path := journalPath(dir, r.PaneID)
+			writeTurns(t, path, promptRec(r.SentAt+10, mainSID, "p1", "say ALPHA"), stopRec(r.SentAt+20, mainSID, "p1", "ALPHA"))
+			if c.later {
+				writeTurns(t, path, promptRec(r.SentAt+30, mainSID, "p2", "next"))
+			}
+			wantN, wantLast := 0, int64(0)
+			if c.later {
+				wantN, wantLast = 1, r.SentAt+30
+			}
+			check := func(call string) {
+				t.Helper()
+				_, out, err := s.answer(context.Background(), nil, answerIn{RequestID: r.ID})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if out.State != stateDone || out.Reply != "ALPHA" {
+					t.Fatalf("%s: answer = %+v, want done ALPHA", call, out)
+				}
+				if out.LaterTurns != wantN || out.LastActivityAt != wantLast || out.Running != c.wantRunning {
+					t.Errorf("%s: later_turns %d, last_activity_at %d, running %v; want %d, %d, %v",
+						call, out.LaterTurns, out.LastActivityAt, out.Running, wantN, wantLast, c.wantRunning)
+				}
+				if got := strings.Contains(out.Detail, "one is running now"); got != c.wantRunning {
+					t.Errorf("%s: detail %q: running sentence %v, want %v", call, out.Detail, got, c.wantRunning)
+				}
+				if !c.later && strings.Contains(out.Detail, "more turn") {
+					t.Errorf("%s: detail %q reports later turns without one", call, out.Detail)
+				}
+			}
+			check("first call")
+			// With a later turn the first call stored a final result; the second reads it back from
+			// disk and still reports the later turn.
+			check("second call")
+		})
+	}
 }
 
 // TestAnswerStopHookContinuation: a Stop hook that makes Claude carry on gives the turn a second
@@ -629,6 +786,7 @@ func TestAnswerStopHookContinuation(t *testing.T) {
 		want := r
 		if final {
 			want.State, want.Reply, want.FinishedAt, want.Final = stateDone, reply, out.FinishedAt, true
+			want.EndedBy = endKey(contRec(at(30), mainSID, "p1", "final"))
 		}
 		if stored, err := loadRequest(dir, r.ID); err != nil || stored != want {
 			t.Errorf("stored request %+v, %v; want %+v", stored, err, want)
@@ -906,5 +1064,26 @@ func TestAnswerTree(t *testing.T) {
 				t.Errorf("detail %q, want %q", out.Detail, tc.detail)
 			}
 		})
+	}
+}
+
+// TestAnswerInterruptedLaterTurn: a turn interrupted by a queued message's own turn, which starts
+// with a stop and no prompt record, reports that turn as a later one.
+func TestAnswerInterruptedLaterTurn(t *testing.T) {
+	dir := t.TempDir()
+	ctl, _ := fakeAgtermctlTree(t, answerTree("idle", "PANE-A1-RIGHT"))
+	s := &server{ctl: ctl, dir: dir}
+	r := testRequest("0123456789ab")
+	if err := saveRequest(dir, r); err != nil {
+		t.Fatal(err)
+	}
+	writeTurns(t, journalPath(dir, r.PaneID), promptRec(at(10), mainSID, "p1", "say ALPHA"),
+		promptRec(at(20), mainSID, "p1", "beta"), stopRec(at(40), mainSID, "p2", "GOLF"))
+	_, out, err := s.answer(context.Background(), nil, answerIn{RequestID: r.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.State != stateInterrupted || out.FinishedAt != at(40) || out.LaterTurns != 1 || out.LastActivityAt != at(40) {
+		t.Errorf("answer = %+v; want interrupted at %d with 1 later turn", out, at(40))
 	}
 }
