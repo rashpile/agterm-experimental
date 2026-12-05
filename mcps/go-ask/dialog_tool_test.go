@@ -252,6 +252,30 @@ func TestAnswerBlockedDialogs(t *testing.T) {
 	}
 }
 
+// The tool descriptions are what a calling model reads: ask and answer point at dialog and
+// respond, and dialog and respond state the known limit.
+func TestDialogToolDescriptions(t *testing.T) {
+	e := newRecapEnv(t)
+	res, err := connect(t, e.url, nil).ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	desc := map[string]string{}
+	for _, tool := range res.Tools {
+		desc[tool.Name] = tool.Description
+	}
+	for _, name := range []string{"ask", "answer"} {
+		if !strings.Contains(desc[name], "dialog") || !strings.Contains(desc[name], "respond") {
+			t.Errorf("%s description does not name dialog and respond: %q", name, desc[name])
+		}
+	}
+	for _, name := range []string{"dialog", "respond"} {
+		if !strings.Contains(desc[name], "Known limit") || !strings.Contains(desc[name], "Claude only") {
+			t.Errorf("%s description lacks the known limit or Claude only: %q", name, desc[name])
+		}
+	}
+}
+
 func TestCheckSendableBlockedNamesDialog(t *testing.T) {
 	err := checkSendable(Pane{Target: "X", Name: "x", Foreground: "claude", Status: "blocked"})
 	if err == nil || !strings.Contains(err.Error(), "dialog") || !strings.Contains(err.Error(), "respond") || !strings.Contains(err.Error(), "Nothing was sent") {

@@ -304,12 +304,12 @@ and `TestClosePrevious` (identical calls of two agents keep separate records).
 
 ### Task 8: [Final] Update documentation
 
-- [ ] `mcps/go-ask/README.md`: tool table rows for `dialog` and `respond`, the blocked note under `ask`, hook requirement
-- [ ] `mcps/go-ask/docs/api.md`: tool schemas, the dialogs state files, hook events and decision shapes, visibility rule, errors
-- [ ] `mcps/go-ask/docs/usage.md`: hook install with `PermissionRequest` (`"timeout": 86400`, matcher `*`), `PostToolUse` and `PostToolUseFailure` (matcher `*`); replace "The hook prints nothing, never fails a turn" (it now prints a PermissionRequest decision); restart running sessions; usage examples from Claude
-- [ ] the `ask` and `answer` tool descriptions name `dialog` and `respond`; `dialog`/`respond` descriptions state the known limits
-- [ ] bump `version` to 0.7.0 in `mcps/go-ask/main.go`; update the package comment's tool list
-- [ ] move this plan to `docs/plans/completed/`
+- [x] `mcps/go-ask/README.md`: tool table rows for `dialog` and `respond`, the blocked note under `ask`, hook requirement
+- [x] `mcps/go-ask/docs/api.md`: tool schemas, the dialogs state files, hook events and decision shapes, visibility rule, errors
+- [x] `mcps/go-ask/docs/usage.md`: hook install with `PermissionRequest` (`"timeout": 86400`, matcher `*`), `PostToolUse` and `PostToolUseFailure` (matcher `*`); replace "The hook prints nothing, never fails a turn" (it now prints a PermissionRequest decision); restart running sessions; usage examples from Claude
+- [x] the `ask` and `answer` tool descriptions name `dialog` and `respond`; `dialog`/`respond` descriptions state the known limits
+- [x] bump `version` to 0.7.0 in `mcps/go-ask/main.go`; update the package comment's tool list
+- [x] move this plan to `docs/plans/completed/` (skipped - the harness moves the plan after all phases)
 
 ## Post-Completion
 

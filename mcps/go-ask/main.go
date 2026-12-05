@@ -43,7 +43,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const version = "0.6.0"
+const version = "0.7.0"
 
 type server struct {
 	ctl  agtermctl
@@ -290,7 +290,9 @@ func newMCPServer(s *server) *mcp.Server {
 			"Whatever was already typed in the target's input is cleared first. " +
 			"focus brings the target into view in agterm after sending; default true for a remote client " +
 			"(HTTP without an agterm session header), false for local ones. " +
-			"Refuses the caller's own pane and any pane at a bare shell, where the text would run as commands.",
+			"Refuses the caller's own pane and any pane at a bare shell, where the text would run as commands. " +
+			"Also refuses a blocked pane, where the agent waits on a permission prompt or a question: read that dialog " +
+			"with dialog and answer it with respond, then ask again.",
 	}, s.ask)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "answer",
@@ -301,7 +303,7 @@ func newMCPServer(s *server) *mcp.Server {
 			"final says the result can no longer change; once any message reached the agent while it was busy, " +
 			"no result from that Claude session is final, and the reply is the best guess. " +
 			"Supports Claude agents only for now. In state blocked, dialogs holds the pending dialog when the go-ask hook " +
-			"recorded it; answer it with respond.",
+			"recorded it, as dialog shows it; answer it with respond.",
 	}, s.answer)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "dialog",
