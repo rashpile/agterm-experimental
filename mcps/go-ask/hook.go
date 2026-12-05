@@ -17,6 +17,7 @@ import (
 type hookInput struct {
 	Event                string          `json:"hook_event_name"`
 	SessionID            string          `json:"session_id"`
+	AgentID              string          `json:"agent_id"` // set on a subagent's tool events
 	PromptID             string          `json:"prompt_id"`
 	Prompt               string          `json:"prompt"`
 	LastAssistantMessage string          `json:"last_assistant_message"`
@@ -72,10 +73,10 @@ func (o hookOptions) withDefaults() hookOptions {
 //     pending dialog of the session;
 //   - SessionStart appends a ready record (start waits for it before it types) and closes the
 //     pane's dialogs of every other session;
-//   - PostToolUse and PostToolUseFailure close the oldest pending dialog of the session with the
-//     same tool name and input;
-//   - PermissionRequest records the pending dialog and waits for a reply from respond (see
-//     waitForReply).
+//   - PostToolUse and PostToolUseFailure close the oldest pending dialog of the session and agent
+//     with the same tool name and input;
+//   - PermissionRequest records the pending dialog, closes the older ones of the same session and
+//     agent, and waits for a reply from respond (see waitForReply).
 //
 // Any other event, or no AGTERM_PANE_ID, writes nothing. Stdout carries only a PermissionRequest
 // decision, because UserPromptSubmit stdout becomes prompt context. A problem is one
@@ -121,7 +122,7 @@ func hookMain(stdin io.Reader, stdout, stderr io.Writer, getenv func(string) str
 			hookError(stderr, "dialogs: %v", err)
 			return 0
 		}
-		if err := closeMatching(dir, paneID, in.SessionID, in.ToolName, hash); err != nil {
+		if err := closeMatching(dir, paneID, in.SessionID, in.AgentID, in.ToolName, hash); err != nil {
 			hookError(stderr, "dialogs: %v", err)
 		}
 		return 0
@@ -149,8 +150,8 @@ func hasDialogsDir(dir, paneID string) bool {
 	return err == nil && fi.IsDir()
 }
 
-// waitForReply handles a PermissionRequest: it writes the pending-dialog record and polls for the
-// reply respond creates. It claims a reply by renaming it to <id>.taken (respond reads and
+// waitForReply handles a PermissionRequest: it writes the pending-dialog record, closes the older
+// records of its session and agent (closePrevious), and polls for the reply respond creates. It claims a reply by renaming it to <id>.taken (respond reads and
 // deletes that file); a reply that passes buildDecision is printed as the hook's decision and only
 // the record is removed. A reply it cannot use is removed and the wait goes on. The wait ends with
 // no output when the record is gone (another event closed it), and removes the record on a
@@ -170,6 +171,7 @@ func waitForReply(stdout, stderr io.Writer, dir, paneID string, in hookInput, no
 	rec := dialogRecord{
 		ID:        id,
 		Session:   in.SessionID,
+		AgentID:   in.AgentID,
 		PromptID:  in.PromptID,
 		ToolName:  in.ToolName,
 		ToolInput: in.ToolInput,
@@ -180,6 +182,10 @@ func waitForReply(stdout, stderr io.Writer, dir, paneID string, in hookInput, no
 	if err := writeDialog(dir, paneID, rec); err != nil {
 		hookError(stderr, "dialogs: %v", err)
 		return
+	}
+	// A failure here leaves older records listed; the wait goes on.
+	if err := closePrevious(dir, paneID, rec); err != nil {
+		hookError(stderr, "dialogs: %v", err)
 	}
 	drop := func() {
 		if err := removeDialog(dir, paneID, id); err != nil {

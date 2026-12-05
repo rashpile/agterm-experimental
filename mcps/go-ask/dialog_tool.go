@@ -127,7 +127,7 @@ func (s *server) dialog(ctx context.Context, _ *mcp.CallToolRequest, in dialogIn
 		out.Dialogs = views
 		out.Detail = "Answer a dialog with respond and its dialog_id. The person at the Mac can answer it in the terminal too; the first answer wins."
 		if len(views) > 1 {
-			out.Detail += " Several dialogs are listed, oldest first; an older one may already have been answered in the terminal."
+			out.Detail += " Several dialogs are listed, oldest first: subagents raise theirs at once, the terminal shows one at a time, and respond answers any of them."
 		}
 		return nil, out, nil
 	}

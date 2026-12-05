@@ -21,6 +21,7 @@ import (
 type dialogRecord struct {
 	ID        string          `json:"id"` // 12 lowercase hex, newRequestID
 	Session   string          `json:"session"`
+	AgentID   string          `json:"agent_id,omitempty"` // the subagent that raised it; empty for the main thread
 	PromptID  string          `json:"prompt_id,omitempty"`
 	ToolName  string          `json:"tool_name"`
 	ToolInput json.RawMessage `json:"tool_input,omitempty"`
@@ -160,19 +161,29 @@ func pidAlive(pid int) bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
-// closeMatching removes the oldest record of session with the same tool name and input hash: the
-// dialog a PostToolUse or PostToolUseFailure belongs to. Other records stay.
-func closeMatching(dir, paneID, session, toolName, hash string) error {
+// closeMatching removes the oldest record of session and agent (empty for the main thread) with
+// the same tool name and input hash: the dialog a PostToolUse or PostToolUseFailure belongs to.
+// Other records stay.
+func closeMatching(dir, paneID, session, agentID, toolName, hash string) error {
 	recs, err := listDialogs(dir, paneID, pidAlive)
 	if err != nil {
 		return err
 	}
 	for _, r := range recs {
-		if r.Session == session && r.ToolName == toolName && r.InputHash == hash {
+		if r.Session == session && r.AgentID == agentID && r.ToolName == toolName && r.InputHash == hash {
 			return removeDialog(dir, paneID, r.ID)
 		}
 	}
 	return nil
+}
+
+// closePrevious removes every record of rec's session and agent but rec itself. Claude raises the
+// dialogs of one agent (the main thread or one subagent) one at a time, so a new one means the
+// older ones were answered; subagents raise theirs concurrently, so other agents' records stay.
+func closePrevious(dir, paneID string, rec dialogRecord) error {
+	return closeWhere(dir, paneID, func(r dialogRecord) bool {
+		return r.Session == rec.Session && r.AgentID == rec.AgentID && r.ID != rec.ID
+	})
 }
 
 // closeSession removes every record of session (its turn ended or a new prompt started).

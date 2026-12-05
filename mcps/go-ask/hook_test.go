@@ -533,33 +533,90 @@ func TestHookSessionStartClosesOtherSessions(t *testing.T) {
 	}
 }
 
-// Two identical pending calls in one session: the PostToolUse of the one its hook allowed closes
-// the other's record too, and that dialog falls back to the terminal (a documented limit).
+// fromAgent marks a hook input as a subagent's, as Claude does with agent_id.
+func fromAgent(stdin, agentID string) string {
+	return strings.Replace(stdin, `{"hook_event_name"`, `{"agent_id":"`+agentID+`","hook_event_name"`, 1)
+}
+
+// Claude raises the dialogs of one agent one at a time (measured live): a new PermissionRequest
+// ends the wait of the older one of its session and agent, silently. Subagents raise theirs
+// concurrently, so the dialogs of other agents and other sessions stay.
+func TestHookPermissionRequestClosesPrevious(t *testing.T) {
+	dir := t.TempDir()
+	first := startHook(dir, permissionRequestInput("s1", "Bash", hookBashInput), fastHook)
+	firstID := waitRecords(t, dir, 1)[0].ID
+	sub := startHook(dir, fromAgent(permissionRequestInput("s1", "Bash", hookBashInput), "a1"), fastHook)
+	other := startHook(dir, permissionRequestInput("s2", "Bash", hookBashInput), fastHook)
+	recs := waitRecords(t, dir, 3)
+	var subID string
+	for _, r := range recs {
+		if r.AgentID == "a1" {
+			subID = r.ID
+		}
+	}
+	if subID == "" {
+		t.Fatalf("no record with agent_id a1: %+v", recs)
+	}
+
+	second := startHook(dir, permissionRequestInput("s1", askUserQuestionTool, hookQuestionInput), fastHook)
+	first.wait(t)
+	if first.stdout.Len() != 0 || first.stderr.Len() != 0 {
+		t.Errorf("first hook: stdout %q stderr %q", first.stdout.String(), first.stderr.String())
+	}
+	recs = waitRecords(t, dir, 3)
+	for _, r := range recs {
+		if r.ID == firstID {
+			t.Errorf("the older main-thread record stayed: %+v", recs)
+		}
+	}
+	if sub.finished() || other.finished() || second.finished() {
+		t.Fatal("a hook of another agent or session ended")
+	}
+	for _, r := range recs {
+		writeReply(t, dir, r.ID, map[string]string{askUserQuestionTool: `{"answers":[["Yes"]]}`, "Bash": `{"decision":"allow"}`}[r.ToolName])
+	}
+	for _, r := range []*hookRun{sub, other, second} {
+		r.wait(t)
+		if r.stdout.Len() == 0 || r.stderr.Len() != 0 {
+			t.Errorf("stdout %q stderr %q", r.stdout.String(), r.stderr.String())
+		}
+	}
+}
+
+// Two identical calls pending at once come from two subagents (one agent's dialogs come one at a
+// time): the PostToolUse of one closes only that agent's record.
 func TestHookIdenticalPendingDialogs(t *testing.T) {
 	dir := t.TempDir()
 	stdin := permissionRequestInput("s1", "Bash", hookBashInput)
-	runs := []*hookRun{startHook(dir, stdin, fastHook), startHook(dir, stdin, fastHook)}
+	runs := []*hookRun{startHook(dir, fromAgent(stdin, "a1"), fastHook), startHook(dir, fromAgent(stdin, "a2"), fastHook)}
 	recs := waitRecords(t, dir, 2)
-	allowed := recs[0].ID
-	writeReply(t, dir, allowed, `{"decision":"allow"}`)
-	waitUntil(t, "one hook to deliver", func() bool {
-		return len(hookRecords(t, dir)) == 1 && exists(takenPath(dir, hookPaneID, allowed))
-	})
-	runHook(t, dir, hookPaneID, postToolInput("PostToolUse", "s1", "Bash", hookBashInput), 3000)
-	if got := hookRecords(t, dir); len(got) != 0 {
-		t.Errorf("records left: %+v", got)
+	ids := map[string]string{}
+	for _, r := range recs {
+		ids[r.AgentID] = r.ID
 	}
-	outputs := []string{}
-	for _, r := range runs {
+	writeReply(t, dir, ids["a1"], `{"decision":"allow"}`)
+	waitUntil(t, "a1's hook to deliver", func() bool {
+		return len(hookRecords(t, dir)) == 1 && exists(takenPath(dir, hookPaneID, ids["a1"]))
+	})
+	runHook(t, dir, hookPaneID, fromAgent(postToolInput("PostToolUse", "s1", "Bash", hookBashInput), "a1"), 3000)
+	if got := hookRecordIDs(t, dir); !reflect.DeepEqual(got, []string{ids["a2"]}) {
+		t.Errorf("records %v, want only a2's %s", got, ids["a2"])
+	}
+	writeReply(t, dir, ids["a2"], `{"decision":"deny","message":"no"}`)
+	outputs := map[string]string{}
+	for i, r := range runs {
 		r.wait(t)
 		if r.stderr.Len() != 0 {
 			t.Errorf("stderr: %q", r.stderr.String())
 		}
-		outputs = append(outputs, r.stdout.String())
+		outputs[[]string{"a1", "a2"}[i]] = r.stdout.String()
 	}
-	allow := `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}` + "\n"
-	if !reflect.DeepEqual(outputs, []string{allow, ""}) && !reflect.DeepEqual(outputs, []string{"", allow}) {
-		t.Errorf("outputs %q: want one allow and one empty", outputs)
+	want := map[string]string{
+		"a1": `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}` + "\n",
+		"a2": `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"no"}}}` + "\n",
+	}
+	if !reflect.DeepEqual(outputs, want) {
+		t.Errorf("outputs %q, want %q", outputs, want)
 	}
 }
 

@@ -284,26 +284,64 @@ func TestCloseMatching(t *testing.T) {
 	diffInput := testDialog("eeeeeeeeeeee", "s1", 0) // older, other input
 	diffInput.InputHash = "x"
 	mustWriteDialog(t, dir, diffInput)
+	sub := testDialog("ffffffffffff", "s1", 0) // older, same call from a subagent
+	sub.AgentID = "a1"
+	mustWriteDialog(t, dir, sub)
 
 	h := testDialog("", "", 0).InputHash
-	if err := closeMatching(dir, testDialogPane, "s1", "Bash", h); err != nil {
+	if err := closeMatching(dir, testDialogPane, "s1", "", "Bash", h); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := listIDs(t, dir), []string{"cccccccccccc", "dddddddddddd", "eeeeeeeeeeee", "bbbbbbbbbbbb"}; !reflect.DeepEqual(got, want) {
+	if got, want := listIDs(t, dir), []string{"cccccccccccc", "dddddddddddd", "eeeeeeeeeeee", "ffffffffffff", "bbbbbbbbbbbb"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("after first close: %v, want %v", got, want)
 	}
-	if err := closeMatching(dir, testDialogPane, "s1", "Bash", h); err != nil {
+	if err := closeMatching(dir, testDialogPane, "s1", "", "Bash", h); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := listIDs(t, dir), []string{"cccccccccccc", "dddddddddddd", "eeeeeeeeeeee"}; !reflect.DeepEqual(got, want) {
+	if got, want := listIDs(t, dir), []string{"cccccccccccc", "dddddddddddd", "eeeeeeeeeeee", "ffffffffffff"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("after second close: %v, want %v", got, want)
 	}
 	// No match left: nothing changes, no error.
-	if err := closeMatching(dir, testDialogPane, "s1", "Bash", h); err != nil {
+	if err := closeMatching(dir, testDialogPane, "s1", "", "Bash", h); err != nil {
 		t.Fatal(err)
 	}
-	if got := listIDs(t, dir); len(got) != 3 {
+	if got := listIDs(t, dir); len(got) != 4 {
 		t.Errorf("after a close with no match: %v", got)
+	}
+	// The subagent's PostToolUse closes only its own record.
+	if err := closeMatching(dir, testDialogPane, "s1", "a1", "Bash", h); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := listIDs(t, dir), []string{"cccccccccccc", "dddddddddddd", "eeeeeeeeeeee"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("after the subagent's close: %v, want %v", got, want)
+	}
+}
+
+func TestClosePrevious(t *testing.T) {
+	dir := t.TempDir()
+	mustWriteDialog(t, dir, testDialog("aaaaaaaaaaaa", "s1", 1))
+	mustWriteDialog(t, dir, testDialog("bbbbbbbbbbbb", "s2", 2)) // other session
+	sub := testDialog("cccccccccccc", "s1", 3)                   // a subagent of the same session
+	sub.AgentID = "a1"
+	mustWriteDialog(t, dir, sub)
+	mustWriteDialog(t, dir, testDialog("dddddddddddd", "s1", 4))
+	newest := testDialog("eeeeeeeeeeee", "s1", 5)
+	mustWriteDialog(t, dir, newest)
+
+	if err := closePrevious(dir, testDialogPane, newest); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := listIDs(t, dir), []string{"bbbbbbbbbbbb", "cccccccccccc", "eeeeeeeeeeee"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("after the main thread's dialog: %v, want %v", got, want)
+	}
+	sub2 := testDialog("ffffffffffff", "s1", 6)
+	sub2.AgentID = "a1"
+	mustWriteDialog(t, dir, sub2)
+	if err := closePrevious(dir, testDialogPane, sub2); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := listIDs(t, dir), []string{"bbbbbbbbbbbb", "eeeeeeeeeeee", "ffffffffffff"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("after the subagent's dialog: %v, want %v", got, want)
 	}
 }
 
@@ -332,7 +370,10 @@ func TestCloseSessionAndOthers(t *testing.T) {
 
 func TestCloseOnMissingDir(t *testing.T) {
 	dir := t.TempDir()
-	if err := closeMatching(dir, testDialogPane, "s1", "Bash", "h"); err != nil {
+	if err := closeMatching(dir, testDialogPane, "s1", "", "Bash", "h"); err != nil {
+		t.Error(err)
+	}
+	if err := closePrevious(dir, testDialogPane, testDialog("aaaaaaaaaaaa", "s1", 1)); err != nil {
 		t.Error(err)
 	}
 	if err := closeSession(dir, testDialogPane, "s1"); err != nil {

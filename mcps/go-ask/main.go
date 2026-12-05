@@ -312,8 +312,9 @@ func newMCPServer(s *server) *mcp.Server {
 			"When the pane is blocked but the go-ask hook recorded nothing (another agent, or a Claude session started " +
 			"before the hook was installed), returns the last 40 lines of the screen instead, and only the terminal can " +
 			"answer. Claude only. The person at the Mac can answer the same dialog in the terminal; the first answer wins. " +
-			"Known limits: a permission denied in the terminal stays listed until the turn ends, so with several dialogs " +
-			"listed the oldest may already be answered; two pending identical calls in one session can close each other's record.",
+			"Several dialogs can be pending at once when subagents run: the terminal shows one at a time, respond answers any. " +
+			"Known limit: a background subagent's dialog is no longer recorded once the main turn ends or a new prompt " +
+			"reaches the main session; then only the terminal can answer it.",
 	}, s.dialog)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "respond",
@@ -324,9 +325,9 @@ func newMCPServer(s *server) *mcp.Server {
 			"optional message Claude reads as the reason. The reply is checked before it is sent. Waits up to 5 s for the " +
 			"go-ask hook to take it: delivered true means Claude got it, unless the person at the Mac answered in the " +
 			"terminal first (the first answer wins). Refuses the caller's own pane, a pane that is not blocked, and a " +
-			"dialog_id not pending in that pane. Claude only. Known limits: a permission denied in the terminal stays " +
-			"listed until the turn ends, so an older dialog may already be answered and a reply to it changes nothing; " +
-			"two pending identical calls in one session can close each other's record.",
+			"dialog_id not pending in that pane. Claude only. A dialog not on screen (another subagent's) can be answered " +
+			"too. Known limit: a background subagent's dialog is no longer recorded once the main turn ends or a new prompt " +
+			"reaches the main session; then only the terminal can answer it.",
 	}, s.respond)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "recap",

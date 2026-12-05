@@ -100,6 +100,13 @@
   if they do, a new PermissionRequest closes the older records of its session and this limit goes
   away). Two pending identical calls in one session (same tool, same input): the PostToolUse of the
   one the hook allowed closes the other's record too, and that dialog falls back to the terminal.
+  ⚠️ After Task 6 both limits are gone: a terminal deny interrupts the turn and Claude ends the
+  waiting hook, which removes its record; one agent's dialogs come one at a time, so a new
+  PermissionRequest closes the older records of its session and agent (`closePrevious`); records
+  carry `agent_id` and `closeMatching` matches it, so identical calls of two subagents no longer
+  close each other's record. The remaining limit: a background subagent's dialog loses its record
+  when the main turn's Stop or a new main-session prompt (a subagent's result arrives as one) closes
+  the session's records; then only the terminal can answer it.
 - **Visibility rule**: `dialog` and `answer` show records only while the pane's agterm status is
   `blocked`, so a record left by a denied permission (which fires no PostToolUse) never shows on an
   idle pane. Blocked with no live record → the last ~40 screen lines instead (read-only fallback).
@@ -112,7 +119,8 @@
 
 ## Technical Details
 
-- `dialogRecord`: `ID` (12 lowercase hex, `newRequestID`), `Session`, `PromptID`, `ToolName`,
+- `dialogRecord`: `ID` (12 lowercase hex, `newRequestID`), `Session`, ➕ `AgentID` (the input's
+  `agent_id`, empty for the main thread; added in Task 6), `PromptID`, `ToolName`,
   `ToolInput json.RawMessage`, `InputHash` (sha256 hex of the tool_input re-marshalled from
   `map[string]any` with key `answers` deleted: Go sorts map keys, so this is canonical), `T` (ms),
   `PID` (hook pid). `InputHash` decodes with `json.Decoder.UseNumber`.
@@ -228,17 +236,56 @@
 
 **Files:**
 - Modify: `docs/plans/20261205-go-ask-dialogs.md` (findings only)
+- ➕ Modify: `mcps/go-ask/dialogs.go`, `mcps/go-ask/hook.go`, `mcps/go-ask/main.go`, `mcps/go-ask/dialog_tool.go` and the tests `mcps/go-ask/dialogs_test.go`, `mcps/go-ask/hook_test.go` (the findings' fixes)
 
-- [ ] build go-ask into a temp path; start a throwaway agterm session (`agtermctl session new --no-select --command …`) running `claude --model haiku --settings <tmp settings>` whose hooks run the temp binary with `GO_ASK_STATE_DIR` set to a temp dir (PermissionRequest timeout 86400; PostToolUse, PostToolUseFailure, Stop, UserPromptSubmit)
-- [ ] make it call AskUserQuestion with 3 questions (single, multiSelect, free text); read it through the `dialog` handler (an MCP client over the temp state dir, or a small test harness) and answer through `respond`; confirm the transcript shows the answers and the record is gone
-- [ ] check the agterm status: `blocked` while the hook waits, for a question and for a permission, and no longer `blocked` after a `respond` allow and a `respond` deny
-- [ ] make it ask a Bash permission in default mode (`--permission-mode default`), deny it through `respond` with a message; confirm Claude got the message and the hook removed its record
-- [ ] answer one dialog in the terminal while the hook waits (allow); confirm PostToolUse removed the record and the hook exited; compare `input_hash` of PermissionRequest and PostToolUse for a Bash call
-- [ ] deny one permission in the terminal; record whether the turn goes on, whether Stop fires and when the hook exits
-- [ ] make it run two permission-needing Bash calls in parallel in one message; record whether both PermissionRequest hooks run at the same time or one by one, and whether a hook decision for the dialog not on screen applies; if one by one, add "a new PermissionRequest closes the older records of its session" (code + test) and drop that limit from the docs
-- [ ] record whether a subagent's PermissionRequest input carries `agent_id`; if a subagent dialog can outlive the main turn's Stop, note it as a limit
-- [ ] close the throwaway session; note every finding that differs from this plan with ⚠️ here and fix the code with tests
-- [ ] run tests - must pass before next task
+- [x] build go-ask into a temp path; start a throwaway agterm session (`agtermctl session new --no-select --command …`) running `claude --model haiku --settings <tmp settings>` whose hooks run the temp binary with `GO_ASK_STATE_DIR` set to a temp dir (PermissionRequest timeout 86400; PostToolUse, PostToolUseFailure, Stop, UserPromptSubmit)
+- [x] make it call AskUserQuestion with 3 questions (single, multiSelect, free text); read it through the `dialog` handler (an MCP client over the temp state dir, or a small test harness) and answer through `respond`; confirm the transcript shows the answers and the record is gone
+- [x] check the agterm status: `blocked` while the hook waits, for a question and for a permission, and no longer `blocked` after a `respond` allow and a `respond` deny
+- [x] make it ask a Bash permission in default mode (`--permission-mode default`), deny it through `respond` with a message; confirm Claude got the message and the hook removed its record
+- [x] answer one dialog in the terminal while the hook waits (allow); confirm PostToolUse removed the record and the hook exited; compare `input_hash` of PermissionRequest and PostToolUse for a Bash call
+- [x] deny one permission in the terminal; record whether the turn goes on, whether Stop fires and when the hook exits
+- [x] make it run two permission-needing Bash calls in parallel in one message; record whether both PermissionRequest hooks run at the same time or one by one, and whether a hook decision for the dialog not on screen applies; if one by one, add "a new PermissionRequest closes the older records of its session" (code + test) and drop that limit from the docs
+- [x] record whether a subagent's PermissionRequest input carries `agent_id`; if a subagent dialog can outlive the main turn's Stop, note it as a limit
+- [x] close the throwaway session; note every finding that differs from this plan with ⚠️ here and fix the code with tests
+- [x] run tests - must pass before next task
+
+Findings (Claude Code 2.1.337, Haiku, `go-ask -http` on a temp state dir, hooks through a logging wrapper):
+- AskUserQuestion with 3 questions: `dialog` listed them with numbered options; `respond` with
+  `[["Blue"],["1","3"],["Medium please"]]` was delivered; the transcript shows "Which color? → Blue,
+  Which pets? → Cat, Fish, Which size? → Medium please" and "Allowed by PermissionRequest hook";
+  the record was gone and PostToolUse fired.
+- Status: `blocked` while the hook waited, for the question and for Bash permissions. After a
+  `respond` allow it went to `completed` at the turn's end; after a `respond` deny it stayed
+  `blocked` about 1.5 s until the Stop, then `completed`.
+- Bash deny through `respond` with a message: Claude shows "Error: <message>" and "Denied by
+  PermissionRequest hook" and quoted the message; no PostToolUse or PostToolUseFailure; record gone.
+- Terminal allow: PostToolUse removed the record and the hook exited about 100 ms later (one poll).
+  PermissionRequest and PostToolUse carry the same `tool_input`, so the same `input_hash`.
+  PermissionRequest also has `permission_suggestions`, `effort`, `scratchpad_dir`; PostToolUse
+  also has `duration_ms`.
+- ⚠️ Terminal deny ("No"): the turn is interrupted ("Interrupted · What should Claude do
+  instead?"), no Stop fires, and Claude ends the waiting hook within 1 s (the wrapper never logged
+  its own end); the record was removed at once. The limit "a permission denied in the terminal
+  stays listed until the turn ends" does not happen; dropped from the `dialog`/`respond` descriptions.
+- ⚠️ Two parallel Bash calls of the main thread: the PermissionRequest hooks run one by one; the
+  second starts about 100 ms after the first dialog is answered, so no hook runs for the dialog not
+  on screen. The same holds for two parallel calls inside one subagent. Added `closePrevious`
+  (a new PermissionRequest closes the older records of its session and agent) with tests.
+- ⚠️ Subagents: PermissionRequest and PostToolUse of a subagent's tool carry `agent_id` (and
+  `agent_type`). Two subagents' dialogs run their hooks at the same time (the terminal shows
+  "1 of 2"), and a hook decision for the dialog not on screen applies (its file was created). So
+  records now store `agent_id`; `closePrevious` and `closeMatching` match on it (the plan's
+  session-wide rule would close a concurrent subagent's dialog). Two identical pending calls can
+  only come from two agents, so the identical-calls limit is gone; test rewritten.
+- ⚠️ Limit (noted, not fixed, as this task says): Agent subagents ran in the background even when
+  asked for `run_in_background: false`; the main turn's Stop fires right after the launch, and each
+  subagent's result reaches the main thread as a UserPromptSubmit followed by a Stop. Both close
+  every record of the session, so a subagent dialog pending at that moment loses its record (its
+  hook ends with no output) and only the terminal can answer it. A possible fix: Stop and
+  UserPromptSubmit close only main-thread records (no `agent_id`) and a SubagentStop hook closes
+  that agent's records. The tool descriptions state this limit.
+- A background subagent's permission prompt was not always drawn on the main screen (the pane was
+  `blocked`, the screen showed the main view with "↓ to manage"), so the screen fallback can miss it.
 
 ### Task 7: Verify acceptance criteria
 
