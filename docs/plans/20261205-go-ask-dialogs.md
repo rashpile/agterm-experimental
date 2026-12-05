@@ -184,13 +184,13 @@
 - Modify: `mcps/go-ask/main.go`
 - Modify: `mcps/go-ask/hook_test.go`
 
-- [ ] extend `hookInput` with `tool_name`, `tool_input` (raw); give `hookMain` a stdout writer and an options struct (poll interval, deadline, signal channel, pid) with production defaults; update `main.go`'s `hook` entry
-- [ ] `PermissionRequest`: write the record, poll for the reply (claim it with `os.Rename(reply, taken)`; valid → print the decision, remove only the record, leave `.taken` for `respond`; invalid → remove the claimed file, keep waiting), end with no output when the record is gone, on a signal, at the deadline or when the parent pid changes (the last three remove the record); any store error → stderr line, exit 0, no output
-- [ ] `PostToolUse`/`PostToolUseFailure` → `closeMatching`; `Stop`/`UserPromptSubmit` → `closeSession` in addition to today's journal record; `SessionStart` → `closeOtherSessions` in addition to its ready record; fast exit when the pane has no dialogs dir
-- [ ] keep stdout empty for every event but a PermissionRequest decision; update existing hook tests for the new signature
-- [ ] write tests: reply delivered (decision JSON exact, `.taken` still there afterwards), invalid reply ignored then valid one taken, record removed by another event ends the wait silently, signal, deadline and parent change end it and remove the record, unwritable dialogs dir → stderr line, exit 0, empty stdout, no AGTERM_PANE_ID writes nothing
-- [ ] write tests: PostToolUse/Stop/UserPromptSubmit/SessionStart close as designed and still write the journal; two identical pending records, one allowed by its hook, then PostToolUse → the other record is closed too (pins the documented limit)
-- [ ] run tests - must pass before next task
+- [x] extend `hookInput` with `tool_name`, `tool_input` (raw); give `hookMain` a stdout writer and an options struct (poll interval, deadline, signal channel, pid) with production defaults; update `main.go`'s `hook` entry
+- [x] `PermissionRequest`: write the record, poll for the reply (claim it with `os.Rename(reply, taken)`; valid → print the decision, remove only the record, leave `.taken` for `respond`; invalid → remove the claimed file, keep waiting), end with no output when the record is gone, on a signal, at the deadline or when the parent pid changes (the last three remove the record); any store error → stderr line, exit 0, no output
+- [x] `PostToolUse`/`PostToolUseFailure` → `closeMatching`; `Stop`/`UserPromptSubmit` → `closeSession` in addition to today's journal record; `SessionStart` → `closeOtherSessions` in addition to its ready record; fast exit when the pane has no dialogs dir
+- [x] keep stdout empty for every event but a PermissionRequest decision; update existing hook tests for the new signature
+- [x] write tests: reply delivered (decision JSON exact, `.taken` still there afterwards), invalid reply ignored then valid one taken, record removed by another event ends the wait silently, signal, deadline and parent change end it and remove the record, unwritable dialogs dir → stderr line, exit 0, empty stdout, no AGTERM_PANE_ID writes nothing
+- [x] write tests: PostToolUse/Stop/UserPromptSubmit/SessionStart close as designed and still write the journal; two identical pending records, one allowed by its hook, then PostToolUse → the other record is closed too (pins the documented limit)
+- [x] run tests - must pass before next task
 
 ### Task 4: `dialog` tool and the blocked `answer`
 

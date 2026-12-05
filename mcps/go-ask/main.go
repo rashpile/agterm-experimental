@@ -16,7 +16,9 @@
 //	focus(session_id)      show a session in agterm: select it, and focus its pane when it is split
 //
 // `go-ask hook` is Claude's UserPromptSubmit, Stop and SessionStart hook: it records each turn of
-// the pane the agent runs in to the journal answer reads, and a ready record start waits for.
+// the pane the agent runs in to the journal answer reads, and a ready record start waits for. On
+// PermissionRequest it records the pending dialog and waits for a reply; PostToolUse and
+// PostToolUseFailure close that record when the dialog was answered in the terminal.
 //
 // Without flags it serves one client over stdio. With -http it serves many over Streamable HTTP
 // at /mcp; each client names its own pane in the X-Agterm-Session-Id and X-Agterm-Pane headers.
@@ -325,7 +327,7 @@ const defaultAddr = "127.0.0.1:7275"
 func main() {
 	// `go-ask hook` is Claude's hook entry point; it takes no flags.
 	if len(os.Args) > 1 && os.Args[1] == "hook" {
-		os.Exit(hookMain(os.Stdin, os.Stderr, os.Getenv, stateDir(), time.Now))
+		os.Exit(hookMain(os.Stdin, os.Stdout, os.Stderr, os.Getenv, stateDir(), time.Now, productionHookOptions()))
 	}
 	httpMode := flag.Bool("http", false, "serve MCP over Streamable HTTP instead of stdio")
 	addr := flag.String("addr", defaultAddr, "listen address in -http mode")
