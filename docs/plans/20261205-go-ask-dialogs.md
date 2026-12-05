@@ -79,9 +79,10 @@
 - **Pending-dialog record** per waiting hook under `<state>/dialogs/<safe pane id>/<dialog_id>.json`.
 - **Reply handshake and file ownership**: `respond` creates `<dialog_id>.reply.json` exclusively
   (write a temp file, then `os.Link` it to the reply name: an existing reply fails the link, so a
-  second `respond` gets "already answered"; the temp is removed either way). The hook claims a reply
-  with `os.Rename(reply, <dialog_id>.taken)`: `.taken` exists if and only if the hook consumed the
-  reply. The hook then prints the decision and removes only its record. `respond` owns `.taken`: it
+  second `respond` gets "already answered"; the temp is removed either way). The hook reads the reply
+  and builds the decision first, then claims it with `os.Rename(reply, <dialog_id>.taken)`: `.taken`
+  exists if and only if the hook consumed the reply (a reply withdrawn before the rename gets ENOENT
+  there and is not used). The hook then prints the decision and removes only its record. `respond` owns `.taken`: it
   reports delivered when it sees it and deletes it. On its timeout `respond` removes the reply; ENOENT
   there means the hook claimed it in between, so it checks `.taken` and reports delivered. A reply the
   hook cannot use (fails re-validation) is removed by the hook and it keeps waiting.

@@ -230,29 +230,36 @@ func waitForReply(stdout, stderr io.Writer, dir, paneID string, in hookInput, no
 	}
 }
 
-// claimReply takes the reply of rec if there is one: it renames the reply to the .taken file and
-// returns the decision built from it. No reply is ok false and no error. A reply that does not
-// parse or fails buildDecision is removed (ok false), so respond reports it was not delivered.
+// claimReply takes the reply of rec if there is one. It reads the reply and builds the decision
+// first, and only then renames the reply to the .taken file, so .taken exists only for a reply the
+// hook uses. No reply is ok false and no error. A reply that does not parse or fails buildDecision
+// is removed without a .taken (ok false), so respond reports it was not delivered. A reply gone at
+// the rename was withdrawn by respond, which reports it not delivered: ok false, keep waiting.
 func claimReply(dir, paneID string, rec dialogRecord) (decision []byte, ok bool, err error) {
-	taken := takenPath(dir, paneID, rec.ID)
-	if err := os.Rename(replyPath(dir, paneID, rec.ID), taken); err != nil {
+	reply := replyPath(dir, paneID, rec.ID)
+	data, err := os.ReadFile(reply)
+	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, false, nil
 		}
 		return nil, false, err
 	}
-	data, err := os.ReadFile(taken)
+	var r dialogReply
+	err = json.Unmarshal(data, &r)
 	if err == nil {
-		var r dialogReply
-		if err = json.Unmarshal(data, &r); err == nil {
-			decision, err = buildDecision(rec, r)
-		}
+		decision, err = buildDecision(rec, r)
 	}
 	if err != nil {
-		if rmErr := os.Remove(taken); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+		if rmErr := os.Remove(reply); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
 			return nil, false, rmErr
 		}
 		return nil, false, nil
+	}
+	if err := os.Rename(reply, takenPath(dir, paneID, rec.ID)); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, false, nil
+		}
+		return nil, false, err
 	}
 	return decision, true, nil
 }

@@ -946,9 +946,10 @@ prompt. The hook:
 
 1. writes the record, see [Dialogs](#dialogs), and closes the older records of the same session and
    agent;
-2. every 250 ms, claims a reply that `respond` wrote by renaming it to `<dialog_id>.taken`. A reply
-   it can use becomes the decision below, printed to stdout; the hook removes its record and ends.
-   A reply it can't use is removed, and the wait goes on;
+2. every 250 ms, reads a reply that `respond` wrote. A reply it can use becomes the decision below;
+   the hook renames the reply to `<dialog_id>.taken`, prints the decision to stdout, removes its
+   record and ends. A reply it can't use is removed without a `.taken`, and the wait goes on. A
+   reply that `respond` withdrew before the rename is not used, and the wait goes on;
 3. ends with no output when its record is gone, because another event closed it;
 4. removes its record and ends with no output on SIGTERM, SIGHUP or SIGINT, when its parent process
    changes (Claude crashed or was killed), and after 23 hours.
@@ -1061,7 +1062,7 @@ deletes it, so a Claude started earlier still finds its prompt.
 |------|------------|------------|
 | `<dialog_id>.json` | The `PermissionRequest` hook, when Claude shows the dialog. | The hook when it ends; the events that close records, see [Hook](#hook); a reader that finds it stale. |
 | `<dialog_id>.reply.json` | `respond`, exclusively: a temp file hard-linked to this name, so a second `respond` fails. | The hook, which renames it to `.taken` or removes it when it can't use it; `respond` after 5 s without a claim. |
-| `<dialog_id>.taken` | The hook, by renaming the reply it uses. It exists only when the hook consumed the reply. | `respond`, once it sees it. |
+| `<dialog_id>.taken` | The hook, by renaming the reply once it has built the decision from it. It exists only when the hook uses the reply. | `respond`, once it sees it. |
 
 The record:
 

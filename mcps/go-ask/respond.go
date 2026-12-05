@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -140,10 +141,12 @@ func createReply(dir, paneID, id string, data []byte) error {
 	return nil
 }
 
-// awaitTaken waits up to timeout for the hook to claim the reply of dialog id. The hook renames
-// the reply to .taken when it uses it and removes it when it cannot, so: .taken present is
-// delivered (respond deletes it); reply and .taken both gone is refused by the hook. At the
-// timeout respond removes the reply itself; if it is already gone the hook claimed it meanwhile.
+// awaitTaken waits up to timeout for the hook to claim the reply of dialog id. The hook reads the
+// reply and builds its decision first, then renames the reply to .taken; a reply it cannot use it
+// removes without a .taken. So .taken present is delivered (respond deletes it); reply and .taken
+// both gone is refused by the hook. At the timeout respond removes the reply itself; if it is
+// already gone the hook claimed it meanwhile. A hook that read the reply but finds it withdrawn at
+// the rename prints nothing, so a withdrawn reply is never delivered.
 func awaitTaken(ctx context.Context, dir, paneID, id string, timeout time.Duration) (bool, string) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
@@ -166,15 +169,19 @@ func awaitTaken(ctx context.Context, dir, paneID, id string, timeout time.Durati
 }
 
 // withdrawReply removes a reply the hook did not take in time. A reply already gone was claimed
-// by the hook between the last look and now.
+// by the hook between the last look and now. The reply is taken away with a rename, as the hook
+// claims it: on APFS an unlink racing a rename of the same name can both succeed (seen with the
+// hard-linked reply), so only rename against rename decides who got it.
 func withdrawReply(dir, paneID, id string, timeout time.Duration) (bool, string) {
-	if err := os.Remove(replyPath(dir, paneID, id)); err != nil {
+	withdrawn := filepath.Join(dialogsDir(dir, paneID), "."+id+".withdrawn")
+	if err := os.Rename(replyPath(dir, paneID, id), withdrawn); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return replyClaimed(dir, paneID, id)
 		}
 		return false, "The hook did not take the reply in time and removing it failed: " + err.Error() +
 			". Claude may still get it."
 	}
+	os.Remove(withdrawn)
 	return false, fmt.Sprintf("The hook did not take the reply within %s, so it most likely stopped waiting (Claude exited, "+
 		"the dialog was answered in the terminal or the turn ended). The reply was removed and Claude did not get it. "+
 		"Call dialog to see what is pending.", timeout)
