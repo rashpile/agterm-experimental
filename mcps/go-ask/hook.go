@@ -151,12 +151,13 @@ func hasDialogsDir(dir, paneID string) bool {
 }
 
 // waitForReply handles a PermissionRequest: it writes the pending-dialog record, closes the older
-// records of its session and agent (closePrevious), and polls for the reply respond creates. It claims a reply by renaming it to <id>.taken (respond reads and
-// deletes that file); a reply that passes buildDecision is printed as the hook's decision and only
-// the record is removed. A reply it cannot use is removed and the wait goes on. The wait ends with
-// no output when the record is gone (another event closed it), and removes the record on a
-// signal, at the deadline or when the parent pid changes. A store error is one stderr line and no
-// output: the dialog then stays with the terminal.
+// records of its session and agent (closePrevious), and polls for the reply respond creates. It
+// takes a reply under its own claim name, reads it and builds the decision, then renames the claim
+// to <id>.taken (respond deletes that file), prints the decision and removes only the record (see
+// claimReply). A reply it cannot use is removed with one stderr line, and the wait goes on. The
+// wait ends with no output when the record is gone (another event closed it), and removes the
+// record on a signal, at the deadline or when the parent pid changes. A store error is one stderr
+// line and no output: the dialog then stays with the terminal.
 func waitForReply(stdout, stderr io.Writer, dir, paneID string, in hookInput, now func() time.Time, opts hookOptions) {
 	hash, err := inputHash(in.ToolInput)
 	if err != nil {
@@ -205,13 +206,16 @@ func waitForReply(stdout, stderr io.Writer, dir, paneID string, in hookInput, no
 			drop()
 			return
 		}
-		decision, ok, err := claimReply(dir, paneID, rec)
+		decision, refused, err := claimReply(dir, paneID, rec)
 		if err != nil {
 			hookError(stderr, "dialogs: %v", err)
 			drop()
 			return
 		}
-		if ok {
+		if refused != nil {
+			hookError(stderr, "dialogs: unusable reply: %v", refused)
+		}
+		if decision != nil {
 			if _, err := stdout.Write(append(decision, '\n')); err != nil {
 				hookError(stderr, "write decision: %v", err)
 			}
@@ -230,38 +234,48 @@ func waitForReply(stdout, stderr io.Writer, dir, paneID string, in hookInput, no
 	}
 }
 
-// claimReply takes the reply of rec if there is one. It reads the reply and builds the decision
-// first, and only then renames the reply to the .taken file, so .taken exists only for a reply the
-// hook uses. No reply is ok false and no error. A reply that does not parse or fails buildDecision
-// is removed without a .taken (ok false), so respond reports it was not delivered. A reply gone at
-// the rename was withdrawn by respond, which reports it not delivered: ok false, keep waiting.
-func claimReply(dir, paneID string, rec dialogRecord) (decision []byte, ok bool, err error) {
-	reply := replyPath(dir, paneID, rec.ID)
-	data, err := os.ReadFile(reply)
-	if err != nil {
+// claimReply takes the reply of rec if there is one. It first renames the reply to its own claim
+// name (claimPath). respond withdraws a reply with a rename of the reply name too, and only one of
+// the two renames gets the file, so the bytes the hook then reads are the reply it took: a reply
+// respond withdrew, or a later reply linked to the freed name, is never mixed up with it. The hook
+// reads the claim and builds the decision, and only for a usable reply renames the claim to
+// .taken, so .taken exists only for a reply the hook uses.
+//
+// No reply (or one respond withdrew first) is all nil. A reply that does not parse or fails
+// buildDecision is removed and returned as refused, with no .taken, so respond reports it was not
+// delivered. A usable reply is the decision. A store error is err; the claim is removed then.
+func claimReply(dir, paneID string, rec dialogRecord) (decision []byte, refused, err error) {
+	claim := claimPath(dir, paneID, rec.ID)
+	if err := os.Rename(replyPath(dir, paneID, rec.ID), claim); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, false, nil
+			return nil, nil, nil
 		}
-		return nil, false, err
+		return nil, nil, err
+	}
+	data, err := os.ReadFile(claim)
+	if err != nil {
+		return nil, nil, errors.Join(err, removeClaim(claim))
 	}
 	var r dialogReply
-	err = json.Unmarshal(data, &r)
-	if err == nil {
-		decision, err = buildDecision(rec, r)
+	refused = json.Unmarshal(data, &r)
+	if refused == nil {
+		decision, refused = buildDecision(rec, r)
 	}
-	if err != nil {
-		if rmErr := os.Remove(reply); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
-			return nil, false, rmErr
-		}
-		return nil, false, nil
+	if refused != nil {
+		return nil, refused, removeClaim(claim)
 	}
-	if err := os.Rename(reply, takenPath(dir, paneID, rec.ID)); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, false, nil
-		}
-		return nil, false, err
+	if err := os.Rename(claim, takenPath(dir, paneID, rec.ID)); err != nil {
+		return nil, nil, errors.Join(err, removeClaim(claim))
 	}
-	return decision, true, nil
+	return decision, nil, nil
+}
+
+// removeClaim removes the hook's claim of a reply it does not use. Only the hook uses that name.
+func removeClaim(claim string) error {
+	if err := os.Remove(claim); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // hookError writes one "go-ask hook: ..." line to stderr.

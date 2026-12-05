@@ -290,9 +290,15 @@ func exists(path string) bool {
 	return err == nil
 }
 
+// writeReply puts a whole reply in place in one rename, as respond does, so the hook never
+// claims a half-written one.
 func writeReply(t *testing.T, dir, id, reply string) {
 	t.Helper()
-	if err := os.WriteFile(replyPath(dir, hookPaneID, id), []byte(reply), 0o600); err != nil {
+	tmp := filepath.Join(dialogsDir(dir, hookPaneID), "."+id+".test-reply")
+	if err := os.WriteFile(tmp, []byte(reply), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, replyPath(dir, hookPaneID, id)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -354,10 +360,12 @@ func TestHookIgnoresInvalidReply(t *testing.T) {
 	dir := t.TempDir()
 	run := startHook(dir, permissionRequestInput("s1", "Bash", hookBashInput), fastHook)
 	id := waitRecords(t, dir, 1)[0].ID
-	for _, bad := range []string{`not json`, `{"answers":[["1"]]}`, `{"decision":"maybe"}`} {
+	bad := []string{`not json`, `{"answers":[["1"]]}`, `{"decision":"maybe"}`}
+	for _, bad := range bad {
 		writeReply(t, dir, id, bad)
 		waitUntil(t, "the hook to drop reply "+bad, func() bool {
-			return !exists(replyPath(dir, hookPaneID, id)) && !exists(takenPath(dir, hookPaneID, id))
+			return !exists(replyPath(dir, hookPaneID, id)) && !exists(claimPath(dir, hookPaneID, id)) &&
+				!exists(takenPath(dir, hookPaneID, id))
 		})
 		if run.finished() {
 			t.Fatalf("hook ended on reply %s", bad)
@@ -372,8 +380,15 @@ func TestHookIgnoresInvalidReply(t *testing.T) {
 	if run.stdout.String() != want {
 		t.Errorf("stdout\n got %s\nwant %s", run.stdout.String(), want)
 	}
-	if run.stderr.Len() != 0 {
-		t.Errorf("stderr: %q", run.stderr.String())
+	// Each skipped reply is one stderr line with the reason.
+	lines := strings.Split(strings.TrimSuffix(run.stderr.String(), "\n"), "\n")
+	if len(lines) != len(bad) {
+		t.Fatalf("stderr: %q, want %d lines", run.stderr.String(), len(bad))
+	}
+	for i, reason := range []string{"invalid character", "permission: send decision", `unknown decision "maybe"`} {
+		if !strings.HasPrefix(lines[i], "go-ask hook: dialogs: unusable reply: ") || !strings.Contains(lines[i], reason) {
+			t.Errorf("stderr line %d %q, want the unusable-reply reason %q", i, lines[i], reason)
+		}
 	}
 }
 

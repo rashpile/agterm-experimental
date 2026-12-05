@@ -35,11 +35,11 @@ func playHook(t *testing.T, dir, paneID string, rec dialogRecord) chan []byte {
 			if !exists(reply) {
 				continue
 			}
-			decision, ok, err := claimReply(dir, paneID, rec)
+			decision, _, err := claimReply(dir, paneID, rec)
 			if err != nil {
 				t.Error(err)
 			}
-			if ok || !exists(reply) {
+			if decision != nil || !exists(reply) {
 				got <- decision
 				return
 			}
@@ -162,98 +162,158 @@ func TestRespondHookRefusesReply(t *testing.T) {
 	}
 }
 
-// TestClaimReply covers each reply state the hook meets: none, unparsable, failing buildDecision
-// (removed, never a .taken) and usable (renamed to .taken only then).
+// TestClaimReply covers each reply state the hook meets: none, unparsable, empty, failing
+// buildDecision (removed and refused with the reason, never a .taken), usable (.taken only then)
+// and unreadable (an error, nothing left).
 func TestClaimReply(t *testing.T) {
 	dir := t.TempDir()
 	const id = "aaaaaaaaaaaa"
 	rec := paneDialog(t, dir, respondPane, id, "Bash", `{"command":"ls"}`, 10)
-	reply, taken := replyPath(dir, respondPane, id), takenPath(dir, respondPane, id)
-
-	if d, ok, err := claimReply(dir, respondPane, rec); d != nil || ok || err != nil {
-		t.Errorf("no reply: %s %v %v", d, ok, err)
+	reply, claim, taken := replyPath(dir, respondPane, id), claimPath(dir, respondPane, id), takenPath(dir, respondPane, id)
+	gone := func(what string) {
+		t.Helper()
+		if exists(reply) || exists(claim) || exists(taken) {
+			t.Errorf("%s: reply %v, claim %v, .taken %v; want all gone", what, exists(reply), exists(claim), exists(taken))
+		}
 	}
-	for _, bad := range []string{"not json", `{"answers":[["1"]]}`, `{"decision":"maybe"}`, ""} {
-		if err := os.WriteFile(reply, []byte(bad), 0o600); err != nil {
+
+	if d, refused, err := claimReply(dir, respondPane, rec); d != nil || refused != nil || err != nil {
+		t.Errorf("no reply: %s %v %v", d, refused, err)
+	}
+	for _, tc := range []struct{ reply, reason string }{
+		{"not json", "invalid character"},
+		{`{"answers":[["1"]]}`, "permission: send decision"},
+		{`{"decision":"maybe"}`, `unknown decision "maybe"`},
+		{"", "unexpected end of JSON input"},
+	} {
+		if err := os.WriteFile(reply, []byte(tc.reply), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if d, ok, err := claimReply(dir, respondPane, rec); d != nil || ok || err != nil {
-			t.Errorf("reply %q: %s %v %v", bad, d, ok, err)
+		d, refused, err := claimReply(dir, respondPane, rec)
+		if d != nil || err != nil || refused == nil || !strings.Contains(refused.Error(), tc.reason) {
+			t.Errorf("reply %q: %s, refused %v, err %v; want refused with %q", tc.reply, d, refused, err, tc.reason)
 		}
-		if exists(reply) || exists(taken) {
-			t.Errorf("reply %q: reply %v, .taken %v; want both gone", bad, exists(reply), exists(taken))
-		}
+		gone("reply " + tc.reply)
 	}
 	if err := os.WriteFile(reply, []byte(`{"decision":"allow"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	d, ok, err := claimReply(dir, respondPane, rec)
-	if !ok || err != nil || string(d) != `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}` {
-		t.Errorf("usable reply: %s %v %v", d, ok, err)
+	d, refused, err := claimReply(dir, respondPane, rec)
+	if refused != nil || err != nil || string(d) != `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}` {
+		t.Errorf("usable reply: %s %v %v", d, refused, err)
 	}
-	if exists(reply) || !exists(taken) {
-		t.Errorf("usable reply: reply %v, .taken %v; want .taken only", exists(reply), exists(taken))
+	if exists(reply) || exists(claim) || !exists(taken) {
+		t.Errorf("usable reply: reply %v, claim %v, .taken %v; want .taken only", exists(reply), exists(claim), exists(taken))
 	}
 	if err := os.Remove(taken); err != nil {
 		t.Fatal(err)
 	}
-	// An unreadable reply is an error; it is left in place and no .taken is made.
+	// An unreadable reply is an error, not a refusal; its claim is removed and no .taken is made.
 	if err := os.Mkdir(reply, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if d, ok, err := claimReply(dir, respondPane, rec); d != nil || ok || err == nil {
-		t.Errorf("unreadable reply: %s %v %v", d, ok, err)
+	if d, refused, err := claimReply(dir, respondPane, rec); d != nil || refused != nil || err == nil {
+		t.Errorf("unreadable reply: %s %v %v", d, refused, err)
 	}
-	if !exists(reply) || exists(taken) {
-		t.Errorf("unreadable reply: reply %v, .taken %v; want the reply only", exists(reply), exists(taken))
-	}
+	gone("unreadable reply")
 }
 
-// TestClaimReplyReadsBeforeRename makes the reply a FIFO, so the hook's read blocks until the test
+// claimFIFO makes the reply of id a FIFO and starts claimReply on it. The hook renames the FIFO to
+// its claim and then blocks reading it until feedClaim writes the reply there.
+func claimFIFO(t *testing.T, dir string, rec dialogRecord) chan claimResult {
+	t.Helper()
+	if err := syscall.Mkfifo(replyPath(dir, respondPane, rec.ID), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan claimResult, 1)
+	go func() {
+		d, refused, err := claimReply(dir, respondPane, rec)
+		done <- claimResult{d, refused, err}
+	}()
+	waitUntil(t, "the hook to claim the reply", func() bool {
+		return !exists(replyPath(dir, respondPane, rec.ID)) && exists(claimPath(dir, respondPane, rec.ID))
+	})
+	return done
+}
+
+type claimResult struct {
+	decision     []byte
+	refused, err error
+}
+
+// feedClaim writes reply into the FIFO the hook claimed.
+func feedClaim(t *testing.T, dir, id, reply string) {
+	t.Helper()
+	w, err := os.OpenFile(claimPath(dir, respondPane, id), os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(reply); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+}
+
+// TestClaimReplyReadsBeforeTaken makes the reply a FIFO, so the hook's read blocks until the test
 // writes it: while the hook has not read the reply there must be no .taken, because respond
 // reports delivered as soon as it sees one. Then an unusable reply leaves no .taken at all and a
 // usable one becomes .taken.
-func TestClaimReplyReadsBeforeRename(t *testing.T) {
+func TestClaimReplyReadsBeforeTaken(t *testing.T) {
 	dir := t.TempDir()
 	const id = "aaaaaaaaaaaa"
 	rec := paneDialog(t, dir, respondPane, id, "Bash", `{"command":"ls"}`, 10)
-	reply, taken := replyPath(dir, respondPane, id), takenPath(dir, respondPane, id)
+	taken := takenPath(dir, respondPane, id)
 	for _, tc := range []struct {
 		reply string
 		ok    bool
 	}{{"not json", false}, {`{"decision":"maybe"}`, false}, {`{"decision":"deny"}`, true}} {
-		if err := syscall.Mkfifo(reply, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		type result struct {
-			ok  bool
-			err error
-		}
-		done := make(chan result, 1)
-		go func() {
-			_, ok, err := claimReply(dir, respondPane, rec)
-			done <- result{ok, err}
-		}()
-		time.Sleep(50 * time.Millisecond)
+		done := claimFIFO(t, dir, rec)
+		time.Sleep(20 * time.Millisecond)
 		if exists(taken) {
 			t.Fatalf("reply %q: .taken exists before the hook read the reply", tc.reply)
 		}
-		w, err := os.OpenFile(reply, os.O_WRONLY, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := w.WriteString(tc.reply); err != nil {
-			t.Fatal(err)
-		}
-		w.Close()
+		feedClaim(t, dir, id, tc.reply)
 		r := <-done
-		if r.ok != tc.ok || r.err != nil {
-			t.Errorf("reply %q: ok %v, err %v; want ok %v", tc.reply, r.ok, r.err, tc.ok)
+		if (r.decision != nil) != tc.ok || (r.refused != nil) == tc.ok || r.err != nil {
+			t.Errorf("reply %q: decision %s, refused %v, err %v; want ok %v", tc.reply, r.decision, r.refused, r.err, tc.ok)
 		}
-		if exists(reply) || exists(taken) != tc.ok {
-			t.Errorf("reply %q: reply %v, .taken %v", tc.reply, exists(reply), exists(taken))
+		if exists(claimPath(dir, respondPane, id)) || exists(taken) != tc.ok {
+			t.Errorf("reply %q: claim %v, .taken %v", tc.reply, exists(claimPath(dir, respondPane, id)), exists(taken))
 		}
 		os.Remove(taken)
+	}
+}
+
+// TestClaimReplyWithdrawnThenNewReply stalls the hook between taking reply A and reading it, the
+// moment respond's timeout withdraws the reply. The withdraw finds A claimed and does not report
+// it as not delivered; a second respond links reply B to the freed name. The hook passes on A, the
+// bytes its own rename took, and leaves B alone: B can never be renamed to .taken under A's
+// decision.
+func TestClaimReplyWithdrawnThenNewReply(t *testing.T) {
+	dir := t.TempDir()
+	const id = "aaaaaaaaaaaa"
+	rec := paneDialog(t, dir, respondPane, id, "Bash", `{"command":"ls"}`, 10)
+	done := claimFIFO(t, dir, rec)
+
+	delivered, detail := withdrawReply(dir, respondPane, id, time.Second)
+	if delivered || !strings.Contains(detail, "Claude may still get it") {
+		t.Errorf("withdraw of a claimed reply: %v %q", delivered, detail)
+	}
+	if err := createReply(dir, respondPane, id, []byte(`{"decision":"deny"}`)); err != nil {
+		t.Fatalf("second reply: %v", err)
+	}
+	feedClaim(t, dir, id, `{"decision":"allow"}`)
+	r := <-done
+	if r.err != nil || r.refused != nil || !strings.Contains(string(r.decision), `"behavior":"allow"`) {
+		t.Errorf("hook: decision %s, refused %v, err %v; want reply A's allow", r.decision, r.refused, r.err)
+	}
+	if data, err := os.ReadFile(replyPath(dir, respondPane, id)); err != nil || string(data) != `{"decision":"deny"}`+"\n" {
+		t.Errorf("reply B: %q, %v; want it untouched", data, err)
+	}
+	// The record stays in this test, so the second respond's hook would take B next: it gets
+	// B's own decision.
+	if d, refused, err := claimReply(dir, respondPane, rec); err != nil || refused != nil || !strings.Contains(string(d), `"behavior":"deny"`) {
+		t.Errorf("claim of reply B: %s %v %v", d, refused, err)
 	}
 }
 
@@ -275,11 +335,11 @@ func TestRespondClaimRace(t *testing.T) {
 					return
 				default:
 				}
-				_, ok, err := claimReply(dir, respondPane, rec)
+				d, _, err := claimReply(dir, respondPane, rec)
 				if err != nil {
 					t.Error(err)
 				}
-				if ok {
+				if d != nil {
 					got <- true
 					return
 				}
@@ -291,8 +351,8 @@ func TestRespondClaimRace(t *testing.T) {
 		var delivered bool
 		var detail string
 		if i%2 == 0 {
-			// awaitTaken's own check without its 20 ms tick: report as soon as the reply is gone.
-			for exists(replyPath(dir, respondPane, id)) {
+			// awaitTaken's own check without its 20 ms tick: report as soon as the hook is done.
+			for exists(replyPath(dir, respondPane, id)) || exists(claimPath(dir, respondPane, id)) {
 			}
 			delivered, detail = replyClaimed(dir, respondPane, id)
 		} else {
@@ -300,13 +360,81 @@ func TestRespondClaimRace(t *testing.T) {
 			delivered, detail = awaitTaken(context.Background(), dir, respondPane, id, time.Duration(i%20)*10*time.Microsecond)
 		}
 		close(stop)
-		if hookGot := <-got; hookGot != delivered {
+		hookGot := <-got
+		// A withdraw that meets the claim in progress can't know the outcome: it says so.
+		unsure := strings.Contains(detail, "Claude may still get it")
+		if hookGot != delivered && !(hookGot && unsure) {
 			t.Fatalf("run %d: respond delivered %v (%s), hook got a decision %v", i, delivered, detail, hookGot)
 		}
-		for _, p := range []string{replyPath(dir, respondPane, id), takenPath(dir, respondPane, id)} {
+		if unsure {
+			os.Remove(takenPath(dir, respondPane, id)) // nobody was left to delete it
+		}
+		for _, p := range []string{replyPath(dir, respondPane, id), claimPath(dir, respondPane, id), takenPath(dir, respondPane, id)} {
 			if exists(p) {
 				t.Fatalf("run %d: %s left", i, p)
 			}
+		}
+	}
+}
+
+// TestRespondSecondReplyRace sends a second respond right after the first one gives up, while a
+// hook keeps claiming until it passes a decision on. The first reply allows and the second denies,
+// so the decision tells them apart: a respond that reports delivered must be the one whose reply
+// the hook used, and at most one does.
+func TestRespondSecondReplyRace(t *testing.T) {
+	dir := t.TempDir()
+	const id = "aaaaaaaaaaaa"
+	for i := range 300 {
+		rec := paneDialog(t, dir, respondPane, id, "Bash", `{"command":"ls"}`, 10)
+		stop := make(chan struct{})
+		got := make(chan string, 1)
+		go func() {
+			for {
+				select {
+				case <-stop:
+					got <- ""
+					return
+				default:
+				}
+				d, refused, err := claimReply(dir, respondPane, rec)
+				if err != nil || refused != nil {
+					t.Error(err, refused)
+				}
+				if d != nil {
+					var out struct {
+						HookSpecificOutput struct {
+							Decision permissionDecision `json:"decision"`
+						} `json:"hookSpecificOutput"`
+					}
+					if err := json.Unmarshal(d, &out); err != nil {
+						t.Error(err)
+					}
+					got <- out.HookSpecificOutput.Decision.Behavior
+					return
+				}
+			}
+		}()
+		send := func(reply string, timeout time.Duration) (bool, string) {
+			if err := createReply(dir, respondPane, id, []byte(reply)); err != nil {
+				return false, err.Error()
+			}
+			return awaitTaken(context.Background(), dir, respondPane, id, timeout)
+		}
+		first, firstDetail := send(`{"decision":"allow"}`, time.Duration(i%20)*10*time.Microsecond)
+		second, secondDetail := send(`{"decision":"deny"}`, time.Duration(i%7)*50*time.Microsecond)
+		close(stop)
+		hookGot := <-got
+		switch {
+		case first && second:
+			t.Fatalf("run %d: both responds report delivered (%s / %s)", i, firstDetail, secondDetail)
+		case first && hookGot != "allow", second && hookGot != "deny":
+			t.Fatalf("run %d: respond delivered %v/%v, hook passed on %q", i, first, second, hookGot)
+		case hookGot == "deny" && !second && !strings.Contains(secondDetail, "may still get it"),
+			hookGot == "allow" && !first && !strings.Contains(firstDetail, "may still get it"):
+			t.Fatalf("run %d: hook passed on %q, respond reported %v %q / %v %q", i, hookGot, first, firstDetail, second, secondDetail)
+		}
+		for _, p := range []string{replyPath(dir, respondPane, id), claimPath(dir, respondPane, id), takenPath(dir, respondPane, id)} {
+			os.Remove(p)
 		}
 	}
 }
@@ -338,6 +466,12 @@ func TestWithdrawReply(t *testing.T) {
 
 	if ok, detail := withdrawReply(dir, respondPane, id, time.Second); ok || !strings.Contains(detail, "could not use it") {
 		t.Errorf("claimed and refused: %v %q", ok, detail)
+	}
+
+	// Claimed, but the hook has not finished with it: not delivered, and maybe it still will be.
+	write(claimPath(dir, respondPane, id))
+	if ok, detail := withdrawReply(dir, respondPane, id, time.Second); ok || !strings.Contains(detail, "Claude may still get it") || !exists(claimPath(dir, respondPane, id)) {
+		t.Errorf("claim in progress: %v %q", ok, detail)
 	}
 }
 

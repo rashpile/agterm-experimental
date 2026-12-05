@@ -48,9 +48,20 @@ func replyPath(dir, paneID, id string) string {
 	return filepath.Join(dialogsDir(dir, paneID), id+".reply.json")
 }
 
-// takenPath is where the hook renames a reply it consumed; respond deletes it.
+// claimPath is the hook's own name for a reply it took and has not used yet: it renames the reply
+// here before it reads it.
+func claimPath(dir, paneID, id string) string {
+	return filepath.Join(dialogsDir(dir, paneID), "."+id+".claim")
+}
+
+// takenPath is where the hook renames a claimed reply it used; respond deletes it.
 func takenPath(dir, paneID, id string) string {
 	return filepath.Join(dialogsDir(dir, paneID), id+".taken")
+}
+
+// withdrawnPath is where respond renames a reply the hook did not take in time, before deleting it.
+func withdrawnPath(dir, paneID, id string) string {
+	return filepath.Join(dialogsDir(dir, paneID), "."+id+".withdrawn")
 }
 
 // inputHash is the lowercase hex sha256 of a tool input with its top-level "answers" key removed,
@@ -107,7 +118,7 @@ func removeDialog(dir, paneID, id string) error {
 }
 
 // listDialogs returns the pane's pending records, oldest first (by T, then id). Only files named
-// <12 hex>.json are records; replies, .taken files and temp files are left alone. A record that
+// <12 hex>.json are records; replies, claims, .taken files and temp files are left alone. A record that
 // does not parse, is invalid (empty or mismatched ID, PID <= 0) or whose hook pid is not alive is
 // removed and not returned. A missing dir is no records and no error.
 func listDialogs(dir, paneID string, alive func(int) bool) ([]dialogRecord, error) {

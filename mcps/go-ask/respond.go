@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -44,8 +43,8 @@ func (s *server) respondWait() time.Duration {
 }
 
 // respond answers a pending dialog: it checks the pane is blocked and the dialog is recorded
-// there, validates the reply, creates the reply file exclusively and waits for the hook to claim
-// it (the hook renames it to .taken, which respond then deletes). The caller's own pane is
+// there, validates the reply, creates the reply file exclusively and waits for the hook to take
+// it (see awaitTaken; a .taken file means the hook used it, and respond deletes it). The caller's own pane is
 // refused: an agent must not approve its own permission prompts.
 func (s *server) respond(ctx context.Context, _ *mcp.CallToolRequest, in respondIn) (*mcp.CallToolResult, respondOut, error) {
 	id := strings.TrimSpace(in.DialogID)
@@ -110,7 +109,9 @@ func (s *server) respond(ctx context.Context, _ *mcp.CallToolRequest, in respond
 	return nil, out, nil
 }
 
-// errAlreadyAnswered is returned when a reply for the dialog exists or the hook already took one.
+// errAlreadyAnswered is returned while an earlier reply for the dialog still waits for the hook,
+// or in the moment between the hook using one and its respond deleting the .taken file. After a
+// delivery the hook removes the record, so a later respond fails the record lookup instead.
 var errAlreadyAnswered = errors.New("this dialog was already answered through respond")
 
 // createReply writes the reply file of dialog id exclusively: a temp file linked to the reply
@@ -141,21 +142,22 @@ func createReply(dir, paneID, id string, data []byte) error {
 	return nil
 }
 
-// awaitTaken waits up to timeout for the hook to claim the reply of dialog id. The hook reads the
-// reply and builds its decision first, then renames the reply to .taken; a reply it cannot use it
-// removes without a .taken. So .taken present is delivered (respond deletes it); reply and .taken
-// both gone is refused by the hook. At the timeout respond removes the reply itself; if it is
-// already gone the hook claimed it meanwhile. A hook that read the reply but finds it withdrawn at
-// the rename prints nothing, so a withdrawn reply is never delivered.
+// awaitTaken waits up to timeout for the hook to finish with the reply of dialog id. The hook
+// renames the reply to its claim name, reads it and builds its decision, then renames the claim to
+// .taken; a reply it cannot use it removes without a .taken. So once reply and claim are both gone,
+// .taken present is delivered (respond deletes it) and .taken absent is refused by the hook. At the
+// timeout, or when ctx ends, respond withdraws the reply with a rename (withdrawReply); a reply the
+// hook claimed first is reported as the hook left it. A withdrawn reply is never delivered: the
+// hook reads only what its own rename took.
 func awaitTaken(ctx context.Context, dir, paneID, id string, timeout time.Duration) (bool, string) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	tick := time.NewTicker(respondPoll)
 	defer tick.Stop()
 	for {
-		// The reply first: the hook renames reply to .taken in one step, so a reply seen gone
-		// before .taken is looked at cannot be missed.
-		if !fileExists(replyPath(dir, paneID, id)) {
+		// The reply, then the claim: the hook moves reply to claim and claim to .taken (or
+		// removes it) one rename at a time, so both seen gone in this order means it is done.
+		if !fileExists(replyPath(dir, paneID, id)) && !fileExists(claimPath(dir, paneID, id)) {
 			return replyClaimed(dir, paneID, id)
 		}
 		select {
@@ -169,13 +171,18 @@ func awaitTaken(ctx context.Context, dir, paneID, id string, timeout time.Durati
 }
 
 // withdrawReply removes a reply the hook did not take in time. A reply already gone was claimed
-// by the hook between the last look and now. The reply is taken away with a rename, as the hook
-// claims it: on APFS an unlink racing a rename of the same name can both succeed (seen with the
-// hard-linked reply), so only rename against rename decides who got it.
+// by the hook: if the claim is still there the hook has not finished with it, else it is reported
+// as the hook left it. The reply is taken away with a rename, as the hook claims it: on APFS an
+// unlink racing a rename of the same name can both succeed (seen with the hard-linked reply), so
+// only rename against rename decides who got it.
 func withdrawReply(dir, paneID, id string, timeout time.Duration) (bool, string) {
-	withdrawn := filepath.Join(dialogsDir(dir, paneID), "."+id+".withdrawn")
+	withdrawn := withdrawnPath(dir, paneID, id)
 	if err := os.Rename(replyPath(dir, paneID, id), withdrawn); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
+			if fileExists(claimPath(dir, paneID, id)) {
+				return false, "The hook took the reply but had not passed it on when respond stopped waiting, so Claude may still get it. " +
+					"Call dialog to see what is pending."
+			}
 			return replyClaimed(dir, paneID, id)
 		}
 		return false, "The hook did not take the reply in time and removing it failed: " + err.Error() +

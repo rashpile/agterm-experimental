@@ -667,15 +667,18 @@ answer it in the terminal.
    number of answers, `message` only with `deny`.
 
 Then it writes the reply file exclusively, see [Dialogs](#dialogs). A second `respond` to the same
-dialog gets `this dialog was already answered through respond`. go-ask then waits up to 5 seconds
-for the hook to take the reply:
+dialog gets `this dialog was already answered through respond` while the first reply still waits
+for the hook. After a delivery the hook removes the dialog's record, so a later `respond` gets
+`no pending dialog <dialog_id> ...` instead. go-ask then waits up to 5 seconds for the hook to take
+the reply:
 
 - the hook took it and used it: `delivered` is `true`;
 - the hook took it but could not use it: `delivered` is `false`;
-- nothing took it in 5 seconds: go-ask removes the reply and returns `delivered` `false`. The hook
-  most likely stopped waiting: Claude exited, the dialog was answered in the terminal or the turn
-  ended. If the reply was gone by then, the hook took it at the last moment, and `delivered` is
-  `true`.
+- nothing took it in 5 seconds, or the call was cancelled: go-ask withdraws the reply and returns
+  `delivered` `false`. The hook most likely stopped waiting: Claude exited, the dialog was answered
+  in the terminal or the turn ended. A reply the hook took at the last moment is reported as
+  above: `true` if the hook used it, `false` if it couldn't. A hook still busy with it at that
+  moment gets `delivered` `false` with a `detail` saying Claude may still get the reply.
 
 The terminal keeps showing the dialog while the hook waits, and the first answer wins. When the
 person at the Mac answered first, Claude ignores the hook's decision, though `respond` may still say
@@ -720,7 +723,7 @@ Example:
 
 A permission is answered with `{"dialog_id": "...", "decision": "deny", "message": "not on main"}`.
 
-### Known limit
+### Known limits
 
 A background subagent's dialog loses its record when the main session's turn ends or a new prompt
 reaches it. Claude ran subagents in the background in the live check, so the main turn's `Stop`
@@ -728,6 +731,14 @@ fires right after the launch, and each subagent's result reaches the main sessio
 close every record of the session, see [Hook](#hook). The hook then ends without a decision, and
 only the terminal can answer that dialog. A background subagent's prompt is also not always drawn on
 the main screen, so the screen fallback can miss it.
+
+A permission allowed in the terminal stays listed until its tool finishes. No hook event marks a
+terminal allow: the record closes on the tool's `PostToolUse` or `PostToolUseFailure`, see
+[PermissionRequest](#permissionrequest). While a long tool runs, another agent's dialog in the same
+pane (a subagent's, for example) can make the pane `blocked`, and `dialog` and `answer` then list the
+allowed dialog next to the one that waits. A `respond` to the allowed dialog reports `delivered`,
+though Claude ignores it, and the waiting dialog stays unanswered. Pick the dialog whose tool and
+input match what the screen shows.
 
 ## focus
 
@@ -946,10 +957,13 @@ prompt. The hook:
 
 1. writes the record, see [Dialogs](#dialogs), and closes the older records of the same session and
    agent;
-2. every 250 ms, reads a reply that `respond` wrote. A reply it can use becomes the decision below;
-   the hook renames the reply to `<dialog_id>.taken`, prints the decision to stdout, removes its
-   record and ends. A reply it can't use is removed without a `.taken`, and the wait goes on. A
-   reply that `respond` withdrew before the rename is not used, and the wait goes on;
+2. every 250 ms, takes a reply that `respond` wrote by renaming it to `.<dialog_id>.claim`, then
+   reads that file. A reply it can use becomes the decision below; the hook renames the claim to
+   `<dialog_id>.taken`, prints the decision to stdout, removes its record and ends. A reply it
+   can't use is removed without a `.taken`, the reason goes to stderr as one
+   `go-ask hook: dialogs: unusable reply: ...` line, and the wait goes on. A reply that `respond`
+   withdrew first is not used, and the wait goes on: the hook reads only the file its own rename
+   took, so a later reply under the same name can't get the earlier reply's decision;
 3. ends with no output when its record is gone, because another event closed it;
 4. removes its record and ends with no output on SIGTERM, SIGHUP or SIGINT, when its parent process
    changes (Claude crashed or was killed), and after 23 hours.
@@ -1061,8 +1075,14 @@ deletes it, so a Claude started earlier still finds its prompt.
 | File | Written by | Removed by |
 |------|------------|------------|
 | `<dialog_id>.json` | The `PermissionRequest` hook, when Claude shows the dialog. | The hook when it ends; the events that close records, see [Hook](#hook); a reader that finds it stale. |
-| `<dialog_id>.reply.json` | `respond`, exclusively: a temp file hard-linked to this name, so a second `respond` fails. | The hook, which renames it to `.taken` or removes it when it can't use it; `respond` after 5 s without a claim. |
-| `<dialog_id>.taken` | The hook, by renaming the reply once it has built the decision from it. It exists only when the hook uses the reply. | `respond`, once it sees it. |
+| `<dialog_id>.reply.json` | `respond`, exclusively: a temp file hard-linked to this name, so a second `respond` fails. | The hook, which takes it by renaming it to `.<dialog_id>.claim`; `respond`, which withdraws it by renaming it to `.<dialog_id>.withdrawn` and deleting that, when the hook has not taken it in 5 s or the call is cancelled. |
+| `<dialog_id>.taken` | The hook, by renaming its claim once it has built the decision from it. It exists only when the hook uses the reply. | `respond`, once it sees it. |
+
+Two hidden names hold a reply for a moment: `.<dialog_id>.claim` while the hook reads it and builds
+the decision (the hook then renames it to `.taken` or removes it), and `.<dialog_id>.withdrawn`
+between `respond`'s rename and delete. The hook's rename and `respond`'s rename of the reply race,
+and only one of them gets the file. A process killed between two steps can leave one of these
+files, or a `.taken` nobody deletes, behind; nothing reads it again.
 
 The record:
 
@@ -1142,7 +1162,7 @@ not a JSON-RPC error, so the model reads the reason and can retry, for example a
 | `this dialog is a permission: send decision "allow" or "deny"` | `respond` for a permission without `decision`. |
 | `unknown decision "x": use "allow" or "deny"` | `decision` is neither. |
 | `message goes only with decision "deny"` | `message` with `allow`. |
-| `this dialog was already answered through respond` | A reply for the dialog is already waiting or was taken. |
+| `this dialog was already answered through respond` | An earlier reply for the dialog still waits for the hook. After a delivery a second `respond` gets `no pending dialog` instead. |
 | `write the reply: ...` | `respond` could not write the reply file. |
 | `language must be a language name or code on one line, at most 40 characters` | `recap`'s `language` is over 40 characters or holds a control character. |
 | `recap supports Claude only; <target> runs <agent>` | `recap` on a pane whose agent is known and isn't Claude. |

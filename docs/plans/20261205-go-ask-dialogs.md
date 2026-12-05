@@ -79,13 +79,16 @@
 - **Pending-dialog record** per waiting hook under `<state>/dialogs/<safe pane id>/<dialog_id>.json`.
 - **Reply handshake and file ownership**: `respond` creates `<dialog_id>.reply.json` exclusively
   (write a temp file, then `os.Link` it to the reply name: an existing reply fails the link, so a
-  second `respond` gets "already answered"; the temp is removed either way). The hook reads the reply
-  and builds the decision first, then claims it with `os.Rename(reply, <dialog_id>.taken)`: `.taken`
-  exists if and only if the hook consumed the reply (a reply withdrawn before the rename gets ENOENT
-  there and is not used). The hook then prints the decision and removes only its record. `respond` owns `.taken`: it
-  reports delivered when it sees it and deletes it. On its timeout `respond` removes the reply; ENOENT
-  there means the hook claimed it in between, so it checks `.taken` and reports delivered. A reply the
-  hook cannot use (fails re-validation) is removed by the hook and it keeps waiting.
+  second `respond` gets "already answered"; the temp is removed either way). The hook takes the reply
+  with `os.Rename(reply, .<dialog_id>.claim)`, reads the claim and builds the decision, then renames
+  the claim to `<dialog_id>.taken`: `.taken` exists if and only if the hook consumed the reply, and
+  the hook reads only the bytes its own rename took. The hook then prints the decision and removes
+  only its record. `respond` owns `.taken`: once reply and claim are both gone it reports delivered
+  when it sees `.taken` and deletes it. On its timeout or cancel `respond` withdraws the reply with
+  `os.Rename(reply, .<dialog_id>.withdrawn)` and deletes that; rename against rename decides who got
+  it. ENOENT there means the hook took it: a claim still present is "Claude may still get it",
+  otherwise `.taken` decides. A reply the hook cannot use (fails re-validation) is removed by the
+  hook with one stderr line, and it keeps waiting.
 - **Hook lifecycle**: the `PermissionRequest` hook writes the record and polls. It ends on a reply
   (prints the decision), on its record being removed by another event (no output), on a signal, or
   on its deadline. Since the hook outlives a terminal answer, other events close records:

@@ -433,6 +433,10 @@ before each one. Add `mcp__go-ask__respond` only if you want Claude to answer wi
 - A subagent running in the background loses its dialog record when the main session's turn ends
   or the subagent's result arrives there as a new prompt. That dialog can then only be answered in
   the terminal, and the screen fallback may not show it.
+- A permission you allow in the terminal stays in `dialog`'s list until its tool finishes, since no
+  hook event marks a terminal allow. If another agent in the same pane raises a dialog while that
+  tool runs, both are listed. A `respond` to the allowed one reports `delivered` but changes
+  nothing, so answer the dialog that matches the screen.
 - The dialog records in `~/.local/state/go-ask/dialogs/` hold the tool input of each open dialog,
   such as a Bash command. Only your user can read them, and each goes away when its dialog closes.
 - `start` runs only what the config lists: the caller names a project and an agent, and go-ask
@@ -519,7 +523,9 @@ hook decisions, and the `PermissionRequest` hook's wait: a reply taken, a bad re
 record closed by another event, a signal, the deadline and a changed parent. Over MCP they cover
 each `dialog` branch with the screen fallback, `answer` in state `blocked`, and `respond` delivered,
 timed out, claimed at the timeout, already answered and refused. One test runs the hook and
-`respond` together and checks the decision Claude would read.
+`respond` together and checks the decision Claude would read. Race tests run the hook's claim
+against `respond`'s withdraw, and against a second `respond` sent right after a withdraw, and check
+that `delivered` matches the reply the hook used.
 
 All of them run against a fake agtermctl, a temp state dir and a fake Ollama, and touch neither
 agterm, `~/.local/state` nor `~/.claude`.
