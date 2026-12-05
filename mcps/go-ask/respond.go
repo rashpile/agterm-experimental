@@ -1,0 +1,197 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// defaultRespondTimeout is how long respond waits for the hook to take its reply.
+const defaultRespondTimeout = 5 * time.Second
+
+// respondPoll is how often respond looks for the hook's .taken file.
+const respondPoll = 20 * time.Millisecond
+
+type respondIn struct {
+	SessionID string     `json:"session_id,omitempty" jsonschema:"the pane the dialog is in, as for dialog: focused, a session id, unique id prefix or exact session name, with :right appended for the split pane. Omitted: the focused pane"`
+	DialogID  string     `json:"dialog_id" jsonschema:"the dialog_id dialog or answer returned"`
+	Answers   [][]string `json:"answers,omitempty" jsonschema:"for a question dialog: one entry per question, in order, each a list of strings. A string equal to an option label picks it, else an option number (1-based) picks that option, else it is free text. Single-select questions take exactly one string, multi-select one or more"`
+	Decision  string     `json:"decision,omitempty" jsonschema:"for a permission dialog: allow or deny"`
+	Message   string     `json:"message,omitempty" jsonschema:"with decision deny: what Claude reads as the reason"`
+}
+
+type respondOut struct {
+	Delivered bool   `json:"delivered" jsonschema:"true when the waiting hook took the reply and passed it to Claude"`
+	Target    string `json:"target"`
+	Name      string `json:"name"`
+	DialogID  string `json:"dialog_id"`
+	Detail    string `json:"detail,omitempty"`
+}
+
+func (s *server) respondWait() time.Duration {
+	if s.respondTimeout > 0 {
+		return s.respondTimeout
+	}
+	return defaultRespondTimeout
+}
+
+// respond answers a pending dialog: it checks the pane is blocked and the dialog is recorded
+// there, validates the reply, creates the reply file exclusively and waits for the hook to claim
+// it (the hook renames it to .taken, which respond then deletes). The caller's own pane is
+// refused: an agent must not approve its own permission prompts.
+func (s *server) respond(ctx context.Context, _ *mcp.CallToolRequest, in respondIn) (*mcp.CallToolResult, respondOut, error) {
+	id := strings.TrimSpace(in.DialogID)
+	if !requestIDPattern.MatchString(id) {
+		return nil, respondOut{}, fmt.Errorf("invalid dialog_id %q: pass the dialog_id dialog returned", in.DialogID)
+	}
+	target := strings.TrimSpace(in.SessionID)
+	if target == "" {
+		target = "focused"
+	}
+	panes, err := s.ctl.panes(ctx, s.self)
+	if err != nil {
+		return nil, respondOut{}, err
+	}
+	p, err := resolveTarget(panes, target)
+	if err != nil {
+		return nil, respondOut{}, err
+	}
+	if p.Self {
+		return nil, respondOut{}, fmt.Errorf("%s is your own pane: an agent cannot answer its own dialogs", p.Target)
+	}
+	if p.Foreground == "" {
+		return nil, respondOut{}, fmt.Errorf("%s (%s) is at a bare shell: no agent there waits on a dialog", p.Target, p.Name)
+	}
+	if p.Status != "blocked" {
+		status := p.Status
+		if status == "" {
+			status = "unknown"
+		}
+		return nil, respondOut{}, fmt.Errorf("%s (%s) is not blocked (status %s): no dialog is waiting. Nothing was sent", p.Target, p.Name, status)
+	}
+	if p.paneID == "" {
+		return nil, respondOut{}, fmt.Errorf("%s (%s) has no agterm pane id, so go-ask cannot find its dialogs", p.Target, p.Name)
+	}
+	recs, err := listDialogs(s.dir, p.paneID, pidAlive)
+	if err != nil {
+		return nil, respondOut{}, fmt.Errorf("read the pending dialogs of %s: %w", p.Target, err)
+	}
+	var rec *dialogRecord
+	for i := range recs {
+		if recs[i].ID == id {
+			rec = &recs[i]
+			break
+		}
+	}
+	if rec == nil {
+		return nil, respondOut{}, fmt.Errorf("no pending dialog %s in %s (%s): it was answered, its turn ended or its hook stopped waiting. Call dialog to see what is pending", id, p.Target, p.Name)
+	}
+	reply := dialogReply{Answers: in.Answers, Decision: strings.TrimSpace(in.Decision), Message: in.Message}
+	if err := validateReply(*rec, reply); err != nil {
+		return nil, respondOut{}, err
+	}
+	data, err := json.Marshal(reply)
+	if err != nil {
+		return nil, respondOut{}, err
+	}
+	if err := createReply(s.dir, p.paneID, id, data); err != nil {
+		return nil, respondOut{}, err
+	}
+	out := respondOut{Target: p.Target, Name: p.Name, DialogID: id}
+	out.Delivered, out.Detail = awaitTaken(ctx, s.dir, p.paneID, id, s.respondWait())
+	return nil, out, nil
+}
+
+// errAlreadyAnswered is returned when a reply for the dialog exists or the hook already took one.
+var errAlreadyAnswered = errors.New("this dialog was already answered through respond")
+
+// createReply writes the reply file of dialog id exclusively: a temp file linked to the reply
+// name, so a second respond fails the link instead of replacing the first reply. The temp file is
+// removed either way.
+func createReply(dir, paneID, id string, data []byte) error {
+	if fileExists(takenPath(dir, paneID, id)) {
+		return errAlreadyAnswered
+	}
+	tmp, err := os.CreateTemp(dialogsDir(dir, paneID), "."+id+".reply.*")
+	if err != nil {
+		return fmt.Errorf("write the reply: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(append(data, '\n')); err != nil {
+		tmp.Close()
+		return fmt.Errorf("write the reply: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("write the reply: %w", err)
+	}
+	if err := os.Link(tmp.Name(), replyPath(dir, paneID, id)); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return errAlreadyAnswered
+		}
+		return fmt.Errorf("write the reply: %w", err)
+	}
+	return nil
+}
+
+// awaitTaken waits up to timeout for the hook to claim the reply of dialog id. The hook renames
+// the reply to .taken when it uses it and removes it when it cannot, so: .taken present is
+// delivered (respond deletes it); reply and .taken both gone is refused by the hook. At the
+// timeout respond removes the reply itself; if it is already gone the hook claimed it meanwhile.
+func awaitTaken(ctx context.Context, dir, paneID, id string, timeout time.Duration) (bool, string) {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	tick := time.NewTicker(respondPoll)
+	defer tick.Stop()
+	for {
+		// The reply first: the hook renames reply to .taken in one step, so a reply seen gone
+		// before .taken is looked at cannot be missed.
+		if !fileExists(replyPath(dir, paneID, id)) {
+			return replyClaimed(dir, paneID, id)
+		}
+		select {
+		case <-ctx.Done():
+			return withdrawReply(dir, paneID, id, timeout)
+		case <-timer.C:
+			return withdrawReply(dir, paneID, id, timeout)
+		case <-tick.C:
+		}
+	}
+}
+
+// withdrawReply removes a reply the hook did not take in time. A reply already gone was claimed
+// by the hook between the last look and now.
+func withdrawReply(dir, paneID, id string, timeout time.Duration) (bool, string) {
+	if err := os.Remove(replyPath(dir, paneID, id)); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return replyClaimed(dir, paneID, id)
+		}
+		return false, "The hook did not take the reply in time and removing it failed: " + err.Error() +
+			". Claude may still get it."
+	}
+	return false, fmt.Sprintf("The hook did not take the reply within %s, so it most likely stopped waiting (Claude exited, "+
+		"the dialog was answered in the terminal or the turn ended). The reply was removed and Claude did not get it. "+
+		"Call dialog to see what is pending.", timeout)
+}
+
+// replyClaimed reports on a reply the hook claimed: .taken present means the hook used it
+// (respond deletes .taken); .taken gone means the hook could not use it and removed it.
+func replyClaimed(dir, paneID, id string) (bool, string) {
+	taken := takenPath(dir, paneID, id)
+	if fileExists(taken) {
+		os.Remove(taken)
+		return true, "Claude got the reply. If the person at the Mac answered in the terminal first, Claude ignores it."
+	}
+	return false, "The hook took the reply but could not use it, so Claude did not get it. Call dialog to see what is pending."
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}

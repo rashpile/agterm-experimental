@@ -216,12 +216,13 @@
 **Files:**
 - Modify: `mcps/go-ask/main.go`
 - Create: `mcps/go-ask/respond_test.go`
+- ➕ Create: `mcps/go-ask/respond.go` (handler; main.go only registers it, as `dialog_tool.go` does for `dialog`)
 
-- [ ] add the `respond` handler and registration: resolve target, require pane `blocked` and a live record with `dialog_id` in that pane, `validateReply`, create the reply exclusively (temp + `os.Link`; an existing reply → "already answered"), wait up to 5 s (injectable) for `.taken`
-- [ ] result `delivered: true` (delete `.taken`) with a detail that Claude ignores it if the person answered in the terminal first; on timeout remove the reply: removed → `delivered: false` with why (hook stopped waiting, record gone); ENOENT → the hook claimed it meanwhile → `delivered: true`
-- [ ] write tests: delivered (a goroutine plays the hook: renames the reply to `.taken`), timeout not delivered and the reply removed, claim right at the timeout (reply gone, `.taken` present) → delivered, second respond → already answered, unknown/stale dialog_id, pane not blocked, validation errors pass through, dialog_id from another pane refused
-- [ ] write an end-to-end unit test: `hookMain` in a goroutine on PermissionRequest + `respond` through the MCP client → the hook prints the expected decision
-- [ ] run tests - must pass before next task
+- [x] add the `respond` handler and registration: resolve target, require pane `blocked` and a live record with `dialog_id` in that pane, `validateReply`, create the reply exclusively (temp + `os.Link`; an existing reply → "already answered"), wait up to 5 s (injectable) for `.taken`
+- [x] result `delivered: true` (delete `.taken`) with a detail that Claude ignores it if the person answered in the terminal first; on timeout remove the reply: removed → `delivered: false` with why (hook stopped waiting, record gone); ENOENT → the hook claimed it meanwhile → `delivered: true`
+- [x] write tests: delivered (a goroutine plays the hook: renames the reply to `.taken`), timeout not delivered and the reply removed, claim right at the timeout (reply gone, `.taken` present) → delivered, second respond → already answered, unknown/stale dialog_id, pane not blocked, validation errors pass through, dialog_id from another pane refused
+- [x] write an end-to-end unit test: `hookMain` in a goroutine on PermissionRequest + `respond` through the MCP client → the hook prints the expected decision
+- [x] run tests - must pass before next task
 
 ### Task 6: Live check against a real Claude
 

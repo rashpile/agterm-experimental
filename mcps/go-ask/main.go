@@ -14,6 +14,9 @@
 //	                       open a new session running an agent in a project's folder; for Claude,
 //	                       send text as ask does once Claude has loaded
 //	focus(session_id)      show a session in agterm: select it, and focus its pane when it is split
+//	dialog(session_id?)    the pending dialog of a blocked Claude pane
+//	respond(session_id?, dialog_id, answers?, decision?, message?)
+//	                       answer that dialog
 //
 // `go-ask hook` is Claude's UserPromptSubmit, Stop and SessionStart hook: it records each turn of
 // the pane the agent runs in to the journal answer reads, and a ready record start waits for. On
@@ -55,7 +58,8 @@ type server struct {
 	// ask and start focus their target by default for it.
 	remote bool
 
-	readyTimeout time.Duration // how long start waits for Claude to load; 0 means defaultReadyTimeout
+	readyTimeout   time.Duration // how long start waits for Claude to load; 0 means defaultReadyTimeout
+	respondTimeout time.Duration // how long respond waits for the hook to take a reply; 0 means defaultRespondTimeout
 
 	mu            sync.Mutex
 	lastRequestID string // the request_id this MCP session's last ask returned
@@ -311,6 +315,19 @@ func newMCPServer(s *server) *mcp.Server {
 			"Known limits: a permission denied in the terminal stays listed until the turn ends, so with several dialogs " +
 			"listed the oldest may already be answered; two pending identical calls in one session can close each other's record.",
 	}, s.dialog)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "respond",
+		Description: "Answer the pending dialog of a blocked Claude pane, by the dialog_id dialog or answer returned. " +
+			"For a question: answers, one entry per question in order, each a list of strings; a string equal to an option " +
+			"label picks it, else a 1-based option number picks that option, else it is free text; single-select takes " +
+			"exactly one string, multi-select one or more. For a permission: decision allow or deny, and with deny an " +
+			"optional message Claude reads as the reason. The reply is checked before it is sent. Waits up to 5 s for the " +
+			"go-ask hook to take it: delivered true means Claude got it, unless the person at the Mac answered in the " +
+			"terminal first (the first answer wins). Refuses the caller's own pane, a pane that is not blocked, and a " +
+			"dialog_id not pending in that pane. Claude only. Known limits: a permission denied in the terminal stays " +
+			"listed until the turn ends, so an older dialog may already be answered and a reply to it changes nothing; " +
+			"two pending identical calls in one session can close each other's record.",
+	}, s.respond)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "recap",
 		Description: "Recap what the Claude agent in an agterm pane did in its last turns: a markdown summary " +
