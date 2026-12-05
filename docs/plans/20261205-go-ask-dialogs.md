@@ -289,10 +289,18 @@ Findings (Claude Code 2.1.337, Haiku, `go-ask -http` on a temp state dir, hooks 
 
 ### Task 7: Verify acceptance criteria
 
-- [ ] verify all requirements from Overview are implemented
-- [ ] verify edge cases are handled (stale records, denied permissions, terminal answer first, concurrent identical calls)
-- [ ] run full test suite: `cd mcps/go-ask && go test ./... && go vet ./...`
-- [ ] verify test coverage of the new files is comparable to the rest of the package (`go test -cover`)
+- [x] verify all requirements from Overview are implemented
+- [x] verify edge cases are handled (stale records, denied permissions, terminal answer first, concurrent identical calls)
+- [x] run full test suite: `cd mcps/go-ask && go test ./... && go vet ./...`
+- [x] verify test coverage of the new files is comparable to the rest of the package (`go test -cover`)
+
+Verification: `go test -count=1 ./...` and `go vet ./...` pass. Package statement coverage 90.8%;
+new files `dialog_reply.go` 95.1%, `dialog_tool.go` 91.1%, `dialogs.go` 88.1%, `respond.go` 87.1%,
+`hook.go` 83.2% (existing files range 67.2% to 100%). Edge cases are pinned by
+`TestListDialogsRemovesStaleAndInvalid` (stale pid, invalid records), `TestDialogNotBlocked` (a left-over
+record of a denied permission never shows on an idle pane), `TestHookPostToolUseClosesMatching` and
+`TestHookRecordClosedByStop` (terminal answer first ends the hook), `TestHookIdenticalPendingDialogs`
+and `TestClosePrevious` (identical calls of two agents keep separate records).
 
 ### Task 8: [Final] Update documentation
 
