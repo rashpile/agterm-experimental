@@ -157,12 +157,12 @@
 - Create: `mcps/go-ask/dialogs.go`
 - Create: `mcps/go-ask/dialogs_test.go`
 
-- [ ] add `dialogRecord`, `dialogsDir`, `dialogPath`, `replyPath`, `takenPath` in `mcps/go-ask/dialogs.go`
-- [ ] add `inputHash(raw json.RawMessage) (string, error)` (drop `answers`, canonical re-marshal, sha256 hex)
-- [ ] add `writeDialog`, `removeDialog` (the record file only), `listDialogs(dir, paneID, alive func(int) bool)`: only `^[0-9a-f]{12}\.json$` names, oldest first by `T` then id; removes records that do not parse, are invalid (empty or mismatched `ID`, `PID <= 0`) or whose pid is not alive; `pidAlive` via `syscall.Kill(pid, 0)` (EPERM counts as alive)
-- [ ] add `closeMatching(dir, paneID, session, toolName, hash)` (oldest match only), `closeSession(dir, paneID, session)` and `closeOtherSessions(dir, paneID, session)`
-- [ ] write tests: write/list order, stale pid removal, unparsable record removed, a reply file, a `.taken` file and a temp file in the dir are neither listed nor removed, pid 0 and mismatched id invalid, hash ignores `answers` and key order, `closeMatching` removes only the oldest match and only in the session, `closeSession` and `closeOtherSessions` leave other sessions' records alone, missing dir is no records and no error
-- [ ] run tests - must pass before next task
+- [x] add `dialogRecord`, `dialogsDir`, `dialogPath`, `replyPath`, `takenPath` in `mcps/go-ask/dialogs.go`
+- [x] add `inputHash(raw json.RawMessage) (string, error)` (drop `answers`, canonical re-marshal, sha256 hex)
+- [x] add `writeDialog`, `removeDialog` (the record file only), `listDialogs(dir, paneID, alive func(int) bool)`: only `^[0-9a-f]{12}\.json$` names, oldest first by `T` then id; removes records that do not parse, are invalid (empty or mismatched `ID`, `PID <= 0`) or whose pid is not alive; `pidAlive` via `syscall.Kill(pid, 0)` (EPERM counts as alive)
+- [x] add `closeMatching(dir, paneID, session, toolName, hash)` (oldest match only), `closeSession(dir, paneID, session)` and `closeOtherSessions(dir, paneID, session)`
+- [x] write tests: write/list order, stale pid removal, unparsable record removed, a reply file, a `.taken` file and a temp file in the dir are neither listed nor removed, pid 0 and mismatched id invalid, hash ignores `answers` and key order, `closeMatching` removes only the oldest match and only in the session, `closeSession` and `closeOtherSessions` leave other sessions' records alone, missing dir is no records and no error
+- [x] run tests - must pass before next task
 
 ### Task 2: Answers validation and the hook decision
 
