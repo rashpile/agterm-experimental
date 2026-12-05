@@ -191,7 +191,7 @@ func TestRecapListed(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{"answer", "ask", "focus", "projects", "recap", "sessions", "start"}) {
+	if !slices.Equal(names, []string{"answer", "ask", "dialog", "focus", "projects", "recap", "sessions", "start"}) {
 		t.Errorf("tools = %v", names)
 	}
 	if recap == nil {

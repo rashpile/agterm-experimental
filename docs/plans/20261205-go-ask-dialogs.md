@@ -141,6 +141,9 @@
 - screen fallback: `agtermctl session text --pane-id <paneID> --lines 40` (through `agtermctl.run`,
   which adds `--json`; read the text field of the result; check the field name against a real
   `agtermctl session text --json` call first).
+  ⚠️ checked live: the result is `{"text": "...", "pane": "left"}`; `--pane-id` alone fails with
+  "unknown pane id" for a pane outside the active session (it resolves only within `--target`), so
+  the call is `session text --target <session> --pane <left|right> --lines 40 --pane-id <paneID>`.
 - version 0.7.0.
 
 ## What Goes Where
@@ -201,12 +204,12 @@
 - Modify: `mcps/go-ask/http_test.go`
 - Create: `mcps/go-ask/dialog_tool_test.go`
 
-- [ ] add `agtermctl.screen(ctx, p, lines)` over `session text --pane-id … --lines …` (check the JSON shape with a real call first; record it in the test fixture)
-- [ ] add the `dialog` handler and registration (description says Claude only, reads only, call `respond` to answer); own pane allowed, bare shell refused
-- [ ] not blocked → no dialogs and a detail; blocked with live records → `dialogs` (questions with numbered options, or the permission's tool input); blocked with none → `screen` and a detail that only the terminal can answer
-- [ ] `answer` with state `blocked` adds `dialogs` and points its detail at `dialog`/`respond`; `checkSendable`'s blocked error names `dialog` and `respond`
-- [ ] extend the fake agtermctl for `session text`; write tests for each branch above and for `answer` blocked with and without records
-- [ ] run tests - must pass before next task
+- [x] add `agtermctl.screen(ctx, p, lines)` over `session text --pane-id … --lines …` (check the JSON shape with a real call first; record it in the test fixture)
+- [x] add the `dialog` handler and registration (description says Claude only, reads only, call `respond` to answer); own pane allowed, bare shell refused
+- [x] not blocked → no dialogs and a detail; blocked with live records → `dialogs` (questions with numbered options, or the permission's tool input); blocked with none → `screen` and a detail that only the terminal can answer
+- [x] `answer` with state `blocked` adds `dialogs` and points its detail at `dialog`/`respond`; `checkSendable`'s blocked error names `dialog` and `respond`
+- [x] extend the fake agtermctl for `session text`; write tests for each branch above and for `answer` blocked with and without records
+- [x] run tests - must pass before next task
 
 ### Task 5: `respond` tool
 

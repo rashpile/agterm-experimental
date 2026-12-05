@@ -119,6 +119,8 @@ type answerOut struct {
 	SentAt     int64  `json:"sent_at" jsonschema:"when ask sent the message, Unix milliseconds"`
 	FinishedAt int64  `json:"finished_at,omitempty" jsonschema:"when the turn ended, Unix milliseconds"`
 	Detail     string `json:"detail,omitempty" jsonschema:"why there is no reply yet, or what could not be checked"`
+
+	Dialogs []dialogView `json:"dialogs,omitempty" jsonschema:"when state is blocked: the pending dialogs the go-ask hook recorded, oldest first, as dialog shows them; answer one with respond"`
 }
 
 func (s *server) sessions(ctx context.Context, _ *mcp.CallToolRequest, in sessionsIn) (*mcp.CallToolResult, sessionsOut, error) {
@@ -228,7 +230,7 @@ func (s *server) answer(ctx context.Context, _ *mcp.CallToolRequest, in answerIn
 			log.Printf("answer %s: store the result: %v", r.ID, err)
 		}
 	}
-	return nil, answerOut{
+	out := answerOut{
 		RequestID:  r.ID,
 		State:      res.State,
 		Reply:      res.Reply,
@@ -238,7 +240,17 @@ func (s *server) answer(ctx context.Context, _ *mcp.CallToolRequest, in answerIn
 		SentAt:     r.SentAt,
 		FinishedAt: res.FinishedAt,
 		Detail:     res.Detail,
-	}, nil
+	}
+	if res.State == stateBlocked {
+		// blocked means the tree shows the pane blocked now, so its records are shown.
+		views, err := s.paneDialogs(r.PaneID)
+		if err != nil {
+			out.Detail = joinDetail(out.Detail, "Reading the pending dialogs failed: "+err.Error())
+		} else if len(views) > 0 {
+			out.Dialogs = views
+		}
+	}
+	return nil, out, nil
 }
 
 // findTarget looks up the pane with agterm pane id paneID in the tree. A failing tree is not an
@@ -284,8 +296,21 @@ func newMCPServer(s *server) *mcp.Server {
 			"Without request_id it answers the last ask of this MCP session. " +
 			"final says the result can no longer change; once any message reached the agent while it was busy, " +
 			"no result from that Claude session is final, and the reply is the best guess. " +
-			"Supports Claude agents only for now.",
+			"Supports Claude agents only for now. In state blocked, dialogs holds the pending dialog when the go-ask hook " +
+			"recorded it; answer it with respond.",
 	}, s.answer)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "dialog",
+		Description: "Read the dialog a blocked Claude pane waits on: an AskUserQuestion (questions with numbered options) " +
+			"or a permission prompt (the tool and its input), each with a dialog_id to pass to respond. Reads only; " +
+			"call respond to answer. Without session_id it reads the pane the user has focus on in agterm; the caller's " +
+			"own pane works too, a bare shell is refused. Shows dialogs only while agterm says the pane is blocked. " +
+			"When the pane is blocked but the go-ask hook recorded nothing (another agent, or a Claude session started " +
+			"before the hook was installed), returns the last 40 lines of the screen instead, and only the terminal can " +
+			"answer. Claude only. The person at the Mac can answer the same dialog in the terminal; the first answer wins. " +
+			"Known limits: a permission denied in the terminal stays listed until the turn ends, so with several dialogs " +
+			"listed the oldest may already be answered; two pending identical calls in one session can close each other's record.",
+	}, s.dialog)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "recap",
 		Description: "Recap what the Claude agent in an agterm pane did in its last turns: a markdown summary " +

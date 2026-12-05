@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -555,7 +556,7 @@ func TestAnswerAfterAsk(t *testing.T) {
 			t.Errorf("detail %q, want none", got.Detail)
 		}
 		got.Detail = ""
-		if got != want {
+		if !reflect.DeepEqual(got, want) {
 			t.Errorf("answer\n got %+v\nwant %+v", got, want)
 		}
 	}
