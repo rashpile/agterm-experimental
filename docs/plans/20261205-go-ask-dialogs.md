@@ -170,12 +170,12 @@
 - Create: `mcps/go-ask/dialog_reply.go`
 - Create: `mcps/go-ask/dialog_reply_test.go`
 
-- [ ] add `dialogReply` and the parsed question view (`question`, `header`, `multiSelect`, options with label/description) from a record's `ToolInput`
-- [ ] add `validateReply(rec dialogRecord, r dialogReply) error`: answers only for `AskUserQuestion` (count equals questions, single-select exactly one non-empty string, multiSelect at least one, no empty strings, refuse a dialog whose questions repeat a text), decision only for other tools (`allow`|`deny`), message only with `deny`
-- [ ] add `buildDecision(rec, r) ([]byte, error)`: AskUserQuestion → `allow` + `updatedInput` = stored input with `answers` (question text → labels/free text joined ", "; a 1-based number maps to its label); other tools → `allow` (with `updatedInput` only for `ExitPlanMode`) or `deny` with message (default "Denied from go-ask.")
-- [ ] write tests: labels, numbers, multiSelect join order, free text, a label that looks like a number wins over the number, an out-of-range number is free text, ExitPlanMode allow, deny with and without message
-- [ ] write tests for every validation error (wrong count, wrong field for kind, empty string, two answers on single-select, unknown decision)
-- [ ] run tests - must pass before next task
+- [x] add `dialogReply` and the parsed question view (`question`, `header`, `multiSelect`, options with label/description) from a record's `ToolInput`
+- [x] add `validateReply(rec dialogRecord, r dialogReply) error`: answers only for `AskUserQuestion` (count equals questions, single-select exactly one non-empty string, multiSelect at least one, no empty strings, refuse a dialog whose questions repeat a text), decision only for other tools (`allow`|`deny`), message only with `deny`
+- [x] add `buildDecision(rec, r) ([]byte, error)`: AskUserQuestion → `allow` + `updatedInput` = stored input with `answers` (question text → labels/free text joined ", "; a 1-based number maps to its label); other tools → `allow` (with `updatedInput` only for `ExitPlanMode`) or `deny` with message (default "Denied from go-ask.")
+- [x] write tests: labels, numbers, multiSelect join order, free text, a label that looks like a number wins over the number, an out-of-range number is free text, ExitPlanMode allow, deny with and without message
+- [x] write tests for every validation error (wrong count, wrong field for kind, empty string, two answers on single-select, unknown decision)
+- [x] run tests - must pass before next task
 
 ### Task 3: Hook handles PermissionRequest and closes dialogs
 
