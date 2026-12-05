@@ -72,7 +72,7 @@ client                                   go-ask
   │◀──────────────── serverInfo, capabilities
   │── notifications/initialized ─────────▶│  notification, no reply
   │── tools/list ────────────────────────▶│
-  │◀──────────────── sessions, ask, answer, recap, projects, start + schemas
+  │◀──────────────── sessions, ask, answer, dialog, respond, recap, projects, start, focus + schemas
   │── tools/call ask {text} ─────────────▶│  saves a request, types the text
   │◀──────────────── sent, request_id     │  returns once Enter is sent
   │                                       │
@@ -86,12 +86,13 @@ Reply to `initialize`:
 
 ```json
 {"protocolVersion": "2025-06-18",
- "serverInfo": {"name": "go-ask", "version": "0.6.0"},
+ "serverInfo": {"name": "go-ask", "version": "0.7.0"},
  "capabilities": {"logging": {}, "tools": {"listChanged": true}}}
 ```
 
 Claude Code shows the tools to the model as `mcp__go-ask__sessions`, `mcp__go-ask__ask`,
-`mcp__go-ask__answer`, `mcp__go-ask__recap`, `mcp__go-ask__projects` and `mcp__go-ask__start`.
+`mcp__go-ask__answer`, `mcp__go-ask__dialog`, `mcp__go-ask__respond`, `mcp__go-ask__recap`,
+`mcp__go-ask__projects`, `mcp__go-ask__start` and `mcp__go-ask__focus`.
 
 ## sessions
 
@@ -178,7 +179,8 @@ the user is not looking at: a Claude on another machine, or one working in a bac
 - the caller's own pane;
 - a pane at a bare shell, because each pasted line would run as a command there;
 - a pane whose `status` is `blocked`. The agent there waits for a person to answer a permission
-  prompt or a question, and the pasted text and the Enter could pick an answer in that menu;
+  prompt or a question, and the pasted text and the Enter could pick an answer in that menu. Read
+  the dialog with [dialog](#dialog) and answer it with [respond](#respond), then `ask` again;
 - `:right` on a session without an open split.
 
 The checks apply to every target, `focused` and the default included. `blocked` is agterm's status,
@@ -199,7 +201,8 @@ With `focus` on, after the last write go-ask runs `agtermctl session select --ta
 which also switches agterm to the session's workspace. When the session has a right split, it then
 runs `agtermctl session focus left|right --target <session>` for the pane it sent to. A refused
 `ask` moves no focus. A focus call that fails doesn't fail `ask`: the text is already sent, and
-`detail` says what went wrong. `sessions`, `answer`, `recap` and `projects` never move focus.
+`detail` says what went wrong. `sessions`, `answer`, `dialog`, `respond`, `recap` and `projects`
+never move focus.
 
 Before the first write, `ask` saves a request to `requests/<request_id>.json` in the state dir, see
 [Requests](#requests). If go-ask can't save it, `ask` returns an error and types nothing. The
@@ -406,6 +409,7 @@ Output:
 | `sent_at` | yes | When `ask` sent the message, Unix milliseconds. |
 | `finished_at` | no | When the turn ended, Unix milliseconds. Set for `done` and `interrupted`. |
 | `detail` | no | One sentence on why there is no reply yet, or on what go-ask could not check. |
+| `dialogs` | no | In state `blocked`, the pane's pending dialogs the go-ask hook recorded, oldest first, in the shape [dialog](#dialog) gives. Absent when none is recorded. |
 
 ### States
 
@@ -414,7 +418,7 @@ Output:
 | `done` | The turn stopped with text. `reply` holds it. |
 | `interrupted` | The turn ended without a reply. Either Claude stopped with an empty final message, or the same Claude session started its next turn before this one stopped. Claude runs no `Stop` hook when the user interrupts a turn, so the next turn is the only sign that it ended. |
 | `running` | The turn started and hasn't ended. |
-| `blocked` | The turn started and hasn't ended, and the target's agterm status is `blocked`. The agent waits for a person to answer a permission prompt or a question. |
+| `blocked` | The turn started and hasn't ended, and the target's agterm status is `blocked`. The agent waits for a person to answer a permission prompt or a question. `dialogs` lists it when the hook recorded it; answer it with [respond](#respond). |
 | `pending` | No turn has started for this message. If it stays `pending`, the target Claude may lack the go-ask hooks, or Claude changed the text in a way go-ask doesn't undo. |
 | `lost` | No turn matches the message, and a turn that started before the send ended after it. Claude most likely folded the message into that turn, so it has no turn or reply of its own. Claude Code 2.1.319 journals a queued message at once, so this is rare, see [Messages sent while a turn runs](#messages-sent-while-a-turn-runs). |
 | `unsupported` | The target is not Claude, or `ask` found no agent in it. |
@@ -548,6 +552,193 @@ A call before the turn started:
  "name": "agent", "sent_at": 1793987000000,
  "detail": "No turn has started for this message yet; if this persists, the go-ask hooks may not be installed for this agent, or Claude changed the text."}
 ```
+
+## dialog
+
+Reads the dialog a `blocked` Claude pane waits on: an `AskUserQuestion`, or a permission prompt
+such as a Bash command. It reads only. Answer the dialog with [respond](#respond).
+
+The go-ask hook records each dialog while it is open, see [Dialogs](#dialogs). A Claude session
+started before the `PermissionRequest` hook was installed has no records, and neither has any other
+agent. For those `dialog` returns the screen instead, and only the terminal can answer.
+
+Input:
+
+| Field | Type | Required | Meaning |
+|-------|------|----------|---------|
+| `session_id` | string | no | Which pane to read, resolved as for [ask](#ask). Omitted means `focused`. |
+
+`dialog` types nothing, so it accepts the caller's own pane. It refuses a pane at a bare shell,
+since no agent there can wait on a dialog, and gives the target errors `ask` gives.
+
+What it returns depends on the pane's agterm status:
+
+| Pane | Result |
+|------|--------|
+| not `blocked` | `dialogs` empty, and a `detail` that no dialog is waiting. Records the pane still holds are not shown. |
+| `blocked`, with live records | `dialogs` lists them, oldest first. |
+| `blocked`, no live record | `dialogs` empty, `screen` holds the last 40 lines of the pane, and `detail` says only the terminal can answer. When reading the screen fails, `detail` says so too. |
+
+The status rule keeps a stale record off an idle pane. A record is live while the hook that wrote it
+runs, see [Dialogs](#dialogs).
+
+The screen comes from `agtermctl session text --target <session> --pane <left|right> --lines 40
+--pane-id <pane id>`. agterm resolves `--pane-id` only within `--target`, so go-ask passes both.
+
+Output:
+
+| Field | Always | Meaning |
+|-------|--------|---------|
+| `target` | yes | The resolved address. |
+| `name` | yes | Session name. |
+| `status` | no | The pane's agterm status. |
+| `dialogs` | yes | The pending dialogs, oldest first. Empty when none is shown. |
+| `screen` | no | The last 40 lines of the pane, when it is `blocked` and no dialog is recorded. |
+| `detail` | no | What the result means and what to do next. |
+
+Each dialog:
+
+| Field | Always | Meaning |
+|-------|--------|---------|
+| `dialog_id` | yes | 12 lowercase hex characters. Pass it to `respond`. |
+| `kind` | yes | `question` for an `AskUserQuestion`, `permission` for any other tool. |
+| `tool_name` | yes | The tool Claude wants to run, such as `AskUserQuestion`, `Bash` or `ExitPlanMode`. |
+| `questions` | no | For a question: `[{question, header, multi_select, options: [{number, label, description}]}]`, in order. `number` counts from 1, as Claude shows it. |
+| `tool_input` | no | For a permission: the tool input as Claude sent it, such as `{"command": "rm -rf build", "description": "..."}`. A question whose input go-ask can't parse also shows it here. |
+| `created_at` | yes | When the hook recorded the dialog, Unix milliseconds. |
+
+One Claude agent raises its dialogs one at a time, so a pane usually has one. Subagents that run at
+the same time each raise their own: the terminal shows one of them, with "1 of 2" above it, and
+`dialog` lists them all. `respond` answers any of them.
+
+Example:
+
+```json
+{"jsonrpc": "2.0", "id": 10, "method": "tools/call",
+ "params": {"name": "dialog", "arguments": {"session_id": "agent"}}}
+```
+
+```json
+{"jsonrpc": "2.0", "id": 10, "result": {
+  "structuredContent": {"target": "7E1C11A9-3D4B-4609-AFAB-0DFD423D961C", "name": "agent", "status": "blocked",
+    "dialogs": [{"dialog_id": "b41f07c2e9a3", "kind": "question", "tool_name": "AskUserQuestion",
+      "questions": [{"question": "Which color?", "header": "Color", "multi_select": false,
+                     "options": [{"number": 1, "label": "Red", "description": "warm"},
+                                 {"number": 2, "label": "Blue", "description": "cool"}]}],
+      "created_at": 1793987200000}],
+    "detail": "Answer a dialog with respond and its dialog_id. The person at the Mac can answer it in the terminal too; the first answer wins."},
+  "content": [{"type": "text", "text": "{\"target\":\"7E1C11A9-...\",...}"}]}}
+```
+
+## respond
+
+Answers a dialog that [dialog](#dialog) or `answer` listed. go-ask hands the reply to the waiting
+hook, and the hook passes it to Claude as its decision.
+
+Input:
+
+| Field | Type | Required | Meaning |
+|-------|------|----------|---------|
+| `session_id` | string | no | The pane the dialog is in, resolved as for [ask](#ask). Omitted means `focused`. |
+| `dialog_id` | string | yes | The `dialog_id` `dialog` returned. |
+| `answers` | array of arrays of strings | for a question | One entry per question, in order. Each entry is a list of strings. |
+| `decision` | string | for a permission | `allow` or `deny`. |
+| `message` | string | no | With `deny` only: the reason Claude reads. Empty means `Denied from go-ask.` |
+
+Each string in `answers` is read in this order:
+
+1. a string equal to an option label picks that option. A label that looks like a number wins over
+   the number;
+2. a whole number from 1 to the number of options picks that option;
+3. anything else is free text, as when the person types into "Other".
+
+A single-select question takes exactly one string, a multi-select question one or more. go-ask joins
+the picks of a multi-select question with `", "` in the order given. Empty strings are refused. A
+dialog that asks the same question text twice is refused, since Claude keys the answers by the text;
+answer it in the terminal.
+
+`respond` checks, in this order, and sends nothing when a check fails:
+
+1. `dialog_id` is 12 lowercase hex characters;
+2. the target resolves, isn't the caller's own pane (an agent can't approve its own prompts), isn't
+   at a bare shell, is `blocked` and has an agterm pane id;
+3. a live record with `dialog_id` is pending in that pane;
+4. the reply fits the dialog: `answers` for a question, `decision` for a permission, the right
+   number of answers, `message` only with `deny`.
+
+Then it writes the reply file exclusively, see [Dialogs](#dialogs). A second `respond` to the same
+dialog gets `this dialog was already answered through respond` while the first reply still waits
+for the hook. After a delivery the hook removes the dialog's record, so a later `respond` gets
+`no pending dialog <dialog_id> ...` instead. go-ask then waits up to 5 seconds for the hook to take
+the reply:
+
+- the hook took it and used it: `delivered` is `true`;
+- the hook took it but could not use it: `delivered` is `false`;
+- nothing took it in 5 seconds, or the call was cancelled: go-ask withdraws the reply and returns
+  `delivered` `false`. The hook most likely stopped waiting: Claude exited, the dialog was answered
+  in the terminal or the turn ended. A reply the hook took at the last moment is reported as
+  above: `true` if the hook used it, `false` if it couldn't. A hook still busy with it at that
+  moment gets `delivered` `false` with a `detail` saying Claude may still get the reply.
+
+The terminal keeps showing the dialog while the hook waits, and the first answer wins. When the
+person at the Mac answered first, Claude ignores the hook's decision, though `respond` may still say
+`delivered`.
+
+What Claude does with the reply:
+
+| Dialog | Reply | Hook decision |
+|--------|-------|---------------|
+| `AskUserQuestion` | `answers` | `allow`, with the tool input plus `answers`: question text to the picked labels or free text. The transcript shows the answers and "Allowed by PermissionRequest hook". |
+| `ExitPlanMode` | `allow` | `allow`, with the stored tool input as `updatedInput`. |
+| any other tool | `allow` | `allow`. The tool runs. |
+| any other tool | `deny` | `deny` with the message. Claude shows "Error: <message>" and "Denied by PermissionRequest hook", and reads the message. |
+
+No reply adds an "always allow" rule.
+
+Output:
+
+| Field | Always | Meaning |
+|-------|--------|---------|
+| `delivered` | yes | `true` when the hook took the reply and passed it to Claude. |
+| `target` | yes | The resolved address. |
+| `name` | yes | Session name. |
+| `dialog_id` | yes | The dialog answered. |
+| `detail` | no | What happened, and what to do when the reply did not get through. |
+
+Example:
+
+```json
+{"jsonrpc": "2.0", "id": 11, "method": "tools/call",
+ "params": {"name": "respond", "arguments": {"session_id": "agent", "dialog_id": "b41f07c2e9a3",
+                                             "answers": [["Blue"]]}}}
+```
+
+```json
+{"jsonrpc": "2.0", "id": 11, "result": {
+  "structuredContent": {"delivered": true, "target": "7E1C11A9-3D4B-4609-AFAB-0DFD423D961C", "name": "agent",
+                        "dialog_id": "b41f07c2e9a3",
+                        "detail": "Claude got the reply. If the person at the Mac answered in the terminal first, Claude ignores it."},
+  "content": [{"type": "text", "text": "{\"delivered\":true,...}"}]}}
+```
+
+A permission is answered with `{"dialog_id": "...", "decision": "deny", "message": "not on main"}`.
+
+### Known limits
+
+A background subagent's dialog loses its record when the main session's turn ends or a new prompt
+reaches it. Claude ran subagents in the background in the live check, so the main turn's `Stop`
+fires right after the launch, and each subagent's result reaches the main session as a prompt. Both
+close every record of the session, see [Hook](#hook). The hook then ends without a decision, and
+only the terminal can answer that dialog. A background subagent's prompt is also not always drawn on
+the main screen, so the screen fallback can miss it.
+
+A permission allowed in the terminal stays listed until its tool finishes. No hook event marks a
+terminal allow: the record closes on the tool's `PostToolUse` or `PostToolUseFailure`, see
+[PermissionRequest](#permissionrequest). While a long tool runs, another agent's dialog in the same
+pane (a subagent's, for example) can make the pane `blocked`, and `dialog` and `answer` then list the
+allowed dialog next to the one that waits. A `respond` to the allowed dialog reports `delivered`,
+though Claude ignores it, and the waiting dialog stays unanswered. Pick the dialog whose tool and
+input match what the screen shows.
 
 ## focus
 
@@ -730,26 +921,83 @@ holds the model in memory for 5 minutes, so a second recap soon after skips the 
 
 ## Hook
 
-`go-ask hook` is the Claude Code hook that feeds `answer` and tells `start` that Claude has loaded.
-Install it for `UserPromptSubmit`, `Stop` and `SessionStart`, see
-[usage.md](usage.md#hooks-for-answer). Claude runs it with the hook input on stdin, in
-the environment of the pane Claude runs in. The hook reads `hook_event_name`, `session_id`,
-`prompt_id`, `prompt`, `last_assistant_message` and `stop_hook_active` from the input, and
-`AGTERM_PANE_ID` from the environment. It appends one record to the pane's journal:
+`go-ask hook` is the Claude Code hook that feeds `answer`, tells `start` that Claude has loaded, and
+records the dialogs `dialog` and `respond` work on. Install it for `UserPromptSubmit`, `Stop`,
+`SessionStart`, `PermissionRequest`, `PostToolUse` and `PostToolUseFailure`, see
+[usage.md](usage.md#hooks). Claude runs it with the hook input on stdin, in the environment of the
+pane Claude runs in. The hook reads `hook_event_name`, `session_id`, `agent_id`, `prompt_id`,
+`prompt`, `last_assistant_message`, `stop_hook_active`, `tool_name` and `tool_input` from the
+input, and `AGTERM_PANE_ID` from the environment.
 
-- `UserPromptSubmit` gives a prompt record with the `prompt_id` and the hash of the normalized
-  prompt;
-- `Stop` gives a stop record with the `prompt_id`, `last_assistant_message`, which may be `""`, and
-  `stop_hook_active`;
-- `SessionStart` gives a ready record with the time and Claude's `session_id`. Claude also fires it
-  on resume, `/clear` and compaction. `start` counts only a record newer than the session it
-  created.
+| Event | Journal | Dialogs |
+|-------|---------|---------|
+| `UserPromptSubmit` | A prompt record with the `prompt_id` and the hash of the normalized prompt. | Closes every record of the session. |
+| `Stop` | A stop record with the `prompt_id`, `last_assistant_message`, which may be `""`, and `stop_hook_active`. | Closes every record of the session. |
+| `SessionStart` | A ready record with the time and Claude's `session_id`. Claude also fires it on resume, `/clear` and compaction. `start` counts only a record newer than the session it created. | Closes the pane's records of every other session: a `/clear` or a new Claude in the pane. |
+| `PermissionRequest` | none | Records the dialog, closes the older records of the same session and agent, and waits for a reply, see below. |
+| `PostToolUse`, `PostToolUseFailure` | none | Closes the oldest record of the same session and agent with the same tool name and input: the dialog was answered in the terminal and the tool ran. |
 
-Other events write nothing. So does a Claude outside agterm, which has no `AGTERM_PANE_ID`.
+Other events write nothing. So does a Claude outside agterm, which has no `AGTERM_PANE_ID`. An event
+that closes records does nothing when the pane has no `dialogs/` directory.
 
-The hook writes nothing to stdout, because Claude adds the stdout of a `UserPromptSubmit` hook to
-the prompt's context. A problem, such as input that isn't JSON or a state dir it can't write, is one
-`go-ask hook: ...` line on stderr. It always exits 0, so a journal problem never blocks a turn.
+`agent_id` is empty for the main session and names the subagent on a subagent's tool events. Claude
+raises the dialogs of one agent one at a time: a second Bash call of the same message gets its
+`PermissionRequest` only after the first dialog is answered. So a new dialog means the older ones of
+its agent are done. Subagents that run at the same time raise their dialogs at once, and each keeps
+its record.
+
+`PostToolUse` matches a record by the input hash: the sha256 of the tool input with its top-level
+`answers` key removed, re-encoded with sorted keys. `PostToolUse` of an `AskUserQuestion` carries
+the input with `answers` added, and both hash the same.
+
+### PermissionRequest
+
+Claude fires `PermissionRequest` when it shows a dialog: an `AskUserQuestion`, or a permission
+prompt. The hook:
+
+1. writes the record, see [Dialogs](#dialogs), and closes the older records of the same session and
+   agent;
+2. every 250 ms, takes a reply that `respond` wrote by renaming it to `.<dialog_id>.claim`, then
+   reads that file. A reply it can use becomes the decision below; the hook renames the claim to
+   `<dialog_id>.taken`, prints the decision to stdout, removes its record and ends. A reply it
+   can't use is removed without a `.taken`, the reason goes to stderr as one
+   `go-ask hook: dialogs: unusable reply: ...` line, and the wait goes on. A reply that `respond`
+   withdrew first is not used, and the wait goes on: the hook reads only the file its own rename
+   took, so a later reply under the same name can't get the earlier reply's decision;
+3. ends with no output when its record is gone, because another event closed it;
+4. removes its record and ends with no output on SIGTERM, SIGHUP or SIGINT, when its parent process
+   changes (Claude crashed or was killed), and after 23 hours.
+
+The terminal shows the dialog the whole time. Whoever answers first wins: when the person answers
+in the terminal, Claude ignores a later decision. Claude doesn't end the hook after a terminal
+allow, so the `PostToolUse` of that call closes the record, and the hook ends at its next poll. A
+deny in the terminal interrupts the turn, fires no `PostToolUse`, and Claude ends the waiting hook,
+which removes its record. The hook's `timeout` has to be longer than the wait, so
+[usage.md](usage.md#hooks) sets it to 86400 seconds.
+
+The decision for a question:
+
+```json
+{"hookSpecificOutput": {"hookEventName": "PermissionRequest",
+  "decision": {"behavior": "allow",
+    "updatedInput": {"questions": [...], "answers": {"Which color?": "Blue", "Which pets?": "Cat, Fish"}}}}}
+```
+
+For a permission, `{"behavior": "allow"}`, with `updatedInput` set to the stored input for
+`ExitPlanMode` only, or:
+
+```json
+{"hookSpecificOutput": {"hookEventName": "PermissionRequest",
+  "decision": {"behavior": "deny", "message": "not on main"}}}
+```
+
+### Output and errors
+
+Stdout carries only the `PermissionRequest` decision. Every other event prints nothing, because
+Claude adds the stdout of a `UserPromptSubmit` hook to the prompt's context. A problem, such as
+input that isn't JSON or a state dir it can't write, is one `go-ask hook: ...` line on stderr. It
+always exits 0, so a journal or dialog problem never blocks a turn. A `PermissionRequest` hook that
+can't write its record prints nothing and leaves the dialog to the terminal.
 
 `go-ask hook` takes no flags. It reads the state dir from `GO_ASK_STATE_DIR` like the server, and the
 two have to agree.
@@ -757,9 +1005,10 @@ two have to agree.
 ## State files
 
 go-ask keeps its state in `$GO_ASK_STATE_DIR`, or `~/.local/state/go-ask` when the variable is
-unset. It creates the `turns/`, `requests/` and `prompts/` directories on first write with mode
-`700`. Every file it writes has mode `600`, since the journal holds reply text. A rewrite goes through a temp
-file and a rename, so no reader sees half a file.
+unset. It creates the `turns/`, `requests/`, `prompts/` and `dialogs/` directories on first write
+with mode `700`. Every file it writes has mode `600`, since the journal holds reply text and a
+dialog record holds tool input. A rewrite goes through a temp file and a rename, so no reader sees
+half a file.
 
 ### Turn journal
 
@@ -818,6 +1067,56 @@ never deletes them. A `start` that sent its first message saves a request the sa
 is the lowercase hex sha256 of the text. go-ask writes the file only when it is missing and never
 deletes it, so a Claude started earlier still finds its prompt.
 
+### Dialogs
+
+`dialogs/<pane_id>/` holds one pane's open dialogs, with `<pane_id>` made safe as for the
+[turn journal](#turn-journal). Each dialog has up to three files:
+
+| File | Written by | Removed by |
+|------|------------|------------|
+| `<dialog_id>.json` | The `PermissionRequest` hook, when Claude shows the dialog. | The hook when it ends; the events that close records, see [Hook](#hook); a reader that finds it stale. |
+| `<dialog_id>.reply.json` | `respond`, exclusively: a temp file hard-linked to this name, so a second `respond` fails. | The hook, which takes it by renaming it to `.<dialog_id>.claim`; `respond`, which withdraws it by renaming it to `.<dialog_id>.withdrawn` and deleting that, when the hook has not taken it in 5 s or the call is cancelled. |
+| `<dialog_id>.taken` | The hook, by renaming its claim once it has built the decision from it. It exists only when the hook uses the reply. | `respond`, once it sees it. |
+
+Two hidden names hold a reply for a moment: `.<dialog_id>.claim` while the hook reads it and builds
+the decision (the hook then renames it to `.taken` or removes it), and `.<dialog_id>.withdrawn`
+between `respond`'s rename and delete. The hook's rename and `respond`'s rename of the reply race,
+and only one of them gets the file. A process killed between two steps can leave one of these
+files, or a `.taken` nobody deletes, behind; nothing reads it again.
+
+The record:
+
+```json
+{"id":"b41f07c2e9a3","session":"f1637954-e014-4317-99a6-a9c9c6a07f69","prompt_id":"5d0c2b7e-61a4-4f0e-9b1d-3c8a2e7f4a10",
+ "tool_name":"Bash","tool_input":{"command":"rm -rf build","description":"Remove the build dir"},
+ "input_hash":"<64 hex>","t":1793987200000,"pid":48213}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `id` | The `dialog_id`, 12 random lowercase hex characters. It matches the file name. |
+| `session` | Claude's `session_id`. |
+| `agent_id` | The subagent that raised the dialog. Absent for the main session. |
+| `prompt_id` | Claude's `prompt_id`, when it sends one. |
+| `tool_name`, `tool_input` | The tool and its input from the hook input. |
+| `input_hash` | The input hash `PostToolUse` matches on, see [Hook](#hook). |
+| `t` | When the hook recorded it, Unix milliseconds. |
+| `pid` | The waiting hook's pid. |
+
+Only names of the form `<12 hex>.json` count as records. A reader removes a record that doesn't
+parse, whose `id` is empty or differs from its file name, whose `pid` is 0 or less, or whose hook no
+longer runs. So a record is live while its hook waits, and a hook killed with SIGKILL leaves nothing
+behind for long.
+
+The reply, already checked by `respond`:
+
+```json
+{"answers":[["Blue"],["1","Fish"]]}
+{"decision":"deny","message":"not on main"}
+```
+
+The hook checks it again against the record before it uses it.
+
 ## Errors
 
 A failed call is a normal `result` with `"isError": true` and the reason in `content[0].text`. It is
@@ -838,7 +1137,7 @@ not a JSON-RPC error, so the model reads the reason and can retry, for example a
 | `session <id> has no right pane (is the split open?)` | `:right` on a session without a split. |
 | `<target> is your own pane; ask another session` | Target is the caller's own pane. |
 | `<target> (<name>) is at a bare shell: ...` | Target pane runs no program. |
-| `<target> (<name>) is blocked: the agent is waiting for a person ... Nothing was sent. ...` | Target pane's status is `blocked`. Answer the prompt in agterm, then retry. |
+| `<target> (<name>) is blocked: the agent is waiting for a person ... Nothing was sent. ...` | Target pane's status is `blocked`. Answer the prompt with `dialog` and `respond`, or in agterm, then retry. |
 | `a sandbox blocks the agterm socket ...` | The client's sandbox denied access to the agterm socket. |
 | `agtermctl <command>: ...` | Any other agtermctl failure, with its message. |
 | `save request: ... Nothing was sent` | `ask` could not write the request file to the state dir. It typed nothing. |
@@ -847,6 +1146,24 @@ not a JSON-RPC error, so the model reads the reason and can retry, for example a
 | `unknown request_id "x"` | The state dir has no request with that id. |
 | `read request <id>: ...`, `parse request <id>: ...` | The request file can't be read, or isn't JSON. |
 | `read the turn journal of <target>: ...` | The target pane's journal exists but can't be read. |
+| `<target> (<name>) is at a bare shell: no agent there ...` | `dialog` or `respond` on a pane that runs no program. |
+| `read the pending dialogs of <target>: ...` | `dialog` or `respond` can't list the pane's `dialogs/` directory. |
+| `invalid dialog_id "x": pass the dialog_id dialog returned` | `respond`'s `dialog_id` is not 12 lowercase hex characters. |
+| `<target> is your own pane: an agent cannot answer its own dialogs` | `respond` on the caller's own pane. |
+| `<target> (<name>) is not blocked (status <status>): no dialog is waiting. Nothing was sent` | `respond` on a pane that isn't `blocked`. |
+| `<target> (<name>) has no agterm pane id, so go-ask cannot find its dialogs` | agterm's tree lists the pane without a pane id. |
+| `no pending dialog <id> in <target> (<name>): ...` | No live record with that id in the pane: it was answered, its turn ended, its hook stopped waiting, or the id belongs to another pane. |
+| `this dialog is a question: send answers, not decision or message` | `respond` with `decision` or `message` for an `AskUserQuestion`. |
+| `this dialog is a <tool> permission: send decision, not answers` | `respond` with `answers` for a permission. |
+| `the dialog has N question(s), got M answer(s): ...` | `answers` doesn't have one entry per question. |
+| `answer N is empty`, `answer N has an empty string` | An entry of `answers` is empty or holds `""`. |
+| `question N is single-select: send exactly one string, got M` | More than one string for a single-select question. |
+| `the dialog asks "x" twice; answer it in the terminal` | Two questions of the dialog have the same text. |
+| `this dialog is a permission: send decision "allow" or "deny"` | `respond` for a permission without `decision`. |
+| `unknown decision "x": use "allow" or "deny"` | `decision` is neither. |
+| `message goes only with decision "deny"` | `message` with `allow`. |
+| `this dialog was already answered through respond` | An earlier reply for the dialog still waits for the hook. After a delivery a second `respond` gets `no pending dialog` instead. |
+| `write the reply: ...` | `respond` could not write the reply file. |
 | `language must be a language name or code on one line, at most 40 characters` | `recap`'s `language` is over 40 characters or holds a control character. |
 | `recap supports Claude only; <target> runs <agent>` | `recap` on a pane whose agent is known and isn't Claude. |
 | `no live claude in <target> (<name>)` | `recap` found no running claude with the pane's id: a bare shell, a claude that has exited, or only a claude started from inside another one. |
@@ -881,14 +1198,18 @@ pane`, and the `agtermctl` ones.
 `start` reports a session that opened but didn't get its text as a result with `sent: false`, not
 as an error, see [start](#start).
 
+`dialog` gives the target errors of `ask`, but accepts the caller's own pane. A screen it can't read
+is a sentence in `detail`, not an error. `respond` reports a reply the hook didn't take as
+`delivered: false` with a `detail`, not as an error.
+
 ## Environment
 
 | Variable | Use |
 |----------|-----|
 | `AGTERM_SESSION_ID`, `AGTERM_PANE` | stdio only. Name the caller's pane. agterm sets them in every shell, and Claude Code passes them on to the server it starts. Without them no pane is `self`. In HTTP mode go-ask ignores them and reads the headers. |
 | `AGTERMCTL` | Path to `agtermctl`. Without it go-ask tries `PATH`, then `/opt/homebrew/bin/agtermctl`, then `/Applications/agterm.app/Contents/MacOS/agtermctl`. |
-| `GO_ASK_STATE_DIR` | The state dir for the requests and the turn journals, see [State files](#state-files). Default `~/.local/state/go-ask`. The server and `go-ask hook` must see the same value. |
-| `AGTERM_PANE_ID` | `go-ask hook` only. The pane id that names the journal. agterm sets it in every pane, and Claude passes it on to its hooks. Without it the hook writes nothing. |
+| `GO_ASK_STATE_DIR` | The state dir for the requests, the turn journals and the dialogs, see [State files](#state-files). Default `~/.local/state/go-ask`. The server and `go-ask hook` must see the same value. |
+| `AGTERM_PANE_ID` | `go-ask hook` only. The pane id that names the journal and the dialogs directory. agterm sets it in every pane, and Claude passes it on to its hooks. Without it the hook writes nothing and prints no decision. |
 | `RECAP_MODEL` | The model `recap` uses when the call names none. Default `gemma4:e4b`. go-ask reads it once, at start. |
 | `OLLAMA_HOST` | Where `recap` finds Ollama. Default `http://127.0.0.1:11434`. A value without a scheme gets `http://`, and a trailing `/` is dropped. Ollama and `recap.py` read the same variable. |
 

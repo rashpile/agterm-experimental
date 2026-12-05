@@ -345,7 +345,8 @@ func checkSendable(p Pane) error {
 	}
 	if p.Status == "blocked" {
 		return fmt.Errorf("%s (%s) is blocked: the agent is waiting for a person to answer a permission prompt or a question, "+
-			"and the pasted text and Enter could answer it. Nothing was sent. Answer it in agterm first, then ask again", p.Target, p.Name)
+			"and the pasted text and Enter could answer it. Nothing was sent. Read the dialog with dialog and answer it with respond, "+
+			"or answer it in agterm, then ask again", p.Target, p.Name)
 	}
 	return nil
 }
@@ -459,6 +460,27 @@ func (a agtermctl) send(ctx context.Context, p Pane, text string) error {
 	}
 	_, err := a.run(ctx, []byte("\r"), args...)
 	return err
+}
+
+// screen returns the last lines lines of p's terminal buffer as plain text. agterm resolves
+// --pane-id only within --target, so both are passed; --pane is the fallback when the pane id is
+// unknown or empty.
+func (a agtermctl) screen(ctx context.Context, p Pane, lines int) (string, error) {
+	args := []string{"session", "text", "--target", p.sessionID, "--pane", p.Pane, "--lines", fmt.Sprint(lines)}
+	if p.paneID != "" {
+		args = append(args, "--pane-id", p.paneID)
+	}
+	res, err := a.run(ctx, nil, args...)
+	if err != nil {
+		return "", err
+	}
+	var r struct {
+		Text *string `json:"text"`
+	}
+	if err := json.Unmarshal(res, &r); err != nil || r.Text == nil {
+		return "", fmt.Errorf("agtermctl session text: no text in %s", res)
+	}
+	return *r.Text, nil
 }
 
 // newSessionOpts is what newSession opens: a session in Cwd running Command (through a shell),

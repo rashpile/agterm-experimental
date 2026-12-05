@@ -14,6 +14,10 @@ const (
 	stateUnsupported = "unsupported"
 )
 
+// blockedDetail is the detail of a blocked result.
+const blockedDetail = "The agent is waiting for a person to answer a permission prompt or a question. " +
+	"dialogs lists it when the go-ask hook recorded it: read it with dialog and answer it with respond, or answer it in agterm."
+
 // treeLookup is what agterm's tree says about a request's target pane.
 type treeLookup int
 
@@ -211,7 +215,7 @@ func matchedTurnState(earlier, window []turnRecord, m int, target Pane, tree tre
 		res.State = stateRunning
 		if tree == paneInTree && target.Status == "blocked" {
 			res.State = stateBlocked
-			res.Detail = "The agent is waiting for a person to answer a permission prompt or a question; answer it in agterm."
+			res.Detail = blockedDetail
 		}
 		return res
 	case lastStop.Reply != nil && *lastStop.Reply != "":

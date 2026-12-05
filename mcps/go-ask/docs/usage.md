@@ -180,35 +180,49 @@ The prompt and the tool list apply to Claude only, and only when the agent's com
 the `claude` binary, `VAR=value` words aside: `claude --model opus` counts, `zsh -lc 'claude'` does
 not. A Claude opened through a wrapper gets neither, and `start` gives it no first message.
 
-### Hooks for answer
+### Hooks
 
 `answer` reads the replies from a journal that the target Claude writes through two hooks. A third
-one, on `SessionStart`, tells `start` when a Claude it opened has loaded. Install them on the Mac
-where the agents run. The machine that only calls go-ask needs no hooks.
+one, on `SessionStart`, tells `start` when a Claude it opened has loaded. Three more let `dialog`
+and `respond` read and answer a question or a permission prompt. Install them on the Mac where the
+agents run. The machine that only calls go-ask needs no hooks.
 
-Add `go-ask hook` to `UserPromptSubmit`, `Stop` and `SessionStart` in `~/.claude/settings.json`,
-with the binary's absolute path:
+Add `go-ask hook` to `UserPromptSubmit`, `Stop`, `SessionStart`, `PermissionRequest`,
+`PostToolUse` and `PostToolUseFailure` in `~/.claude/settings.json`, with the binary's absolute
+path:
 
 ```json
 {"hooks": {
   "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "/Users/me/.local/bin/go-ask hook"}]}],
   "Stop": [{"hooks": [{"type": "command", "command": "/Users/me/.local/bin/go-ask hook"}]}],
-  "SessionStart": [{"hooks": [{"type": "command", "command": "/Users/me/.local/bin/go-ask hook"}]}]
+  "SessionStart": [{"hooks": [{"type": "command", "command": "/Users/me/.local/bin/go-ask hook"}]}],
+  "PermissionRequest": [{"matcher": "*", "hooks": [{"type": "command", "command": "/Users/me/.local/bin/go-ask hook", "timeout": 86400}]}],
+  "PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "/Users/me/.local/bin/go-ask hook"}]}],
+  "PostToolUseFailure": [{"matcher": "*", "hooks": [{"type": "command", "command": "/Users/me/.local/bin/go-ask hook"}]}]
 }}
 ```
 
 Without the `SessionStart` hook `start` still opens the session, but it never sends `text`: it
 waits 30 seconds for the `ready` record and returns `status: "timeout"`.
 
+The `PermissionRequest` hook runs for as long as the dialog is open, waiting for `respond`. Claude
+stops a hook at its `timeout`, so keep `"timeout": 86400`. The hook gives up on its own after 23
+hours and leaves the dialog to the terminal. `PostToolUse` and `PostToolUseFailure` close the
+record when the dialog was answered in the terminal. Without them the hook of such a dialog keeps
+waiting until the agent's next dialog or the end of the turn.
+
 Most settings already have hooks for these events. Add each `{"hooks": [...]}` object to the
 event's existing array, beside the entries there, and keep the rest of the file as it is.
 
 Restart running Claude sessions to load the hooks. A session that started before you added them
-writes no journal, and `answer` stays `pending` for messages sent to it.
+writes no journal, and `answer` stays `pending` for messages sent to it. A session started before
+the `PermissionRequest` hook records no dialogs: `dialog` shows its screen, and only the terminal
+can answer it.
 
-The hook prints nothing, never fails a turn and does nothing outside agterm. It writes to
-`~/.local/state/go-ask/turns/`. If the server runs with `GO_ASK_STATE_DIR`, put the same variable in
-front of the hook command:
+The hook never fails a turn and does nothing outside agterm. It prints nothing, except on
+`PermissionRequest`: there it prints the decision `respond` sent, which Claude takes as the answer
+to the dialog. It writes to `~/.local/state/go-ask/turns/` and `~/.local/state/go-ask/dialogs/`. If
+the server runs with `GO_ASK_STATE_DIR`, put the same variable in front of the hook command:
 
 ```json
 {"type": "command", "command": "GO_ASK_STATE_DIR=/path/to/state /Users/me/.local/bin/go-ask hook"}
@@ -284,7 +298,7 @@ The state tells you where the message is:
 |-------|---------------|
 | `done` | The agent finished the turn. Claude shows you its reply. |
 | `running` | The agent is still working on the message. Check again later. |
-| `blocked` | The agent waits for someone to answer a permission prompt or a question. Answer it in agterm. |
+| `blocked` | The agent waits for someone to answer a permission prompt or a question. `dialogs` in the result shows it; answer it with `respond`, or in agterm. |
 | `pending` | The agent hasn't started on the message. If it stays that way, the target Claude may lack the hooks or may have started before you added them. |
 | `interrupted` | The turn ended without a reply, for example after Esc. Send the message again if you still need it. |
 | `lost` | The message went into a turn the agent was already running, so it has no reply of its own. Read the answer in the session. |
@@ -297,6 +311,37 @@ Send the same text twice, and `answer` for the first message follows the newer o
 
 `answer` supports Claude only for now. For Pi, codex and the other agents it returns
 `unsupported`, and you read the reply in their session.
+
+When an agent is `blocked`, ask what it waits on:
+
+> what is sh:kobo asking?
+
+> the agent I'm looking at is stuck on a prompt, show it to me
+
+Claude calls `dialog` and reads you the question with its numbered options, or the command a
+permission prompt asks about. Then answer in plain words:
+
+> tell it Blue, and for the second question 1 and 3
+
+> allow it
+
+> deny it and say: not on main, use a branch
+
+Claude calls `respond` with the `dialog_id` from `dialog`, for example:
+
+```json
+{"session_id": "sh:kobo", "dialog_id": "b41f07c2e9a3", "answers": [["Blue"], ["1", "3"]]}
+{"session_id": "sh:kobo", "dialog_id": "5e0d9a1c7b24", "decision": "allow"}
+{"session_id": "sh:kobo", "dialog_id": "5e0d9a1c7b24", "decision": "deny", "message": "not on main, use a branch"}
+```
+
+An answer can be an option's label, its number or your own text, which Claude takes as typed into
+"Other". `delivered: true` means Claude got it. The dialog stays on the Mac's screen meanwhile, and
+whoever answers first, you through `respond` or someone at the Mac, wins.
+
+`dialog` and `respond` need the hooks above, and work for Claude sessions started after you added
+the `PermissionRequest` hook. For an older session, or another agent, `dialog` returns the last 40
+lines of its screen, and only the terminal can answer.
 
 To look at a session on the Mac without the keyboard, say which one, in any words:
 
@@ -359,8 +404,12 @@ Claude asks permission for each tool the first time. To stop the prompts, add th
 
 ```json
 {"permissions": {"allow": ["mcp__go-ask__sessions", "mcp__go-ask__ask", "mcp__go-ask__answer", "mcp__go-ask__recap",
-                           "mcp__go-ask__projects", "mcp__go-ask__start", "mcp__go-ask__focus"]}}
+                           "mcp__go-ask__projects", "mcp__go-ask__start", "mcp__go-ask__focus",
+                           "mcp__go-ask__dialog"]}}
 ```
+
+`respond` approves other agents' tool calls, so it is left out of the list above: Claude asks you
+before each one. Add `mcp__go-ask__respond` only if you want Claude to answer without asking.
 
 ## Things to know
 
@@ -377,8 +426,19 @@ Claude asks permission for each tool the first time. To stop the prompts, add th
 - go-ask clears the target's input box before typing. A draft left there unsent is lost.
 - The text is submitted, so the other agent starts working on it right away.
 - go-ask won't send to your own pane, to a pane at a bare shell, or to an agent whose status is
-  `blocked`, waiting for someone to answer a permission prompt or a question. Answer it in agterm,
-  then ask again.
+  `blocked`, waiting for someone to answer a permission prompt or a question. Answer it with
+  `dialog` and `respond`, or in agterm, then ask again.
+- `respond` won't answer the caller's own pane, so an agent can't approve its own prompts. A
+  `respond` allow runs the tool as if you pressed Yes at the Mac, with no "always allow" rule.
+- A subagent running in the background loses its dialog record when the main session's turn ends
+  or the subagent's result arrives there as a new prompt. That dialog can then only be answered in
+  the terminal, and the screen fallback may not show it.
+- A permission you allow in the terminal stays in `dialog`'s list until its tool finishes, since no
+  hook event marks a terminal allow. If another agent in the same pane raises a dialog while that
+  tool runs, both are listed. A `respond` to the allowed one reports `delivered` but changes
+  nothing, so answer the dialog that matches the screen.
+- The dialog records in `~/.local/state/go-ask/dialogs/` hold the tool input of each open dialog,
+  such as a Bash command. Only your user can read them, and each goes away when its dialog closes.
 - `start` runs only what the config lists: the caller names a project and an agent, and go-ask
   maps them to a folder and a command. A token holder can't start anything else.
 - `start` waits for Claude's `SessionStart` hook and assumes the folder is already trusted. A
@@ -456,6 +516,16 @@ with a `ready` record that comes late, comes from before the call or never comes
 shows up late, a `blocked` pane, a wrapped Claude, another agent, a cancelled call and the focus
 default over stdio and HTTP. For `ask` they cover the focus calls, the default by transport and by
 session header, and a failed focus after a good send.
+
+For `dialog` and `respond` they cover the dialog store: its order, stale and invalid records, the
+input hash and each way a record is closed. They cover every answer rule and validation error, the
+hook decisions, and the `PermissionRequest` hook's wait: a reply taken, a bad reply skipped, a
+record closed by another event, a signal, the deadline and a changed parent. Over MCP they cover
+each `dialog` branch with the screen fallback, `answer` in state `blocked`, and `respond` delivered,
+timed out, claimed at the timeout, already answered and refused. One test runs the hook and
+`respond` together and checks the decision Claude would read. Race tests run the hook's claim
+against `respond`'s withdraw, and against a second `respond` sent right after a withdraw, and check
+that `delivered` matches the reply the hook used.
 
 All of them run against a fake agtermctl, a temp state dir and a fake Ollama, and touch neither
 agterm, `~/.local/state` nor `~/.claude`.

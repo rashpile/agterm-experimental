@@ -14,9 +14,14 @@
 //	                       open a new session running an agent in a project's folder; for Claude,
 //	                       send text as ask does once Claude has loaded
 //	focus(session_id)      show a session in agterm: select it, and focus its pane when it is split
+//	dialog(session_id?)    the pending dialog of a blocked Claude pane
+//	respond(session_id?, dialog_id, answers?, decision?, message?)
+//	                       answer that dialog
 //
 // `go-ask hook` is Claude's UserPromptSubmit, Stop and SessionStart hook: it records each turn of
-// the pane the agent runs in to the journal answer reads, and a ready record start waits for.
+// the pane the agent runs in to the journal answer reads, and a ready record start waits for. On
+// PermissionRequest it records the pending dialog and waits for a reply; PostToolUse and
+// PostToolUseFailure close that record when the dialog was answered in the terminal.
 //
 // Without flags it serves one client over stdio. With -http it serves many over Streamable HTTP
 // at /mcp; each client names its own pane in the X-Agterm-Session-Id and X-Agterm-Pane headers.
@@ -38,7 +43,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const version = "0.6.0"
+const version = "0.7.0"
 
 type server struct {
 	ctl  agtermctl
@@ -53,7 +58,8 @@ type server struct {
 	// ask and start focus their target by default for it.
 	remote bool
 
-	readyTimeout time.Duration // how long start waits for Claude to load; 0 means defaultReadyTimeout
+	readyTimeout   time.Duration // how long start waits for Claude to load; 0 means defaultReadyTimeout
+	respondTimeout time.Duration // how long respond waits for the hook to take a reply; 0 means defaultRespondTimeout
 
 	mu            sync.Mutex
 	lastRequestID string // the request_id this MCP session's last ask returned
@@ -117,6 +123,8 @@ type answerOut struct {
 	SentAt     int64  `json:"sent_at" jsonschema:"when ask sent the message, Unix milliseconds"`
 	FinishedAt int64  `json:"finished_at,omitempty" jsonschema:"when the turn ended, Unix milliseconds"`
 	Detail     string `json:"detail,omitempty" jsonschema:"why there is no reply yet, or what could not be checked"`
+
+	Dialogs []dialogView `json:"dialogs,omitempty" jsonschema:"when state is blocked: the pending dialogs the go-ask hook recorded, oldest first, as dialog shows them; answer one with respond"`
 }
 
 func (s *server) sessions(ctx context.Context, _ *mcp.CallToolRequest, in sessionsIn) (*mcp.CallToolResult, sessionsOut, error) {
@@ -226,7 +234,7 @@ func (s *server) answer(ctx context.Context, _ *mcp.CallToolRequest, in answerIn
 			log.Printf("answer %s: store the result: %v", r.ID, err)
 		}
 	}
-	return nil, answerOut{
+	out := answerOut{
 		RequestID:  r.ID,
 		State:      res.State,
 		Reply:      res.Reply,
@@ -236,7 +244,17 @@ func (s *server) answer(ctx context.Context, _ *mcp.CallToolRequest, in answerIn
 		SentAt:     r.SentAt,
 		FinishedAt: res.FinishedAt,
 		Detail:     res.Detail,
-	}, nil
+	}
+	if res.State == stateBlocked {
+		// blocked means the tree shows the pane blocked now, so its records are shown.
+		views, err := s.paneDialogs(r.PaneID)
+		if err != nil {
+			out.Detail = joinDetail(out.Detail, "Reading the pending dialogs failed: "+err.Error())
+		} else if len(views) > 0 {
+			out.Dialogs = views
+		}
+	}
+	return nil, out, nil
 }
 
 // findTarget looks up the pane with agterm pane id paneID in the tree. A failing tree is not an
@@ -272,7 +290,9 @@ func newMCPServer(s *server) *mcp.Server {
 			"Whatever was already typed in the target's input is cleared first. " +
 			"focus brings the target into view in agterm after sending; default true for a remote client " +
 			"(HTTP without an agterm session header), false for local ones. " +
-			"Refuses the caller's own pane and any pane at a bare shell, where the text would run as commands.",
+			"Refuses the caller's own pane and any pane at a bare shell, where the text would run as commands. " +
+			"Also refuses a blocked pane, where the agent waits on a permission prompt or a question: read that dialog " +
+			"with dialog and answer it with respond, then ask again.",
 	}, s.ask)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "answer",
@@ -282,8 +302,35 @@ func newMCPServer(s *server) *mcp.Server {
 			"Without request_id it answers the last ask of this MCP session. " +
 			"final says the result can no longer change; once any message reached the agent while it was busy, " +
 			"no result from that Claude session is final, and the reply is the best guess. " +
-			"Supports Claude agents only for now.",
+			"Supports Claude agents only for now. In state blocked, dialogs holds the pending dialog when the go-ask hook " +
+			"recorded it, as dialog shows it; answer it with respond.",
 	}, s.answer)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "dialog",
+		Description: "Read the dialog a blocked Claude pane waits on: an AskUserQuestion (questions with numbered options) " +
+			"or a permission prompt (the tool and its input), each with a dialog_id to pass to respond. Reads only; " +
+			"call respond to answer. Without session_id it reads the pane the user has focus on in agterm; the caller's " +
+			"own pane works too, a bare shell is refused. Shows dialogs only while agterm says the pane is blocked. " +
+			"When the pane is blocked but the go-ask hook recorded nothing (another agent, or a Claude session started " +
+			"before the hook was installed), returns the last 40 lines of the screen instead, and only the terminal can " +
+			"answer. Claude only. The person at the Mac can answer the same dialog in the terminal; the first answer wins. " +
+			"Several dialogs can be pending at once when subagents run: the terminal shows one at a time, respond answers any. " +
+			"Known limit: a background subagent's dialog is no longer recorded once the main turn ends or a new prompt " +
+			"reaches the main session; then only the terminal can answer it.",
+	}, s.dialog)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "respond",
+		Description: "Answer the pending dialog of a blocked Claude pane, by the dialog_id dialog or answer returned. " +
+			"For a question: answers, one entry per question in order, each a list of strings; a string equal to an option " +
+			"label picks it, else a 1-based option number picks that option, else it is free text; single-select takes " +
+			"exactly one string, multi-select one or more. For a permission: decision allow or deny, and with deny an " +
+			"optional message Claude reads as the reason. The reply is checked before it is sent. Waits up to 5 s for the " +
+			"go-ask hook to take it: delivered true means Claude got it, unless the person at the Mac answered in the " +
+			"terminal first (the first answer wins). Refuses the caller's own pane, a pane that is not blocked, and a " +
+			"dialog_id not pending in that pane. Claude only. A dialog not on screen (another subagent's) can be answered " +
+			"too. Known limit: a background subagent's dialog is no longer recorded once the main turn ends or a new prompt " +
+			"reaches the main session; then only the terminal can answer it.",
+	}, s.respond)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "recap",
 		Description: "Recap what the Claude agent in an agterm pane did in its last turns: a markdown summary " +
@@ -325,7 +372,7 @@ const defaultAddr = "127.0.0.1:7275"
 func main() {
 	// `go-ask hook` is Claude's hook entry point; it takes no flags.
 	if len(os.Args) > 1 && os.Args[1] == "hook" {
-		os.Exit(hookMain(os.Stdin, os.Stderr, os.Getenv, stateDir(), time.Now))
+		os.Exit(hookMain(os.Stdin, os.Stdout, os.Stderr, os.Getenv, stateDir(), time.Now, productionHookOptions()))
 	}
 	httpMode := flag.Bool("http", false, "serve MCP over Streamable HTTP instead of stdio")
 	addr := flag.String("addr", defaultAddr, "listen address in -http mode")

@@ -45,9 +45,14 @@ func fakeAgtermctlTrees(t *testing.T, tree string) (ctl agtermctl, calls func() 
 		}
 	}
 	setTree(tree)
+	screenFile := filepath.Join(dir, "screen.json")
+	if err := os.WriteFile(screenFile, []byte(screenJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	script := "#!/bin/sh\necho \"$*\" >> '" + logFile + "'\n" +
 		"case \"$1 $2\" in tree*) cat '" + treeFile + "' ;;\n" +
 		"'session new') echo '{\"ok\":true,\"result\":{\"id\":\"NEW00000-0000\"}}' ;;\n" +
+		"'session text') cat '" + screenFile + "' ;;\n" +
 		"*) echo '{\"ok\":true,\"result\":{}}' ;; esac\n"
 	bin := filepath.Join(dir, "agtermctl")
 	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
@@ -58,6 +63,10 @@ func fakeAgtermctlTrees(t *testing.T, tree string) (ctl agtermctl, calls func() 
 		return string(b)
 	}, setTree
 }
+
+// screenJSON is what `agtermctl session text --json` answers, in the shape agterm returns it
+// (checked against a real call): the text of the pane and the side it was read from.
+const screenJSON = `{"ok":true,"result":{"text":" Do you want to proceed?\n ❯ 1. Yes\n   2. No","pane":"left"}}`
 
 type headerRT struct {
 	h http.Header
