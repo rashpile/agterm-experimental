@@ -261,6 +261,7 @@ import fcntl
 import functools
 import hashlib
 import http
+import http.client
 import http.server
 import ipaddress
 import json
@@ -1041,6 +1042,8 @@ def cmd_init(args: argparse.Namespace) -> int:
         if not state["agterm"]:
             add_event(state, "No dashboard: agterm is not available")
         save(run, state)
+    ensure_server(run, state)
+    save(run, state)
 
     out_keys = (
         "state_dir",
@@ -1059,6 +1062,8 @@ def cmd_init(args: argparse.Namespace) -> int:
         "agterm",
         "created_split",
         "dashboard_pane",
+        "serve",
+        "dashboard_urls",
         *PROFILE_STATE_KEYS,
         "revdiff",
         "warnings",
@@ -1123,6 +1128,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         "phases": {p["id"]: p["status"] for p in state["phases"]},
         "activity": state.get("activity"),
         "error": state.get("error"),
+        "dashboard_urls": current_dashboard_urls(run),
         "warnings": warnings,
         "values": {k: state.get(k) for k in keys},
         "begun": [{"key": c.get("key"), "at": c.get("at")} for c in cps if c.get("state") == "begun"],
@@ -5199,6 +5205,131 @@ def cmd_serve(args: argparse.Namespace) -> int:
     finally:
         srv.stop()
     return 0
+
+
+# seconds the marker probe waits for an answer
+SERVE_PROBE_TIMEOUT = 0.5
+# seconds `mt init` waits for a server it started to answer the probe
+SERVE_START_WAIT = 2.0
+
+
+class ServeProbe(NamedTuple):
+    """What answers on 127.0.0.1:<port>: up is False when nothing listens; marker is None when what answers is
+    not `mt serve`."""
+
+    up: bool
+    marker: dict[str, Any] | None
+
+
+def serve_probe(port: int, timeout: float = SERVE_PROBE_TIMEOUT) -> ServeProbe:
+    """GET /.mt-serve on 127.0.0.1:<port> (http.client: no proxy)."""
+    conn = http.client.HTTPConnection(SERVE_LOOPBACK, port, timeout=timeout)
+    try:
+        try:
+            conn.connect()
+        except OSError:
+            return ServeProbe(False, None)
+        try:
+            conn.request("GET", "/.mt-serve")
+            resp = conn.getresponse()
+            body = resp.read(65536) if resp.status == 200 else b""
+            data = json.loads(body) if body else None
+        except (OSError, http.client.HTTPException, ValueError):
+            return ServeProbe(True, None)
+    finally:
+        conn.close()
+    if (
+        isinstance(data, dict)
+        and data.get("mt_serve") == 1
+        and isinstance(data.get("listen"), list)
+        and all(isinstance(a, str) for a in data["listen"])
+        and isinstance(data.get("port"), int)
+    ):
+        return ServeProbe(True, data)
+    return ServeProbe(True, None)
+
+
+def dashboard_urls(marker: dict[str, Any] | None, run: Path) -> list[str]:
+    """http://<addr>:<port>/<run id>/dashboard.html for each address the marker says is bound, 127.0.0.1 first;
+    [] without a marker or for a run whose dir is not directly in the state root (the server cannot reach it)."""
+    if not marker:
+        return []
+    try:
+        if Path(run).resolve().parent != state_root().resolve():
+            return []
+    except OSError:
+        return []
+    addrs = sorted(marker["listen"], key=lambda a: a != SERVE_LOOPBACK)
+    rid = urllib.parse.quote(Path(run).name)
+    return [f"http://{a}:{marker['port']}/{rid}/dashboard.html" for a in addrs]
+
+
+def serve_launch(root: Path) -> None:
+    """Start `mt serve` detached from this process (its own session), with the same interpreter (it has the uv
+    script's dependencies), cwd the state root, output to <root>/serve.log (truncated). Raises OSError."""
+    with open(root / "serve.log", "w", encoding="utf-8") as log:
+        subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), "serve"],
+            cwd=root,
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+        )
+
+
+def ensure_server(run: Path, state: dict[str, Any]) -> None:
+    """`mt init`: make sure `mt serve` answers, starting it when nothing listens on its port.
+
+    Sets state["serve"] (off, running, started or failed) and state["dashboard_urls"] (from the marker's bound
+    addresses; [] unless running or started). MT_SERVE_AUTOSTART=0 or serve.json's `autostart: false` → off,
+    nothing probed. Every problem goes to state["warnings"]; nothing here fails init."""
+    state["serve"], state["dashboard_urls"] = "off", []
+
+    def failed(why: str) -> None:
+        state["serve"] = "failed"
+        state["warnings"].append(f"serve: {why}; no browser dashboard for this run")
+
+    try:
+        cfg = serve_config()
+    except MtError as e:
+        return failed(str(e))
+    if os.environ.get("MT_SERVE_AUTOSTART") == "0" or not cfg["autostart"]:
+        return
+    port = cfg["port"]
+    probe = serve_probe(port)
+    if probe.up and probe.marker is None:
+        return failed(f"port {port} on {SERVE_LOOPBACK} answers, but not as mt serve")
+    if probe.marker is not None:
+        state["serve"] = "running"
+    else:
+        root = state_root()
+        try:
+            serve_launch(root)
+        except OSError as e:
+            return failed(f"cannot start mt serve: {e}")
+        deadline = time.monotonic() + SERVE_START_WAIT
+        while True:
+            probe = serve_probe(port)
+            if probe.marker is not None or time.monotonic() >= deadline:
+                break
+            time.sleep(0.1)
+        if probe.marker is None:
+            log = root / "serve.log"
+            wait = f"{SERVE_START_WAIT:g} s"
+            return failed(f"mt serve did not answer on {SERVE_LOOPBACK}:{port} within {wait}; see {log}")
+        state["serve"] = "started"
+    state["dashboard_urls"] = dashboard_urls(probe.marker, run)
+
+
+def current_dashboard_urls(run: Path) -> list[str]:
+    """`status`: the dashboard addresses of a server answering now; [] when none does (or serve.json is bad)."""
+    try:
+        cfg = serve_config()
+    except MtError as e:
+        warn(str(e))
+        return []
+    return dashboard_urls(serve_probe(cfg["port"]).marker, run)
 
 
 # ---------------------------------------------------------------- cli

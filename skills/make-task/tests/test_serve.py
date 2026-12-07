@@ -1,11 +1,16 @@
 """`mt serve`: serve.json, and the read-only HTTP server over the state root, run in a thread on 127.0.0.1 with a
-free port (port 0) and stopped before each test ends."""
+free port (port 0) and stopped before each test ends; `mt init`'s autostart (serve_launch monkeypatched, never a
+real process) and the dashboard addresses of init and `status`."""
 
 from __future__ import annotations
 
 import http.client
+import http.server
 import json
 import socket
+import subprocess
+import sys
+import threading
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -13,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import MT
+from conftest import MT, MT_PATH, init
 
 RUN = "repo-task-20261208-0100"
 
@@ -302,3 +307,180 @@ def test_cmd_serve_refuses_a_bad_config(mt, isolate):
     write_config(isolate, {"listen": ["0.0.0.0"]})
     r = mt("serve")
     assert r.code == 1 and "0.0.0.0" in r.err
+
+
+# ---------------------------------------------------------------- autostart from `mt init`, `status`
+
+
+@pytest.fixture
+def no_launch(monkeypatch) -> list[Path]:
+    """Record serve_launch calls instead of starting anything."""
+    calls: list[Path] = []
+    monkeypatch.setattr(MT, "serve_launch", calls.append)
+    return calls
+
+
+@pytest.fixture
+def server(isolate) -> Iterator[Any]:
+    """An mt serve over the test's state root on a free port, configured to also listen on an address it cannot
+    bind (192.0.2.1); serve.json names its port."""
+    isolate.state_home.mkdir(parents=True, exist_ok=True)
+    srv = MT.MtServe(isolate.state_home, ["192.0.2.1"], 0, retry=60.0, log=lambda text: None)
+    srv.start()
+    write_config(isolate, {"listen": ["192.0.2.1"], "port": srv.port})
+    try:
+        yield srv
+    finally:
+        srv.stop()
+
+
+def urls(port: int, run: Path) -> list[str]:
+    return [f"http://127.0.0.1:{port}/{run.name}/dashboard.html"]
+
+
+def test_autostart_off_by_env(mt, git_repo, isolate, no_launch, run_state):
+    info = init(mt, git_repo)
+    assert info["serve"] == "off" and info["dashboard_urls"] == []
+    assert no_launch == [] and not (isolate.state_home / "serve.log").exists()
+    st = run_state(Path(info["state_dir"]))
+    assert st["serve"] == "off" and st["dashboard_urls"] == []
+
+
+def test_autostart_off_by_config(mt, git_repo, isolate, no_launch, monkeypatch):
+    monkeypatch.delenv("MT_SERVE_AUTOSTART")
+    write_config(isolate, {"autostart": False})
+    info = init(mt, git_repo)
+    assert info["serve"] == "off" and info["dashboard_urls"] == [] and no_launch == []
+
+
+def test_autostart_finds_a_running_server(mt, git_repo, isolate, no_launch, server, monkeypatch, run_state):
+    monkeypatch.delenv("MT_SERVE_AUTOSTART")
+    info = init(mt, git_repo)
+    run = Path(info["state_dir"])
+    assert info["serve"] == "running"
+    assert info["dashboard_urls"] == urls(server.port, run), "only the bound address, not 192.0.2.1"
+    assert no_launch == []
+    assert run_state(run)["dashboard_urls"] == info["dashboard_urls"]
+    assert request(server.port, f"/{run.name}/dashboard.html").status == 200
+
+
+class Hello(http.server.BaseHTTPRequestHandler):
+    """A server on the port that is not mt serve."""
+
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"hi")
+
+    def log_message(self, format: str, *args: Any) -> None:
+        pass
+
+
+def test_autostart_refuses_a_port_taken_by_another_server(mt, git_repo, isolate, no_launch, monkeypatch):
+    monkeypatch.delenv("MT_SERVE_AUTOSTART")
+    other = http.server.HTTPServer(("127.0.0.1", 0), Hello)
+    threading.Thread(target=other.serve_forever, args=(0.05,), daemon=True).start()
+    try:
+        write_config(isolate, {"port": other.server_address[1]})
+        info = init(mt, git_repo)
+    finally:
+        other.shutdown()
+        other.server_close()
+    assert info["serve"] == "failed" and info["dashboard_urls"] == []
+    assert any("not as mt serve" in w for w in info["warnings"]), info["warnings"]
+    assert no_launch == []
+
+
+def test_autostart_starts_the_server(mt, git_repo, isolate, monkeypatch):
+    monkeypatch.delenv("MT_SERVE_AUTOSTART")
+    port = free_port()
+    write_config(isolate, {"port": port})
+    started: list[tuple[Path, Any]] = []
+
+    def launch(root: Path) -> None:
+        cfg = MT.serve_config()
+        srv = MT.MtServe(root, cfg["listen"], cfg["port"], log=lambda text: None)
+        srv.start()
+        started.append((root, srv))
+
+    monkeypatch.setattr(MT, "serve_launch", launch)
+    try:
+        info = init(mt, git_repo)
+    finally:
+        for _, srv in started:
+            srv.stop()
+    assert [root for root, _ in started] == [MT.state_root()]
+    assert info["serve"] == "started"
+    assert info["dashboard_urls"] == urls(port, Path(info["state_dir"]))
+
+
+def test_autostart_fails_when_the_started_server_never_answers(mt, git_repo, isolate, no_launch, monkeypatch):
+    monkeypatch.delenv("MT_SERVE_AUTOSTART")
+    monkeypatch.setattr(MT, "SERVE_START_WAIT", 0.3)
+    write_config(isolate, {"port": free_port()})
+    info = init(mt, git_repo)
+    assert len(no_launch) == 1
+    assert info["serve"] == "failed" and info["dashboard_urls"] == []
+    assert any("did not answer" in w and "serve.log" in w for w in info["warnings"]), info["warnings"]
+
+
+def test_autostart_failures_only_warn(mt, git_repo, isolate, monkeypatch):
+    monkeypatch.delenv("MT_SERVE_AUTOSTART")
+    write_config(isolate, {"port": free_port()})
+
+    def broken(root: Path) -> None:
+        raise OSError("no such interpreter")
+
+    monkeypatch.setattr(MT, "serve_launch", broken)
+    info = init(mt, git_repo)
+    assert info["serve"] == "failed"
+    assert any("cannot start mt serve: no such interpreter" in w for w in info["warnings"])
+
+    write_config(isolate, {"listen": ["0.0.0.0"]})
+    info = init(mt, git_repo, title="second")
+    assert info["serve"] == "failed" and any("0.0.0.0" in w for w in info["warnings"])
+
+
+def test_serve_launch_runs_mt_serve_detached(isolate, monkeypatch):
+    seen: dict[str, Any] = {}
+
+    def popen(argv: list[str], **kw: Any) -> None:
+        seen.update(argv=argv, **kw)
+
+    monkeypatch.setattr(MT.subprocess, "Popen", popen)
+    root = isolate.state_home
+    root.mkdir(parents=True)
+    (root / "serve.log").write_text("an old run's log\n")
+    MT.serve_launch(root)
+    assert seen["argv"] == [sys.executable, str(MT_PATH.resolve()), "serve"]
+    assert seen["cwd"] == root and seen["start_new_session"] is True
+    assert seen["stdin"] == subprocess.DEVNULL
+    assert seen["stdout"] is seen["stderr"] and seen["stdout"].name == str(root / "serve.log")
+    assert (root / "serve.log").read_text() == "", "the log starts empty at each launch"
+
+
+def test_status_prints_the_dashboard_urls_of_a_live_server(mt, git_repo, isolate, server):
+    run = Path(init(mt, git_repo)["state_dir"])
+    assert mt("status").json()["dashboard_urls"] == urls(server.port, run)
+
+
+def test_status_prints_no_urls_without_a_server(mt, git_repo, isolate):
+    init(mt, git_repo)
+    write_config(isolate, {"port": free_port()})
+    r = mt("status")
+    assert r.code == 0 and r.json()["dashboard_urls"] == []
+    write_config(isolate, "{broken")
+    r = mt("status")
+    assert r.code == 0 and r.json()["dashboard_urls"] == [] and "serve.json" in r.err
+
+
+def test_dashboard_urls_loopback_first_and_only_for_runs_in_the_root(isolate, tmp_path):
+    marker = {"mt_serve": 1, "pid": 1, "listen": ["10.0.0.2", "127.0.0.1"], "port": 8733}
+    run = isolate.state_home / "r1"
+    assert MT.dashboard_urls(marker, run) == [
+        "http://127.0.0.1:8733/r1/dashboard.html",
+        "http://10.0.0.2:8733/r1/dashboard.html",
+    ]
+    assert MT.dashboard_urls(marker, tmp_path / "elsewhere" / "r1") == []
+    assert MT.dashboard_urls(None, run) == []

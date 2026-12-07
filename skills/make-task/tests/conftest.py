@@ -1,7 +1,8 @@
 """Shared fixtures for the mt tests.
 
-Tests run inside agterm (exec subagents included), so one autouse fixture cuts
-every link to the live terminal and to the user's state: no AGTERM_* variables,
+Tests run inside agterm or Rex (exec subagents included), so one autouse fixture cuts
+every link to the live terminal and to the user's state: no AGTERM_*, REX_* or
+TERM_PROGRAM variables, MT_SERVE_AUTOSTART=0 (init starts no server),
 state and profiles (MT_CONFIG_HOME) under tmp_path, the profile templates
 (MT.PROFILE_TEMPLATES) under tmp_path, the profile every `mt init` runs
 (isolate.profile_dir, outside MT_CONFIG_HOME) under tmp_path, a fixture
@@ -98,10 +99,12 @@ class Env:
 
 @pytest.fixture(autouse=True)
 def isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Env:
-    prefixes = ("AGTERM_", "GIT_", "MT_", "FAKE_AGTERMCTL_")
+    prefixes = ("AGTERM_", "GIT_", "MT_", "FAKE_AGTERMCTL_", "REX_")
     for key in list(os.environ):
-        if key.startswith(prefixes) or key in ("XDG_STATE_HOME", "XDG_CONFIG_HOME"):
+        if key.startswith(prefixes) or key in ("XDG_STATE_HOME", "XDG_CONFIG_HOME", "TERM_PROGRAM"):
             monkeypatch.delenv(key, raising=False)
+    # `mt init` never starts a real `mt serve`; a test of the autostart deletes this itself
+    monkeypatch.setenv("MT_SERVE_AUTOSTART", "0")
 
     state_home = tmp_path / "state"
     monkeypatch.setenv("MT_STATE_HOME", str(state_home))

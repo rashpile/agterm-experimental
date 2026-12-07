@@ -199,16 +199,16 @@
 - Modify: `skills/make-task/tests/conftest.py`
 - Modify: `skills/make-task/tests/test_serve.py`
 
-- [ ] conftest: `MT_SERVE_AUTOSTART=0` после очистки `MT_*`; убрать `TERM_PROGRAM` и `REX_*`
-- [ ] `ensure_server(state)` в `mt init`: проба маркера, отсоединённый запуск, ожидание, ключи `serve` и
+- [x] conftest: `MT_SERVE_AUTOSTART=0` после очистки `MT_*`; убрать `TERM_PROGRAM` и `REX_*`
+- [x] `ensure_server(state)` в `mt init`: проба маркера, отсоединённый запуск, ожидание, ключи `serve` и
       `dashboard_urls` в state и в выводе init; ошибки — `warnings`
-- [ ] `status` печатает `dashboard_urls`
-- [ ] тесты: `MT_SERVE_AUTOSTART=0` → `off`, пустые адреса, ничего не запущено; `autostart: false` в
+- [x] `status` печатает `dashboard_urls`
+- [x] тесты: `MT_SERVE_AUTOSTART=0` → `off`, пустые адреса, ничего не запущено; `autostart: false` в
       конфиге → `off`; уже работающий сервер (тестовый на свободном порту в `serve.json`) → `running` и
       адреса из его маркера (непривязанного адреса нет); занятый чужим порт → `failed` + предупреждение;
       запуск подменённой командой (monkeypatch точки запуска) → `started`
-- [ ] тесты `status`: сервер отвечает → `dashboard_urls`; не отвечает → пусто
-- [ ] run tests - must pass before task 4
+- [x] тесты `status`: сервер отвечает → `dashboard_urls`; не отвечает → пусто
+- [x] run tests - must pass before task 4
 
 ### Task 4: Браузерный режим `dashboard.html`
 
