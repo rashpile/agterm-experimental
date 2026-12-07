@@ -61,8 +61,13 @@ Environment:
     MT_REVIEW_POLL    seconds between `review wait` polls (default 2)
     MT_PROFILE_LOCK_WAIT
                       seconds a profile command waits for another one changing the same profile (default 60)
+    MT_SERVE_AUTOSTART
+                      0: init neither probes nor starts `mt serve` (serve: off); the tests set it
     AGTERM_ENABLED, AGTERM_SESSION_ID, AGTERM_PANE_ID
                       agterm is used only when the first two are set; nothing calls agtermctl otherwise
+    TERM_PROGRAM, REX_BLOCK
+                      Rex: init opens the watch block only when TERM_PROGRAM is rex, REX_BLOCK is set,
+                      rex is on PATH and agterm is not used
 
 Init: `init --profile-dir DIR` runs `profile check` on DIR (without the update lookups) before
 anything is written and fails with its errors, creating no run; a `template: true` profile is
@@ -100,6 +105,53 @@ sets `blocked`. The session info line under the sidebar row shows the running ph
 always sends it (a skipped phase leaves it), `plan`, `refresh` and `review start` only when it
 changed from `info_line`, and `done` clears it. These are best-effort and only warn on
 failure.
+Without window.agterm (a plain browser) the page draws the file buttons, the plan link and
+"Open live review" as links to viewer-<tab>.html, Wrapup as a link (wrapup/<name> over
+http(s), a file:// path otherwise), leaves out Changes, Close, Expand and Agent, and over
+http(s) adds "All runs", a link to /.
+
+Run index: every save() of a run dir directly under the state root puts the run's summary
+(run_summary: id, title, repo, branch, phase, activity, now_kind, error, final_status,
+started, finished, tasks_done, tasks_total) into <root>/index.json and index.js
+(`window.mtIndex(<json>)`), under a non-blocking flock on <root>/index.lock (given up after
+INDEX_LOCK_WAIT s), writing only when the index changed. A missing or broken index.json is
+rebuilt from every <root>/*/state.json; entries whose state.json is gone are dropped. init
+copies assets/index.html, the page of all runs, to <root>/index.html. Any index failure
+only warns.
+
+Serve: `serve` serves the state root over HTTP, read only (GET and HEAD, else 405), one
+ThreadingHTTPServer per address, on 127.0.0.1 and the listen addresses of
+<config root>/serve.json ({"listen": [IPv4 ...], "port": 8733, "autostart": true}, every
+key optional; 0.0.0.0, IPv6 and non-IP values are config errors). 127.0.0.1 not bound →
+exit 1; another address not bound → a stderr line and a retry every 30 s. A Host header
+other than <bound address>:<port> or localhost:<port> gets 421. Routes (query string
+dropped): /.mt-serve, the marker {"mt_serve": 1, "pid", "listen": [bound addresses],
+"port"}; / → index.html; /<run>/wrapup/<rel> → a file in the directory of the page
+`artifact wrapup` registered; anything else a file under the root. A dot segment, `..`, a
+directory, a missing file or a real path outside its base is 404. Responses carry
+Cache-Control: no-store and X-Content-Type-Options: nosniff; only non-2xx/304 answers and
+bind events are logged. init (ensure_server) probes the marker on 127.0.0.1:<port> and,
+when nothing answers, starts `serve` detached with this interpreter, output to
+<root>/serve.log, and waits up to SERVE_START_WAIT s: it stores and prints `serve` (off
+under MT_SERVE_AUTOSTART=0 or `autostart: false`, running, started, failed) and
+`dashboard_urls` (http://<addr>:<port>/<run>/dashboard.html for each bound address,
+127.0.0.1 first; empty unless running or started). `status` prints `dashboard_urls` from a
+fresh probe. A port that answers without the marker is `failed`, with a warning.
+
+Watch: `watch` draws the run as text (watch_frame): title, repo · branch · worktree or in
+place, the dashboard addresses when the server answers (probed every WATCH_PROBE_EVERY s),
+the now line and total time, the phases with status and time, the exec task count and
+current task, each review round's verdict with the unresolved and deferred counts, and the
+progress log's last lines, each cut to the terminal width. It redraws every --interval s,
+only when the frame changed; Ctrl+C exits 0; an unreadable state.json is a line in the
+frame. `--once` prints one frame without escapes.
+
+Rex: outside agterm, when TERM_PROGRAM is rex, REX_BLOCK is set and rex is on PATH, init
+runs `rex split -b <REX_BLOCK> --focus=false --json --label make-task -- <this interpreter>
+<mt> --run <run> watch`, first closing the block the last init from the same REX_BLOCK
+opened (its id is in <root>/rex-watch-<REX_BLOCK>; never REX_BLOCK itself). The new id
+(the first of `block_ids`, else `block_id`, else a block:<hex> in the text) goes to that
+file and to state `rex_watch_block`. Failures are init warnings.
 
 Artifacts render to <run>/artifacts/<id>.html, again only when the source mtime
 changed (on `artifact`, `plan` and `refresh`): mt renders the markdown itself

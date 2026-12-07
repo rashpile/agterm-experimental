@@ -271,14 +271,14 @@
 - Modify: `skills/make-task/CLAUDE.md`
 - Modify: `skills/make-task/scripts/mt` (docstring)
 
-- [ ] SKILL.md Start step 2: ключи `serve`, `dashboard_urls`; сказать пользователю адрес дашборда; в Rex —
+- [x] SKILL.md Start step 2: ключи `serve`, `dashboard_urls`; сказать пользователю адрес дашборда; в Rex —
       панель `mt watch`; Completion step 6: адрес дашборда в финальном отчёте; раздел «Outside agterm»:
       `mt watch`, `mt serve`, `serve.json`
-- [ ] docstring `mt`: watch, serve, индекс, Rex, `MT_SERVE_AUTOSTART`
-- [ ] README: как смотреть прогон из браузера/Rex, `serve.json` с примером для WireGuard
-- [ ] CLAUDE.md скилла: `index.html` среди страниц, тесты не поднимают сервер и не трогают Rex
-- [ ] `test_skill_md.py` и остальные тесты проходят
-- [ ] run tests - must pass before task 8
+- [x] docstring `mt`: watch, serve, индекс, Rex, `MT_SERVE_AUTOSTART`
+- [x] README: как смотреть прогон из браузера/Rex, `serve.json` с примером для WireGuard
+- [x] CLAUDE.md скилла: `index.html` среди страниц, тесты не поднимают сервер и не трогают Rex
+- [x] `test_skill_md.py` и остальные тесты проходят
+- [x] run tests - must pass before task 8
 
 ### Task 8: Verify acceptance criteria
 

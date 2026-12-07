@@ -19,6 +19,12 @@ Tests often run inside agterm, so they must never reach the live terminal. An au
 first on `PATH` and redirects state to `tmp_path`. The fake logs its argv and returns canned replies per
 subcommand; it can also sleep or fail. A test that needs agterm sets the variables itself.
 
+The same goes for the server and Rex. The fixture sets `MT_SERVE_AUTOSTART=0` (so `mt init` never starts
+`mt serve`) and removes `TERM_PROGRAM` and every `REX_*` variable (so init never calls `rex`). A server test
+runs `MtServe` in a thread on `127.0.0.1` with a free port and stops it before it ends; a Rex test puts a fake
+`rex` on `PATH` and sets `TERM_PROGRAM=rex` and `REX_BLOCK` itself. No test starts a long-lived process or
+opens a real pane.
+
 The same fixture isolates profiles: `MT_CONFIG_HOME` points under `tmp_path` (`XDG_CONFIG_HOME` is dropped),
 `MT.PROFILE_TEMPLATES` too, and a stub `revmux` is on `PATH`. `mt init` requires `--profile-dir`: use conftest's
 `init()`/`init_args()`, which pass `isolate.profile_dir` (a stub profile outside `MT_CONFIG_HOME`), and the
@@ -37,7 +43,12 @@ and has its home paths scrubbed.
 
 - Pages: `assets/dashboard.html` (`mt init` copies it into the run dir), `assets/viewer.html` (`mt init`
   writes it as `viewer-<tab>.html`, one per tab, differing only in `<body data-tab>`; the dashboard's file
-  buttons open them) and `assets/doc.html` (the static page `render_artifact` fills for each artifact).
+  buttons open them), `assets/doc.html` (the static page `render_artifact` fills for each artifact) and
+  `assets/index.html` (the page of all runs; `mt init` copies it into the state root, it re-injects
+  `index.js`, `window.mtIndex(<json>)`, which `save()` writes).
+- `dashboard.html` runs in agterm and in a plain browser (`mt serve` or `file://`), told apart by
+  `window.agterm`. Without it, file buttons are links and the agterm-only buttons are left out; in agterm the
+  markup and behaviour stay as they were (`test_agterm.py` covers both).
 - A javascript page cannot `fetch()` a `file://` URL, so `mt` writes its data as scripts the pages re-inject
   every 1.5 s: `state.js` (`window.mtState(<json>)`) and `artifacts/<id>.js` (`window.mtArtifact("<id>", {...})`).
   `artifact_payload` is the one builder per artifact id and `write_artifact_data` the one writer (new

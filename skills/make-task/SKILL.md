@@ -50,7 +50,7 @@ still say where the skill lives. The script runs itself through `uv` (its sheban
   `review …`, `fail`, `done`) exiting non-zero → stop the run and report it. `set` refuses an empty
   value (a failed `$(…)`) for every key but `stash_ref` and `worktree_path`, so a failed substitution stops
   the run instead of clearing the key. `reviewed_sha` is written once: `set` refuses a second, different
-  value. Never continue without the journal. UI problems (dashboard, artifact pages, sidebar status) only print `mt: warning:` and exit 0.
+  value. Never continue without the journal. UI problems (dashboard, artifact pages, sidebar status, the run index, `mt serve`, the Rex block) only print `mt: warning:` and exit 0.
 - Run `mt review wait` with the Bash tool's `timeout: 600000`. It returns before 600 s.
 - `mt revmux aside` and `mt revmux put-back` (Finalize step 2, Completion step 3) take `--state-dir` and
   `--toplevel`, read no run state and print one `revmux_tree=<outcome>` line; their outcomes and exit codes
@@ -261,7 +261,7 @@ starts a new attempt; `end` on an `ended` key is a harmless no-op. Keys match `[
 2. `mt init --title "<short task title>" --profile-dir <profile_dir>`. Read its one JSON line and keep:
    `state_dir`, `main_checkout`, `toplevel` (the worktree replaces it in worktree mode, see the names
    above), `branch`, `default_branch`, `has_origin`, `linked_worktree`, `dirty_paths`, `agterm`,
-   the profile keys (the table above), `revdiff`, `warnings`. Init runs step 0's check again
+   `serve`, `dashboard_urls`, the profile keys (the table above), `revdiff`, `warnings`. Init runs step 0's check again
    (without the update lookups) and fails (exit 1) on a profile with errors or a template profile,
    creating no run: stop as the Errors row "profile check fails" says. Its `warnings` carry the check's
    warnings, each prefixed `profile <name>: ` (a review `requires` command missing on PATH among them),
@@ -269,6 +269,11 @@ starts a new attempt; `end` on an `ended` key is a harmless no-op. Keys match `[
    dashboard over the other pane, replacing an earlier run's dashboard left there; when that fails it
    reports `agterm: false` and the run goes on without it. Questions do not depend on agterm: every one
    is an `AskUserQuestion` in the terminal (Questions).
+   Init also makes sure `mt serve` answers (Outside agterm): `serve` is `running`, `started`, `off` or
+   `failed`, and `dashboard_urls` lists the browser addresses of this run's dashboard (empty unless
+   `running` or `started`). Non-empty → tell the user in one line, the `127.0.0.1` address first and the
+   others after it. Outside agterm, in Rex, init opens `mt watch` in a block beside the agent; say so in
+   the same line. A server or Rex problem is one of the `warnings` and never stops the run.
 3. **Review check.**
    - `review_entry` is null (the profile's `phases.review` is `skip`): the profile chose to run without
      review, so there is nothing to check and nothing to ask.
@@ -1132,7 +1137,8 @@ here is reported and does not block completion.
    `mt artifact wrapup <absolute path of the page>`. The dashboard's Wrapup button, disabled until then,
    opens that file as it is, with its directory as the working directory.
 6. Final report: final status, the branch and (worktree mode) `worktree_path`, which tree was reviewed
-   (`reviewed_sha`) and the final HEAD, the `info/exclude` edit if one was made, the archive copy of
+   (`reviewed_sha`) and the final HEAD, the dashboard addresses (`dashboard_urls` in `mt status`, when
+   non-empty), the `info/exclude` edit if one was made, the archive copy of
    step 2 (worktree mode), the stash outcome of
    step 3 (the spare `make-task <run_id>` entry when `entry=` named one), skipped archive housekeeping,
    the changes table below, the stats, the decisions report, and the outcome of step 5 (the page's path,
@@ -1197,9 +1203,22 @@ Both print `none` when there is nothing to put back.
 
 ## Outside agterm
 
-The flow is the same. `mt init` reports `agterm: false`: no dashboard and no sidebar status. Questions are
-the same `AskUserQuestion`s (Questions). Artifacts are still rendered under `<state_dir>/artifacts/` for
-opening by hand.
+The flow is the same. `mt init` reports `agterm: false`: no dashboard overlay and no sidebar status.
+Questions are the same `AskUserQuestion`s (Questions). Artifacts are still rendered under
+`<state_dir>/artifacts/` for opening by hand.
+
+Two other ways to watch a run, inside agterm or not; neither writes anything into the run:
+- **Browser.** `mt serve` is one read-only HTTP server per machine over the state root. `mt init` starts it
+  detached when nothing answers on its port (output in `<state root>/serve.log`) and prints the
+  dashboard addresses as `dashboard_urls`; `/` lists every run. It listens on `127.0.0.1` and on the IPv4
+  addresses in `<config root>/serve.json`, for example `{"listen": ["10.0.0.2"], "port": 8733}` (all keys
+  optional; `"autostart": false` turns the start off). An address that is not up yet (WireGuard off) is
+  retried every 30 s. In a browser the dashboard's file buttons open the viewer pages as links; Changes,
+  Close, Expand and Agent are agterm-only.
+- **Terminal.** `mt --run <state_dir> watch` draws the run as text in a terminal pane and redraws it when
+  it changes (Ctrl+C stops it); `mt --run <state_dir> watch --once` prints one frame. In Rex (outside
+  agterm) `mt init` opens it in a block beside the agent and closes the block an earlier run opened from
+  the same block.
 
 Outside agterm the run pointer is `current-default`, which two concurrent make-task runs share (accepted).
 Pass `--run <state_dir>` before the command on every `mt` call after init (`mt --run <state_dir> refresh`)
