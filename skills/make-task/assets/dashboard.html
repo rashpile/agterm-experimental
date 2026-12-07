@@ -15,6 +15,10 @@
   Changes opens revdiff. A button is enabled once its artifact has a page, Review also while a round is
   live (it then shows `● live`, and a compact block from the round's state summary sits under its row).
   Colors come only from the --agterm-* variables agterm injects (never declared here).
+  Without window.agterm (a browser, over `mt serve` or file://) the page is read-only: the file buttons,
+  the plan link and "Open live review" are links to viewer-<tab>.html, Wrapup links to its page
+  (wrapup/<name> over http(s), a file:// URL otherwise), Changes, Close, Expand and Agent are not drawn,
+  and over http(s) the header links "All runs" to `/`.
 -->
 <style>
   .page {
@@ -71,6 +75,7 @@
     font: inherit; font-size: 12.5px; color: var(--fg); background: var(--wash); cursor: pointer;
     border: 1px solid var(--faint); border-radius: 6px; padding: 2px 9px;
   }
+  a.file { text-decoration: none; display: inline-block; }
   .file:hover { border-color: var(--run); }
   .file:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
   .file .ago { color: var(--dim); font-size: 11.5px; margin-left: 6px; }
@@ -256,7 +261,7 @@
   // the latest activity, and the way into the viewer's Review tab
   function liveBox(r) {
     const s = obj(r.live), stages = s ? list(s.stages).map(String) : [], agents = s ? num(s.agents) : 0;
-    const open = `<div><a class="open" data-open="review"${tipAttr('review')}>Open live review</a></div>`;
+    const open = `<div>${openLink('review', 'Open live review')}</div>`;
     if (s && (s.truncated || s.format_ok === false)) {
       return `<div class="live-box"><div class="steps">Live detail unavailable · ${esc(r.milestone || 'reviewing')}</div>${open}</div>`;
     }
@@ -320,6 +325,20 @@
   const refused = {};
   const tipAttr = id => (refused[id] ? ` title="${esc(refused[id])}"` : '');
 
+  // without agterm (a browser) artifacts open as links: the viewer page beside this one, Wrapup's own page
+  // through mt serve's wrapup/ route over http(s), or its file:// URL
+  const inAgterm = () => !!window.agterm;
+  const overHttp = () => { const p = window.location && window.location.protocol; return p === 'http:' || p === 'https:'; };
+  const pathUrl = p => String(p).split('/').map(encodeURIComponent).join('/');
+  function fileHref(id, a) {
+    if (!PAGE.includes(id)) return `viewer-${encodeURIComponent(id)}.html`;
+    const html = String(a.html);
+    return overHttp() ? `wrapup/${encodeURIComponent(html.replace(/^.*\//, ''))}` : `file://${pathUrl(html)}`;
+  }
+  // a link in text into an artifact (text is already escaped)
+  const openLink = (id, text) => (inAgterm() ? `<a class="open" data-open="${id}"${tipAttr(id)}>${text}</a>`
+    : `<a class="open" href="${esc(fileHref(id, artifact(id)))}" target="_blank">${text}</a>`);
+
   function fileButton([id, label]) {
     const a = artifact(id), hint = a ? (a.hint || a.source || '') : '';
     if (!openable(id, a)) {
@@ -329,6 +348,9 @@
       : !a || !num(a.updated) ? ''  // Review before review.md has a page
       : state && state.finished ? `<span class="ago">${esc(stamp(a.updated))}</span>`
       : `<span class="ago" data-ago="${num(a.updated)}">${ago(a.updated)}</span>`;
+    if (!inAgterm()) {
+      return `<a class="file" href="${esc(fileHref(id, a))}" target="_blank" title="${esc(hint)}">${esc(label)}${when}</a>`;
+    }
     return `<button type="button" class="file" data-open="${esc(id)}" title="${esc(refused[id] || hint)}">` +
       `${esc(label)}${when}</button>`;
   }
@@ -347,7 +369,7 @@
       note = `${tasks.filter(t => t.status === 'done').length} of ${tasks.length} tasks`;
     } else if (p.id === 'plan' && artifact('plan')) {
       const plan = artifact('plan'), hint = esc(plan.hint || plan.source || 'plan');
-      note = openable('plan', plan) ? `<a class="open" data-open="plan"${tipAttr('plan')}>${hint}</a>` : hint;
+      note = openable('plan', plan) ? openLink('plan', hint) : hint;
     } else if (p.id === 'review' && !note) {
       const bits = [];
       if (s.stop_reason) bits.push(`stopped: ${esc(s.stop_reason)}`);
@@ -378,14 +400,19 @@
     // a run started before profiles has neither key; show nothing rather than an empty label
     const profileSpans = (s.profile_name ? `<span>profile <code>${esc(s.profile_name)}</code></span>` : '') +
       (s.autonomy ? `<span>autonomy <code>${esc(s.autonomy)}</code></span>` : '');
+    // a browser can carry out none of Close, Expand, Agent or Changes (revdiff runs in a terminal)
+    const agt = inAgterm();
+    const actions = agt ? `<span class="actions"><button type="button" class="close" data-close="1" title="Close the dashboard" aria-label="Close">X</button>${s.dashboard_pane ? expandButton() + agentButton() : ''}</span>` : '';
+    const allRuns = !agt && overHttp() ? '<span><a class="open" href="/">All runs</a></span>' : '';
+    const files = agt ? FILES : FILES.filter(([id]) => id !== 'changes');
 
     app.innerHTML = `
       <header>
-        <div class="top"><span class="actions"><button type="button" class="close" data-close="1" title="Close the dashboard" aria-label="Close">X</button>${s.dashboard_pane ? expandButton() + agentButton() : ''}</span>
+        <div class="top">${actions}
           <h1>${esc(s.title)}</h1></div>
         <div class="where"><span><code>${esc(s.repo)}</code></span><span>branch <code>${esc(s.branch || '—')}</code></span>
-          ${s.worktree ? '<span class="tree">worktree</span>' : '<span>in place</span>'}${profileSpans}</div>
-        <nav class="files">${FILES.map(fileButton).join('')}</nav>
+          ${s.worktree ? '<span class="tree">worktree</span>' : '<span>in place</span>'}${profileSpans}${allRuns}</div>
+        <nav class="files">${files.map(fileButton).join('')}</nav>
       </header>
       <div class="now ${esc(kind)}"><span>${icon}</span>
         <span class="text">${esc(text)}${final}</span><span class="clock" id="clock">${fmtDur(elapsed)}</span></div>

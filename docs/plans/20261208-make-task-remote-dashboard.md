@@ -216,14 +216,14 @@
 - Modify: `skills/make-task/assets/dashboard.html`
 - Modify: `skills/make-task/tests/test_agterm.py`
 
-- [ ] без `window.agterm`: файловые кнопки, ссылка плана и «Open live review» — `<a href="viewer-<id>.html">`, недоступные
+- [x] без `window.agterm`: файловые кнопки, ссылка плана и «Open live review» — `<a href="viewer-<id>.html">`, недоступные
       остаются disabled-кнопками; Wrapup — ссылка (`wrapup/<имя>` по http(s), `file://` путь иначе)
-- [ ] без `window.agterm`: не рисовать Changes, Close, Expand, Agent; по http(s) — ссылка «All runs» на `/`
-- [ ] в agterm разметка и поведение прежние (существующие тесты `test_agterm.py` проходят без правок)
-- [ ] тесты в `run_page` без `agterm` (harness: флаг без `window.agterm` и задаваемый `location.protocol`):
+- [x] без `window.agterm`: не рисовать Changes, Close, Expand, Agent; по http(s) — ссылка «All runs» на `/`
+- [x] в agterm разметка и поведение прежние (существующие тесты `test_agterm.py` проходят без правок)
+- [x] тесты в `run_page` без `agterm` (harness: флаг без `window.agterm` и задаваемый `location.protocol`):
       ссылки (включая «Open live review»), скрытые кнопки, Wrapup по http и по file, «All runs» только
       по http, экранирование href
-- [ ] run tests - must pass before task 5
+- [x] run tests - must pass before task 5
 
 ### Task 5: `mt watch`
 

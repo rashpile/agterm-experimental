@@ -657,6 +657,7 @@ NODE_HARNESS = r"""
 const fs = require('fs');
 const [script, input, clicks, reject, tree] = [fs.readFileSync(process.argv[2], 'utf8'), fs.readFileSync(process.argv[3], 'utf8'),
                                                JSON.parse(process.argv[4] || '[]'), process.argv[5] || '', JSON.parse(process.argv[6] || '{}')];
+const opts = JSON.parse(process.argv[7] || '{}');
 const app = { innerHTML: '', listeners: {}, addEventListener(t, f) { this.listeners[t] = f; } };
 const requests = [], appended = [], targets = [];
 let trees = 0;
@@ -664,9 +665,11 @@ globalThis.window = globalThis;
 // with a reject message every request fails as agterm refuses one (e.g. `overlay already open`).
 // `tree` (the session poll for the Agent and Expand buttons, sent with every state) is counted apart and
 // answered with `tree`. The clicks run once that reply is handled.
-globalThis.agterm = { request(cmd, opts) {
+// opts.agterm false: a browser, no window.agterm; opts.protocol: the page's location.protocol (file: by default)
+if (opts.agterm !== false) globalThis.agterm = { request(cmd, opts) {
   if (cmd === 'tree') trees++; else requests.push([cmd, opts]);
   return reject ? Promise.reject(new Error(reject)) : Promise.resolve(cmd === 'tree' ? tree : {}); } };
+globalThis.location = { protocol: opts.protocol || 'file:' };
 globalThis.document = {
   title: '', head: { appendChild(el) { appended.push(el.src); } },
   getElementById: id => (id === 'app' ? app : null), createElement: () => ({ remove() {} }), querySelectorAll: () => [],
@@ -688,7 +691,13 @@ setImmediate(() => {
 
 
 def run_page(
-    tmp_path: Path, state_js: str, clicks: list[Any] | None = None, reject: str = "", tree: Any = None
+    tmp_path: Path,
+    state_js: str,
+    clicks: list[Any] | None = None,
+    reject: str = "",
+    tree: Any = None,
+    agterm: bool = True,
+    protocol: str = "file:",
 ) -> dict[str, Any]:
     node = shutil.which("node")
     if node is None:
@@ -698,7 +707,10 @@ def run_page(
     script.write_text(page_script())
     inp.write_text(state_js)
     r = subprocess.run(
-        [node, str(harness), str(script), str(inp), json.dumps(clicks or []), reject, json.dumps(tree or {})],
+        [
+            node, str(harness), str(script), str(inp), json.dumps(clicks or []), reject, json.dumps(tree or {}),
+            json.dumps({"agterm": agterm, "protocol": protocol}),
+        ],  # fmt: skip
         capture_output=True,
         text=True,
         check=False,
@@ -1271,3 +1283,69 @@ def test_page_renders_real_mt_state(mt, git_repo, isolate, tmp_path):
     assert "autonomy <code>default</code>" in where
     assert "x &lt;y&gt;" in html and "Reading" in html
     assert 'class="phase skipped"' in html
+
+
+# ---------------------------------------------------------------- the page in a browser (no window.agterm)
+
+
+def browser(tmp_path: Path, s: dict[str, Any], protocol: str = "http:", **kw: Any) -> dict[str, Any]:
+    return run_page(tmp_path, js(s), agterm=False, protocol=protocol, **kw)
+
+
+def test_browser_file_buttons_are_links_to_the_viewer(tmp_path):
+    s = with_pages(base_state(dashboard_pane="right"), "design", "plan", "stats")
+    clicks = [["[data-open]", {"open": "plan"}], ["[data-close]", {}], ["[data-agent]", {}], ["[data-expand]", {}]]
+    out = browser(tmp_path, s, clicks=clicks)
+    html = out["html"]
+    for tab, label in [("design", "Design"), ("plan", "Plan"), ("stats", "Stats")]:
+        assert re.search(rf'<a class="file" href="viewer-{tab}.html" target="_blank" title="{tab}.md">{label}<', html)
+    assert re.search(r'<button type="button" class="file" disabled title="not yet">Progress log</button>', html)
+    assert "data-open=" not in html
+    assert ">Changes<" not in html, "revdiff runs in a terminal"
+    for gone in ("data-close", "data-expand", "data-agent", 'class="actions"'):
+        assert gone not in html, gone
+    assert '<a class="open" href="viewer-plan.html" target="_blank">plan.md</a>' in html, "the plan phase's link"
+    assert out["requests"] == [] and out["trees"] == 0, "nothing is sent and agterm is never polled"
+
+
+def test_browser_all_runs_link_only_over_http(tmp_path):
+    for protocol in ("http:", "https:"):
+        where = where_line(browser(tmp_path, base_state(), protocol)["html"])
+        assert '<span><a class="open" href="/">All runs</a></span>' in where
+    assert "All runs" not in browser(tmp_path, base_state(), "file:")["html"]
+    assert "All runs" not in run_page(tmp_path, js(base_state()), protocol="http:")["html"], "not in agterm"
+
+
+WRAPUP_PAGE = '/tasks/p "q"/<x>&y #1/index page.html'
+
+
+def wrapup_state() -> dict[str, Any]:
+    s = base_state()
+    s["artifacts"].append(
+        {"id": "wrapup", "hint": '~/tasks/"x"', "html": WRAPUP_PAGE, "source": WRAPUP_PAGE, "command": None, "updated": 1300}
+    )  # fmt: skip
+    return s
+
+
+def wrapup_link(html: str) -> tuple[str, str]:
+    m = re.search(r'<a class="file" href="([^"]*)" target="_blank" title="([^"]*)">Wrapup<', html)
+    assert m, html
+    return m.group(1), m.group(2)
+
+
+def test_browser_wrapup_link_over_http_and_file(tmp_path):
+    href, title = wrapup_link(browser(tmp_path, wrapup_state(), "http:")["html"])
+    assert href == "wrapup/index%20page.html", "mt serve's wrapup/ route, by the page's file name"
+    assert title == "~/tasks/&quot;x&quot;"
+    href, _ = wrapup_link(browser(tmp_path, wrapup_state(), "file:")["html"])
+    assert href == "file:///tasks/p%20%22q%22/%3Cx%3E%26y%20%231/index%20page.html", "each segment encoded"
+
+
+def test_browser_open_live_review_is_a_link(tmp_path):
+    s = review_state(running_round(1))
+    out = browser(tmp_path, s, clicks=[["[data-open]", {"open": "review"}]])
+    html = out["html"]
+    assert '<a class="open" href="viewer-review.html" target="_blank">Open live review</a>' in html
+    button = r'<a class="file" href="viewer-review.html" target="_blank" title="[^"]*">Review<span class="live">live</span></a>'
+    assert re.search(button, html)
+    assert out["requests"] == []
