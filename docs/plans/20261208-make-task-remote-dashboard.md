@@ -132,7 +132,9 @@
   <путь к mt> --run <run> watch` (тот же интерпретатор, что у сервера: uv может быть на PATH только
   из `.zshrc`; таймаут ~10 с); id нового блока — поле `block_id` из JSON; запасной разбор —
   `block:[0-9a-f-]+`, кроме значения, равного `REX_BLOCK`; id не найден → предупреждение, файл не
-  пишется. id → в этот файл и в `state.rex_watch_block`. Ошибки — в `warnings`. Перед написанием
+  пишется (реальный `rex split --json` отдаёт `anchor_id` и список `block_ids`, а не `block_id`: id берётся
+  первым из `block_ids`, затем `block_id`, затем из текста). id → в этот файл и в `state.rex_watch_block`.
+  Ошибки — в `warnings`. Перед написанием
   фейка исполнитель один раз снимает реальный вывод `rex split --focus=false --json -- true` и
   повторяет его форму в фейке.
 
@@ -249,15 +251,17 @@
 - Modify: `skills/make-task/scripts/mt`
 - Modify: `skills/make-task/tests/test_watch.py`
 
-- [ ] `open_rex_watch(run, state)` в `mt init` по Technical Details (только вне agterm), ключ
+- [x] `open_rex_watch(run, state)` в `mt init` по Technical Details (только вне agterm), ключ
       `rex_watch_block` в state, файл `rex-watch-<block>` в корне
-- [ ] снять реальный вывод `rex split --focus=false --json -- true` и повторить его форму в фейке
-- [ ] тесты с фейковым `rex` на PATH (пишет argv в лог, отвечает JSON): аргументы `split` (с
+- [x] снять реальный вывод `rex split --focus=false --json -- true` и повторить его форму в фейке
+      (⚠️ поля `block_id` нет: реальный вывод — `{"anchor_id", "block_ids": [...], "split_ids", "revision"}`;
+      id нового блока берётся из `block_ids`, `block_id` и разбор текста — запасные)
+- [x] тесты с фейковым `rex` на PATH (пишет argv в лог, отвечает JSON): аргументы `split` (с
       `sys.executable` и путём к `mt`), закрытие прошлого блока из того же `REX_BLOCK`, другой `REX_BLOCK`
       не трогается, JSON, где первым стоит id якоря, — записан `block_id` нового блока, id якоря не
       записывается и не закрывается, ошибка `rex` → предупреждение и init успешен, вне Rex и в agterm
       `rex` не вызывается
-- [ ] run tests - must pass before task 7
+- [x] run tests - must pass before task 7
 
 ### Task 7: Документация скилла
 

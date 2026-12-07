@@ -984,6 +984,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         "created_split": False,
         "agterm_session": None,
         "dashboard_pane": None,
+        "rex_watch_block": None,
         "state_dir": str(run),
         **profile,
         "revdiff": shutil.which("revdiff") is not None,
@@ -1044,6 +1045,8 @@ def cmd_init(args: argparse.Namespace) -> int:
             add_event(state, "No dashboard: agterm is not available")
         save(run, state)
     ensure_server(run, state)
+    if agterm_session() is None:
+        open_rex_watch(run, state)
     save(run, state)
 
     out_keys = (
@@ -5494,6 +5497,92 @@ def cmd_watch(args: argparse.Namespace) -> int:
             time.sleep(args.interval)
     except KeyboardInterrupt:
         return 0
+
+
+# ---------------------------------------------------------------- rex
+
+# seconds one `rex` call may take
+REX_TIMEOUT = 10.0
+# a Rex block id as `rex split --json` prints it and `rex block close` takes it
+REX_BLOCK_ID = re.compile(r"block:[0-9a-f]+(?:-[0-9a-f]+)*")
+
+
+def rex_block() -> str | None:
+    """This shell's Rex block id, or None outside Rex (TERM_PROGRAM is not rex, REX_BLOCK unset or rex not on PATH)."""
+    block = os.environ.get("REX_BLOCK")
+    if os.environ.get("TERM_PROGRAM") != "rex" or not block or shutil.which("rex") is None:
+        return None
+    return block
+
+
+def rex(*args: str) -> AgCall:
+    """Run `rex ARGS` (timeout REX_TIMEOUT); the outcome in AgCall's shape."""
+    exe = shutil.which("rex")
+    if exe is None:
+        return AgCall(None, "", "rex is not on PATH")
+    try:
+        r = subprocess.run([exe, *args], capture_output=True, text=True, timeout=REX_TIMEOUT, check=False)
+    except subprocess.TimeoutExpired:
+        return AgCall(None, "", "", timed_out=True)
+    except OSError as e:
+        return AgCall(None, "", str(e))
+    return AgCall(r.returncode, r.stdout, r.stderr)
+
+
+def rex_new_block(out: str, anchor: str) -> str | None:
+    """The new block's id in `rex split --json` output: the first of `block_ids` (or a `block_id` string), else
+    the first `block:<hex>` in the text; never the anchor's id. None when there is none."""
+    candidates: list[Any] = []
+    try:
+        data = json.loads(out)
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        if isinstance(data.get("block_ids"), list):
+            candidates += data["block_ids"]
+        candidates.append(data.get("block_id"))
+    candidates += REX_BLOCK_ID.findall(out)
+    return next((c for c in candidates if isinstance(c, str) and REX_BLOCK_ID.fullmatch(c) and c != anchor), None)
+
+
+def rex_watch_file(block: str) -> Path:
+    """<state root>/rex-watch-<block>: the id of the `mt watch` block the last init in `block` opened."""
+    return state_root() / ("rex-watch-" + re.sub(r"[^A-Za-z0-9_-]", "-", block))
+
+
+def open_rex_watch(run: Path, state: dict[str, Any]) -> None:
+    """In Rex (outside agterm): open `mt --run <run> watch` in a block beside this one.
+
+    The watch block an earlier init opened from this same block is closed first (an error there is ignored; this
+    block itself is never closed). The new block's id goes to state["rex_watch_block"] and the rex-watch file.
+    Every problem goes to state["warnings"]; nothing here fails init."""
+    anchor = rex_block()
+    if anchor is None:
+        return
+    path = rex_watch_file(anchor)
+    try:
+        old = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        old = ""
+    if REX_BLOCK_ID.fullmatch(old) and old != anchor:
+        rex("block", "close", old)
+    r = rex(
+        "split", "-b", anchor, "--focus=false", "--json", "--label", "make-task",
+        "--", sys.executable, str(Path(__file__).resolve()), "--run", str(run), "watch",
+    )  # fmt: skip
+    if not r.ok:
+        state["warnings"].append(f"rex: split failed: {r.why()}; no mt watch block")
+        return
+    block = rex_new_block(r.out, anchor)
+    if block is None:
+        state["warnings"].append(f"rex: no new block id in the rex split output {r.out.strip()[:200]!r}")
+        return
+    state["rex_watch_block"] = block
+    add_event(state, f"Opened mt watch in Rex block {block}")
+    try:
+        atomic_write(path, block + "\n")
+    except OSError as e:
+        state["warnings"].append(f"rex: cannot write {path}: {e}; the next run will not replace this watch block")
 
 
 # ---------------------------------------------------------------- cli
