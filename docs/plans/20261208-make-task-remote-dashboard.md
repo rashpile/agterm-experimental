@@ -282,10 +282,10 @@
 
 ### Task 8: Verify acceptance criteria
 
-- [ ] verify all requirements from Overview are implemented (оба куска, ссылка в выводе)
-- [ ] verify edge cases: WireGuard-адрес не привязывается, старый прогон, нет `rex`, нет `node`
-- [ ] run full test suite: `uv run --with pytest --with markdown-it-py --with mdit-py-plugins --with pyyaml pytest skills/make-task/tests -q`
-- [ ] ручная проверка: `mt serve` на свободном порту с временным `MT_STATE_HOME`, `curl` маркера и страницы;
+- [x] verify all requirements from Overview are implemented (оба куска, ссылка в выводе)
+- [x] verify edge cases: WireGuard-адрес не привязывается, старый прогон, нет `rex`, нет `node`
+- [x] run full test suite: `uv run --with pytest --with markdown-it-py --with mdit-py-plugins --with pyyaml pytest skills/make-task/tests -q`
+- [x] ручная проверка: `mt serve` на свободном порту с временным `MT_STATE_HOME`, `curl` маркера и страницы;
       `mt watch --once` на реальном прогоне
 
 ### Task 9: [Final] Update documentation
