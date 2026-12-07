@@ -176,21 +176,21 @@
 
 - Create: `skills/make-task/tests/test_serve.py`
 
-- [ ] `serve_config()`: чтение `<config root>/serve.json`, значения по умолчанию, проверка адресов
+- [x] `serve_config()`: чтение `<config root>/serve.json`, значения по умолчанию, проверка адресов
       (только IPv4) и порта, `127.0.0.1` всегда первым
-- [ ] обработчик (`BaseHTTPRequestHandler`): проверка `Host` (421), маршруты `/.mt-serve` (с привязанными
+- [x] обработчик (`BaseHTTPRequestHandler`): проверка `Host` (421), маршруты `/.mt-serve` (с привязанными
       адресами), `/`, `/<run>/wrapup/<rel>`, статика под корнем; строка запроса отбрасывается; отказы
       404/405, контроль `realpath`, заголовки из Technical Details; лог только не-2xx
-- [ ] `cmd_serve`: по `ThreadingHTTPServer` (daemon_threads) на адрес в потоках, `127.0.0.1` не
+- [x] `cmd_serve`: по `ThreadingHTTPServer` (daemon_threads) на адрес в потоках, `127.0.0.1` не
       привязался → exit 1, другие — stderr и повтор раз в 30 с; Ctrl+C → 0; парсер `serve` и usage
-- [ ] тесты (сервер в потоке на `127.0.0.1:<свободный порт>`): 200 для `dashboard.html`/`state.js`/
+- [x] тесты (сервер в потоке на `127.0.0.1:<свободный порт>`): 200 для `dashboard.html`/`state.js`/
       `state.js?123`/`index.html` по `/`, HEAD без тела, `Content-Type` `.js`/`.html` и `nosniff`, маркер;
       404 для `..`, `%2e%2e`, dot-сегмента, каталога, отсутствующего файла, симлинка наружу; 405 для POST;
       421 для `Host: evil.example:<port>`, 200 для `localhost:<port>`; wrapup из каталога страницы и 404
       для выхода из него; `Cache-Control`
-- [ ] тесты привязки: недоступный адрес (`192.0.2.1`) не валит сервер, маркер без него; `serve_config`:
+- [x] тесты привязки: недоступный адрес (`192.0.2.1`) не валит сервер, маркер без него; `serve_config`:
       без файла, со списком, `0.0.0.0` → ошибка, IPv6 → ошибка, битый JSON → ошибка
-- [ ] run tests - must pass before task 3
+- [x] run tests - must pass before task 3
 
 ### Task 3: Автозапуск сервера из `mt init` и адреса дашборда
 

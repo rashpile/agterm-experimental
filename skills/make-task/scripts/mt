@@ -39,6 +39,7 @@ Usage:
     mt [--run DIR] revmux put-back --state-dir DIR --toplevel DIR
     mt [--run DIR] revmux exclude --toplevel DIR
     mt [--run DIR] revmux archive --task T --from DIR --to DIR
+    mt serve
     mt profile resolve|check|status|install-default [--profile NAME | --dir DIR]
     mt profile import ID --source S [--replace] [--profile NAME | --dir DIR]
     mt profile outdated [--network] [--profile NAME | --dir DIR]
@@ -259,17 +260,24 @@ import contextlib
 import fcntl
 import functools
 import hashlib
+import http
+import http.server
+import ipaddress
 import json
+import mimetypes
 import os
 import re
 import shlex
 import shutil
+import socketserver
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
-from collections.abc import Iterable, Iterator
+import urllib.parse
+from collections.abc import Callable, Iterable, Iterator
 from datetime import datetime
 from html import escape as html_escape
 from html import unescape as html_unescape
@@ -4863,6 +4871,336 @@ def cmd_profile_raise_schema(args: argparse.Namespace) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- serve
+
+SERVE_PORT = 8733
+SERVE_LOOPBACK = "127.0.0.1"
+# seconds between attempts to listen on a configured address that is not up yet (WireGuard off)
+SERVE_RETRY = 30.0
+# seconds a server thread waits between checks for stop()
+SERVE_POLL = 0.1
+# seconds an idle client connection keeps its handler thread
+SERVE_TIMEOUT = 30.0
+SERVE_TYPES = {
+    ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
+    ".json": "application/json",
+    ".html": "text/html; charset=utf-8",
+    ".htm": "text/html; charset=utf-8",
+}
+
+
+def serve_config() -> dict[str, Any]:
+    """<config root>/serve.json: {"listen": [IPv4 ...], "port": N, "autostart": bool}, every key optional.
+    listen always starts with 127.0.0.1 (added when the file leaves it out); 0.0.0.0, IPv6 and anything that is
+    not an IPv4 address are refused. An MtError names the file for any bad value."""
+    path = config_root() / "serve.json"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        data: Any = {}
+    except (OSError, UnicodeDecodeError) as e:
+        raise MtError(f"cannot read {path}: {e}") from e
+    else:
+        try:
+            data = json.loads(text)
+        except ValueError as e:
+            raise MtError(f"{path}: not valid JSON: {e}") from e
+    if not isinstance(data, dict):
+        raise MtError(f"{path}: must be a JSON object with listen, port and autostart (all optional)")
+    unknown = sorted(set(data) - {"listen", "port", "autostart"})
+    if unknown:
+        raise MtError(f"{path}: unknown key(s) {', '.join(unknown)}; known: listen, port, autostart")
+    raw = data.get("listen", [])
+    if not isinstance(raw, list):
+        raise MtError(f'{path}: listen must be a list of IPv4 addresses, e.g. ["10.0.0.2"]')
+    listen = [SERVE_LOOPBACK]
+    for item in raw:
+        try:
+            addr = ipaddress.IPv4Address(item) if isinstance(item, str) else None
+        except ValueError:
+            addr = None
+        if addr is None or addr.is_unspecified:
+            raise MtError(
+                f"{path}: listen: {item!r} is not allowed; give each address to listen on as an IPv4 address "
+                "(not 0.0.0.0, not IPv6, not a host name)"
+            )
+        if str(addr) not in listen:
+            listen.append(str(addr))
+    port = data.get("port", SERVE_PORT)
+    if isinstance(port, bool) or not isinstance(port, int) or not 0 < port < 65536:
+        raise MtError(f"{path}: port must be a whole number from 1 to 65535, got {port!r}")
+    autostart = data.get("autostart", True)
+    if not isinstance(autostart, bool):
+        raise MtError(f"{path}: autostart must be true or false, got {autostart!r}")
+    return {"listen": listen, "port": port, "autostart": autostart}
+
+
+def serve_content_type(path: str) -> str:
+    ext = os.path.splitext(path)[1].lower()
+    if ext in SERVE_TYPES:
+        return SERVE_TYPES[ext]
+    ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
+    return f"{ctype}; charset=utf-8" if ctype.startswith("text/") else ctype
+
+
+def contained_file(base: str | Path, parts: list[str]) -> str | None:
+    """The real path of base/parts when it is a regular file whose real path stays under base's; else None."""
+    real_base = os.path.realpath(base)
+    target = os.path.realpath(os.path.join(real_base, *parts))
+    if os.path.commonpath([real_base, target]) != real_base or not os.path.isfile(target):
+        return None
+    return target
+
+
+class MtHTTPServer(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    mt: MtServe
+
+    def server_bind(self) -> None:
+        # HTTPServer.server_bind looks the host name up (getfqdn), which can stall on a VPN address
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = str(self.server_address[0]), int(self.server_address[1])
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        err = sys.exc_info()[1]
+        if isinstance(err, (ConnectionError, TimeoutError)):
+            return  # the client went away
+        self.mt.log(f"mt serve: error answering {client_address[0]}: {err!r}")
+
+
+class ServeHandler(http.server.BaseHTTPRequestHandler):
+    """Read-only GET/HEAD over the state root; every other method is 405 (see MtServe.resolve for the paths)."""
+
+    server: MtHTTPServer
+    server_version = "mt-serve"
+    timeout = SERVE_TIMEOUT
+
+    def version_string(self) -> str:
+        return self.server_version
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("do_"):  # any method but GET and HEAD
+            return self.refuse_method
+        raise AttributeError(name)
+
+    def do_GET(self) -> None:
+        self.answer()
+
+    def do_HEAD(self) -> None:
+        self.answer()
+
+    def refuse_method(self) -> None:
+        self.fail(405, [("Allow", "GET, HEAD")])
+
+    def end_headers(self) -> None:
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        super().end_headers()
+
+    def log_request(self, code: Any = "-", size: Any = "-") -> None:
+        try:
+            n = int(code)
+        except (TypeError, ValueError):
+            return
+        if 200 <= n < 300 or n == 304:
+            return
+        self.server.mt.log(f"mt serve: {self.client_address[0]} {self.requestline!a} {n}")
+
+    def log_message(self, format: str, *args: Any) -> None:
+        pass  # every answer is logged by log_request, the failures only
+
+    def fail(self, code: int, headers: Iterable[tuple[str, str]] = ()) -> None:
+        body = f"{code} {http.HTTPStatus(code).phrase}\n".encode()
+        self.send_response(code)
+        for key, value in headers:
+            self.send_header(key, value)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def answer(self) -> None:
+        mt = self.server.mt
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host not in mt.allowed_hosts():
+            self.fail(421)
+            return
+        raw = self.path.split("?", 1)[0].split("#", 1)[0]
+        if raw == "/.mt-serve":
+            body = (json.dumps(mt.marker()) + "\n").encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+            return
+        path = mt.resolve(raw)
+        if path is None:
+            self.fail(404)
+            return
+        try:
+            f = open(path, "rb")  # noqa: SIM115 - closed below
+        except OSError:
+            self.fail(404)
+            return
+        with f:
+            self.send_response(200)
+            self.send_header("Content-Type", serve_content_type(path))
+            self.send_header("Content-Length", str(os.fstat(f.fileno()).st_size))
+            self.end_headers()
+            if self.command != "HEAD":
+                shutil.copyfileobj(f, self.wfile)
+
+
+class MtServe:
+    """`mt serve`: one ThreadingHTTPServer per address, each in its own thread, over the state root.
+
+    start() listens on 127.0.0.1 first and raises OSError when it cannot; every other address is tried in its
+    own thread, again every `retry` seconds until it binds (a line in the log on the first failure and on
+    success). `bound` holds the addresses listening now, in `listen` order. Port 0 (tests) takes a free port
+    on 127.0.0.1 and uses it for the rest."""
+
+    def __init__(
+        self,
+        root: Path,
+        listen: list[str],
+        port: int,
+        retry: float = SERVE_RETRY,
+        log: Callable[[str], None] | None = None,
+    ) -> None:
+        self.root = os.path.realpath(root)
+        self.listen = [SERVE_LOOPBACK, *(a for a in listen if a != SERVE_LOOPBACK)]
+        self.port = port
+        self.retry = retry
+        self.log = log or (lambda text: print(text, file=sys.stderr, flush=True))
+        self.bound: list[str] = []
+        self.servers: list[MtHTTPServer] = []
+        self.lock = threading.Lock()
+        self.stopping = threading.Event()
+
+    def bind(self, addr: str) -> MtHTTPServer:
+        srv = MtHTTPServer((addr, self.port), ServeHandler)
+        srv.mt = self
+        return srv
+
+    def add(self, addr: str, srv: MtHTTPServer) -> bool:
+        """Record a bound server; False (the server closed) when stop() came first."""
+        with self.lock:
+            if self.stopping.is_set():
+                srv.server_close()
+                return False
+            self.servers.append(srv)
+            self.bound.append(addr)
+            self.bound.sort(key=self.listen.index)
+        self.log(f"mt serve: listening on http://{addr}:{self.port}/")
+        return True
+
+    def start(self) -> None:
+        srv = self.bind(SERVE_LOOPBACK)
+        self.port = int(srv.server_address[1])
+        self.add(SERVE_LOOPBACK, srv)
+        threading.Thread(
+            target=srv.serve_forever, args=(SERVE_POLL,), name=f"mt-serve-{SERVE_LOOPBACK}", daemon=True
+        ).start()
+        for addr in self.listen[1:]:
+            threading.Thread(target=self.bind_loop, args=(addr,), name=f"mt-serve-{addr}", daemon=True).start()
+
+    def bind_loop(self, addr: str) -> None:
+        failed = False
+        while not self.stopping.is_set():
+            try:
+                srv = self.bind(addr)
+            except OSError as e:
+                if not failed:
+                    self.log(
+                        f"mt serve: cannot listen on {addr}:{self.port}: {e.strerror or e}; "
+                        f"trying again every {self.retry:g} s"
+                    )
+                    failed = True
+                self.stopping.wait(self.retry)
+                continue
+            if self.add(addr, srv):
+                srv.serve_forever(SERVE_POLL)
+            return
+
+    def stop(self) -> None:
+        with self.lock:
+            self.stopping.set()
+            servers = list(self.servers)
+        for srv in servers:
+            srv.shutdown()
+            srv.server_close()
+
+    def marker(self) -> dict[str, Any]:
+        with self.lock:
+            bound = list(self.bound)
+        return {"mt_serve": 1, "pid": os.getpid(), "listen": bound, "port": self.port}
+
+    def allowed_hosts(self) -> set[str]:
+        with self.lock:
+            bound = list(self.bound)
+        return {f"{a}:{self.port}" for a in [*bound, "localhost"]}
+
+    def wrapup_dir(self, run_id: str) -> str | None:
+        """The dir of the page `artifact wrapup` registered in <root>/<run_id>/state.json, or None."""
+        try:
+            st = json.loads((Path(self.root) / run_id / "state.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        arts = st.get("artifacts") if isinstance(st, dict) else None
+        art = next((a for a in arts or [] if isinstance(a, dict) and a.get("id") == "wrapup"), None)
+        page = (art.get("html") or art.get("source")) if art else None
+        return os.path.dirname(page) if isinstance(page, str) and os.path.isabs(page) else None
+
+    def resolve(self, raw: str) -> str | None:
+        """The file a request path (query dropped) names, or None (404): `/` is <root>/index.html,
+        `/<run>/wrapup/<rel>` a file under the run's wrapup page dir, anything else a file under the root. A
+        dot-led segment (`..` included, after %-decoding), an empty one, a directory or a real path outside its
+        base is refused."""
+        if not raw.startswith("/"):
+            return None
+        try:
+            rel = urllib.parse.unquote(raw[1:], errors="strict")
+        except UnicodeDecodeError:
+            return None
+        if rel == "":
+            return contained_file(self.root, ["index.html"])
+        parts = rel.split("/")
+        if any(not p or p.startswith(".") or "\x00" in p or "\\" in p for p in parts):
+            return None
+        if len(parts) >= 3 and parts[1] == "wrapup":
+            base = self.wrapup_dir(parts[0])
+            return contained_file(base, parts[2:]) if base else None
+        return contained_file(self.root, parts)
+
+
+def serve_wait() -> None:
+    """Block cmd_serve's main thread until Ctrl+C (KeyboardInterrupt)."""
+    while True:
+        time.sleep(3600)
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    cfg = serve_config()
+    root = state_root()
+    root.mkdir(parents=True, exist_ok=True)
+    srv = MtServe(root, cfg["listen"], cfg["port"])
+    try:
+        try:
+            srv.start()
+        except OSError as e:
+            raise MtError(f"serve: cannot listen on {SERVE_LOOPBACK}:{cfg['port']}: {e.strerror or e}") from e
+        serve_wait()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.stop()
+    return 0
+
+
 # ---------------------------------------------------------------- cli
 
 
@@ -5037,6 +5375,13 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--from", dest="src", required=True, metavar="DIR", help="the worktree's tasks dir")
     a.add_argument("--to", dest="dest", required=True, metavar="DIR", help="the main checkout's tasks dir")
     a.set_defaults(func=cmd_revmux_archive)
+
+    p = sub.add_parser(
+        "serve",
+        help="serve the state root over HTTP, read only, on 127.0.0.1 and <config root>/serve.json's listen "
+        "addresses (one server per machine; Ctrl+C stops it)",
+    )
+    p.set_defaults(func=cmd_serve)
 
     # every profile command names its profile the same way: --profile NAME or --dir DIR, never --run
     def target_parser(dir_help: str) -> argparse.ArgumentParser:
