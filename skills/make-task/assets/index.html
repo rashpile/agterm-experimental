@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>make-task runs</title>
+<!--
+  Every make-task run on this machine. mt init copies this file into the state root; mt's save() keeps
+  index.json and index.js (`window.mtIndex(<json>);`, run id -> summary) beside it, and the page re-injects
+  index.js every 1.5 s, as dashboard.html does with state.js. Each row links to <run>/dashboard.html.
+  Colors come only from the --agterm-* variables agterm injects (never declared here), with fallbacks.
+-->
+<style>
+  .page {
+    --bg: var(--agterm-background, #1d2021);
+    --fg: var(--agterm-foreground, #ebdbb2);
+    --dim: color-mix(in srgb, var(--fg) 58%, transparent);
+    --faint: color-mix(in srgb, var(--fg) 14%, transparent);
+    --wash: color-mix(in srgb, var(--fg) 5%, transparent);
+    --run: var(--agterm-color-4, #83a598);
+    --ok: var(--agterm-color-2, #b8bb26);
+    --warn: var(--agterm-color-3, #fabd2f);
+    --bad: var(--agterm-color-1, #fb4934);
+    --you: var(--agterm-color-5, #d3869b);
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--agterm-background, #1d2021);
+    color: var(--agterm-foreground, #ebdbb2);
+    font: 14px/1.45 -apple-system, "SF Pro Text", system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page { padding: 22px 24px 18px; max-width: 1100px; }
+  h1 { font: 600 21px/1.2 -apple-system, "SF Pro Display", system-ui, sans-serif; letter-spacing: -0.01em; margin: 0 0 14px; }
+
+  .runs { display: grid; gap: 2px; }
+  .row {
+    display: grid; grid-template-columns: minmax(90px, 1fr) minmax(140px, 2.4fr) minmax(90px, 1fr) minmax(120px, 1.8fr) 110px 70px;
+    gap: 12px; align-items: baseline; padding: 7px 10px; border-radius: 6px;
+  }
+  .row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .head { color: var(--dim); font-size: 12px; font-weight: 600; }
+  a.row { color: inherit; text-decoration: none; }
+  a.row:hover { background: var(--wash); }
+  a.row:focus-visible { outline: 2px solid var(--run); outline-offset: 1px; }
+  .title { font-weight: 500; }
+  .project, .when, .dur { color: var(--dim); font-size: 12.5px; }
+  .dur { text-align: right; }
+  .dur.live { color: var(--run); }
+  .status { font-size: 12.5px; }
+  .status .tag { display: inline-block; padding: 0 7px; border-radius: 4px; font-size: 12px; font-weight: 600; margin-right: 6px; }
+  .status .act { color: var(--dim); }
+  .tag.run { background: color-mix(in srgb, var(--run) 20%, transparent); }
+  .tag.wait { background: color-mix(in srgb, var(--you) 22%, transparent); }
+  .tag.ok { background: color-mix(in srgb, var(--ok) 24%, transparent); }
+  .tag.warn { background: color-mix(in srgb, var(--warn) 24%, transparent); }
+  .tag.bad { background: color-mix(in srgb, var(--bad) 24%, transparent); }
+  .tasks { color: var(--dim); margin-left: 6px; font-size: 12px; }
+  @media (max-width: 700px) {
+    .row { grid-template-columns: 1fr auto; }
+    .row .project, .row .when { display: none; }
+    .head { display: none; }
+  }
+  .empty { color: var(--dim); font-size: 12.5px; }
+  footer { margin-top: 16px; color: var(--dim); font-size: 11.5px; }
+</style>
+</head>
+<body>
+<main class="page" id="app">
+  <p class="empty">Loading runs…</p>
+</main>
+<script>
+(function () {
+  const app = document.getElementById('app');
+  let runs = null, mode = 'waiting for index.js', lastText = null;
+
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const num = x => { const n = Number(x); return Number.isFinite(n) ? n : 0; };
+  const nowSec = () => Date.now() / 1000;
+  const fmtDur = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+    return h ? `${h}h ${m}m` : m ? `${m}m ${String(x).padStart(2, '0')}s` : `${x}s`; };
+  const pad2 = n => String(n).padStart(2, '0');
+  const stamp = t => { if (!t) return ''; const d = new Date(num(t) * 1000), hm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    return d.toDateString() === new Date().toDateString() ? hm : `${d.getDate()} ${d.toLocaleString('en', { month: 'short' })} ${hm}`; };
+  const base = p => String(p ?? '').replace(/\/+$/, '').split('/').pop();
+
+  const PHASES = { brainstorm: 'Brainstorm', plan: 'Plan', exec: 'Execute', review: 'Review', finalize: 'Finalize' };
+  const FINAL = { 'clean': 'ok', 'not clean': 'warn', 'review skipped': 'warn', 'review stale': 'warn', 'stopped': 'bad' };
+
+  function status(r) {
+    if (r.final_status) return `<span class="tag ${FINAL[r.final_status] || 'warn'}">${esc(r.final_status)}</span>`;
+    if (r.finished) return '<span class="tag warn">finished</span>';
+    if (r.error) return `<span class="tag bad">error</span><span class="act">${esc(r.error)}</span>`;
+    const tag = r.now_kind === 'wait' ? '<span class="tag wait">waiting for you</span>' : '<span class="tag run">running</span>';
+    return tag + `<span class="act">${esc(r.activity)}</span>`;
+  }
+
+  function duration(r) {
+    if (!r.started) return '<span class="dur"></span>';
+    if (r.finished) return `<span class="dur">${fmtDur(num(r.finished) - num(r.started))}</span>`;
+    return `<span class="dur live" data-since="${num(r.started)}">${fmtDur(nowSec() - num(r.started))}</span>`;
+  }
+
+  function row(r) {
+    const phase = r.phase ? esc(PHASES[r.phase] || r.phase) : '—';
+    const tasks = num(r.tasks_total) ? `<span class="tasks">${num(r.tasks_done)}/${num(r.tasks_total)}</span>` : '';
+    const href = `${encodeURIComponent(String(r.id ?? ''))}/dashboard.html`;
+    return `<a class="row" href="${esc(href)}" title="${esc(r.repo)} · ${esc(r.branch || '—')}">` +
+      `<span class="project">${esc(base(r.repo))}</span><span class="title">${esc(r.title || r.id)}</span>` +
+      `<span class="phase">${phase}${tasks}</span><span class="status">${status(r)}</span>` +
+      `<span class="when">${esc(stamp(r.started))}</span>${duration(r)}</a>`;
+  }
+
+  function render() {
+    if (!runs) return;
+    const items = Object.entries(runs).filter(([, r]) => r && typeof r === 'object')
+      .map(([id, r]) => ({ ...r, id: r.id || id }))
+      .sort((a, b) => num(b.started) - num(a.started) || String(b.id).localeCompare(String(a.id)));
+    const head = '<div class="row head"><span>Project</span><span>Task</span><span>Phase</span><span>Status</span>' +
+      '<span>Started</span><span class="dur">Took</span></div>';
+    app.innerHTML = '<h1>make-task runs</h1>' +
+      (items.length ? `<div class="runs">${head}${items.map(row).join('')}</div>` : '<p class="empty">No runs yet.</p>') +
+      `<footer>${esc(mode)}</footer>`;
+  }
+
+  function tick() {
+    const now = nowSec();
+    document.querySelectorAll('[data-since]').forEach(el => { el.textContent = fmtDur(now - Number(el.dataset.since)); });
+  }
+
+  // as dashboard.html: a <script src> loads from file:// and http alike, so mt writes index.js and the page
+  // re-injects it
+  window.mtIndex = function (next) {
+    const txt = JSON.stringify(next);
+    const wasLive = mode === 'live';
+    mode = 'live';
+    if (txt !== lastText || !wasLive) { lastText = txt; runs = next && typeof next === 'object' ? next : {}; render(); }
+  };
+  function poll() {
+    const el = document.createElement('script');
+    el.src = 'index.js?' + Date.now();
+    el.onload = () => el.remove();
+    el.onerror = () => {
+      el.remove();
+      if (mode !== 'index.js not loading') { mode = 'index.js not loading'; if (!runs) runs = {}; render(); }
+    };
+    document.head.appendChild(el);
+  }
+
+  poll(); setInterval(poll, 1500); setInterval(tick, 1000);
+})();
+</script>
+</body>
+</html>

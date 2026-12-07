@@ -1,0 +1,295 @@
+"""The run index: <state root>/index.json and index.js, kept by save(), and the page of all runs
+(assets/index.html) that mt init copies into the state root, run in node with a stub DOM."""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+from conftest import MT, TESTS, init, init_run
+
+INDEX_PAGE = TESTS.parent / "assets" / "index.html"
+
+
+def read_index(root: Path) -> dict[str, Any]:
+    return json.loads((root / "index.json").read_text())
+
+
+def index_from_js(root: Path) -> dict[str, Any]:
+    m = re.fullmatch(r"window\.mtIndex\((.*)\);\n", (root / "index.js").read_text(), re.DOTALL)
+    assert m, "index.js is one window.mtIndex(<json>) call"
+    return json.loads(m.group(1))
+
+
+# ---------------------------------------------------------------- the summary
+
+
+def test_init_and_save_put_the_run_into_the_index(mt, git_repo, isolate):
+    run = init_run(mt, git_repo, "Session store")
+    root = isolate.state_home
+    index = read_index(root)
+    assert list(index) == [run.name]
+    row = index[run.name]
+    assert row["id"] == run.name and row["title"] == "Session store"
+    assert row["branch"] == "main" and row["repo"].endswith("repo")
+    assert row["phase"] is None and row["final_status"] is None and row["finished"] is None
+    assert row["tasks_done"] == 0 and row["tasks_total"] == 0
+    assert set(row) == {
+        "id", "title", "repo", "branch", "phase", "activity", "now_kind", "error", "final_status",
+        "started", "finished", "tasks_done", "tasks_total",
+    }  # fmt: skip
+    assert index_from_js(root) == index
+
+    assert mt("phase", "brainstorm").code == 0
+    assert mt("activity", "Asking about storage", "--wait").code == 0
+    row = read_index(root)[run.name]
+    assert row["phase"] == "brainstorm" and row["activity"] == "Asking about storage" and row["now_kind"] == "wait"
+    assert index_from_js(root)[run.name] == row
+
+
+def test_run_summary_phase_and_tasks():
+    state = {
+        "phases": [
+            {"id": "brainstorm", "status": "done"},
+            {"id": "plan", "status": "done"},
+            {"id": "exec", "status": "pending"},
+        ],
+        "tasks": [{"status": "done"}, {"status": "done"}, {"status": "run"}, {"status": "pending"}],
+    }
+    s = MT.run_summary(Path("/x/r1"), state)
+    assert s["phase"] == "plan", "no running phase: the last one done"
+    assert (s["tasks_done"], s["tasks_total"]) == (2, 4)
+    state["phases"][2]["status"] = "error"
+    assert MT.run_summary(Path("/x/r1"), state)["phase"] == "exec", "a failed phase is the current one"
+
+
+def test_run_summary_of_an_old_run_without_keys():
+    s = MT.run_summary(Path("/x/old"), {"title": "Old"})
+    assert s["id"] == "old" and s["title"] == "Old"
+    assert s["phase"] is None and s["started"] is None and s["final_status"] is None
+    assert (s["tasks_done"], s["tasks_total"]) == (0, 0)
+
+
+def test_index_js_is_ascii_and_escapes_markup():
+    js = MT.index_js({"r": {"title": "</script><!-- & é"}})
+    assert js.isascii()
+    assert "<" not in js and ">" not in js and "&" not in js
+    assert json.loads(js.removeprefix("window.mtIndex(").removesuffix(");\n")) == {"r": {"title": "</script><!-- & é"}}
+
+
+# ---------------------------------------------------------------- writing it
+
+
+def test_same_summary_writes_nothing(mt, git_repo, isolate, run_state):
+    run = init_run(mt, git_repo)
+    root = isolate.state_home
+    before = ((root / "index.json").stat().st_ino, (root / "index.js").stat().st_ino)
+    MT.save(run, run_state(run))  # the same state: the same summary
+    assert ((root / "index.json").stat().st_ino, (root / "index.js").stat().st_ino) == before
+    assert mt("event", "something happened").code == 0, "an event is not in the summary"
+    assert ((root / "index.json").stat().st_ino, (root / "index.js").stat().st_ino) == before
+    assert mt("activity", "Working").code == 0
+    assert (root / "index.json").stat().st_ino != before[0]
+
+
+@pytest.mark.parametrize("damage", ["missing", "garbage", "list"])
+def test_index_rebuilt_from_every_run(mt, git_repo, isolate, damage):
+    first = init_run(mt, git_repo, "First")
+    second = init_run(mt, git_repo, "Second")
+    root = isolate.state_home
+    unreadable = root / "broken-run"
+    unreadable.mkdir()
+    (unreadable / "state.json").write_text("{not json")
+    (root / "no-state").mkdir()
+    if damage == "missing":
+        (root / "index.json").unlink()
+    else:
+        (root / "index.json").write_text("{oops" if damage == "garbage" else "[1, 2]")
+    assert mt("--run", str(second), "activity", "Working").code == 0
+    index = read_index(root)
+    assert sorted(index) == sorted([first.name, second.name]), "unreadable and state-less dirs are left out"
+    assert index[first.name]["title"] == "First" and index[second.name]["activity"] == "Working"
+    assert index_from_js(root) == index
+
+
+def test_removed_run_leaves_the_index(mt, git_repo, isolate):
+    first = init_run(mt, git_repo, "First")
+    second = init_run(mt, git_repo, "Second")
+    shutil.rmtree(first)
+    assert mt("--run", str(second), "activity", "Working").code == 0
+    assert list(read_index(isolate.state_home)) == [second.name]
+
+
+def test_old_run_without_keys_is_indexed(mt, git_repo, isolate):
+    root = isolate.state_home
+    old = root / "old-run"
+    old.mkdir(parents=True)
+    MT.save(old, {"title": "Old run"})
+    row = read_index(root)["old-run"]
+    assert row["title"] == "Old run" and row["phase"] is None and row["tasks_total"] == 0
+
+
+def test_busy_lock_only_warns(mt, git_repo, isolate, monkeypatch, run_state):
+    run = init_run(mt, git_repo)
+    root = isolate.state_home
+    before = (root / "index.json").read_text()
+    monkeypatch.setattr(MT, "INDEX_LOCK_WAIT", 0.1)
+    fd = os.open(root / "index.lock", os.O_RDWR | os.O_CREAT)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        r = mt("activity", "Working")
+    finally:
+        os.close(fd)
+    assert r.code == 0
+    assert "run index not updated: another make-task command held" in r.err
+    assert run_state(run)["activity"] == "Working", "the state is saved"
+    assert (root / "index.json").read_text() == before
+
+
+def test_index_failure_only_warns(mt, git_repo, isolate, monkeypatch, run_state):
+    run = init_run(mt, git_repo)
+
+    def boom(*a: Any) -> bool:
+        raise RuntimeError("index exploded")
+
+    monkeypatch.setattr(MT, "write_index", boom)
+    r = mt("activity", "Working")
+    assert r.code == 0 and "run index not updated: index exploded" in r.err
+    assert run_state(run)["activity"] == "Working"
+
+
+def test_run_outside_the_state_root_is_not_indexed(mt, git_repo, isolate):
+    run = init_run(mt, git_repo)
+    elsewhere = isolate.tmp / "elsewhere" / run.name
+    shutil.copytree(run, elsewhere)
+    before = (isolate.state_home / "index.json").read_text()
+    r = mt("--run", str(elsewhere), "activity", "Working")
+    assert r.code == 0 and "run index" not in r.err
+    assert not (elsewhere.parent / "index.json").exists()
+    assert (isolate.state_home / "index.json").read_text() == before, "the state root's index is not touched"
+
+
+def test_init_puts_index_html_into_the_state_root(mt, git_repo, isolate):
+    init(mt, git_repo)
+    assert (isolate.state_home / "index.html").read_bytes() == INDEX_PAGE.read_bytes()
+
+
+def test_init_warns_when_index_html_cannot_be_written(mt, git_repo, isolate, monkeypatch, run_state):
+    real = MT.atomic_write
+
+    def fail(path: Path, text: str) -> None:
+        if path.name == "index.html":
+            raise OSError("disk full")
+        real(path, text)
+
+    monkeypatch.setattr(MT, "atomic_write", fail)
+    info = init(mt, git_repo)
+    assert "cannot copy index.html: disk full" in info["warnings"]
+    assert "cannot copy index.html: disk full" in run_state(Path(info["state_dir"]))["warnings"]
+
+
+# ---------------------------------------------------------------- the page
+
+NODE_HARNESS = r"""
+const fs = require('fs');
+const [script, input] = [fs.readFileSync(process.argv[2], 'utf8'), fs.readFileSync(process.argv[3], 'utf8')];
+const app = { innerHTML: '' };
+const appended = [];
+globalThis.window = globalThis;
+globalThis.document = {
+  title: '', head: { appendChild(el) { appended.push(el.src); } },
+  getElementById: id => (id === 'app' ? app : null), createElement: () => ({ remove() {} }), querySelectorAll: () => [],
+};
+globalThis.setInterval = () => 0;
+(0, eval)(script);
+(0, eval)(input);
+process.stdout.write(JSON.stringify({ html: app.innerHTML, appended }));
+"""
+
+
+def page_script() -> str:
+    m = re.search(r"<script>(.*?)</script>", INDEX_PAGE.read_text(), re.DOTALL)
+    assert m
+    return m.group(1)
+
+
+def run_index_page(tmp_path: Path, index_js: str) -> dict[str, Any]:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    harness, script, inp = tmp_path / "harness.js", tmp_path / "page.js", tmp_path / "input.js"
+    harness.write_text(NODE_HARNESS)
+    script.write_text(page_script())
+    inp.write_text(index_js)
+    r = subprocess.run(
+        [node, str(harness), str(script), str(inp)], capture_output=True, text=True, check=False, timeout=30
+    )
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def summary(rid: str, **kw: Any) -> dict[str, Any]:
+    s: dict[str, Any] = {
+        "id": rid, "title": rid.title(), "repo": "~/workspace/api", "branch": "main", "phase": "exec",
+        "activity": "Task 2", "now_kind": "", "error": None, "final_status": None, "started": 1000.0,
+        "finished": None, "tasks_done": 2, "tasks_total": 5,
+    }  # fmt: skip
+    s.update(kw)
+    return s
+
+
+def rows(html: str) -> list[str]:
+    return re.findall(r'<a class="row" href="([^"]*)"', html)
+
+
+def test_page_lists_runs_newest_first_with_links(tmp_path):
+    index = {
+        "old": summary("old", started=1000.0, finished=1600.0, final_status="clean", phase="finalize"),
+        "new": summary("new", started=3000.0),
+        "mid": summary("mid", started=2000.0, now_kind="wait", activity="Pick a mode"),
+    }
+    out = run_index_page(tmp_path, MT.index_js(index))
+    html = out["html"]
+    assert rows(html) == ["new/dashboard.html", "mid/dashboard.html", "old/dashboard.html"]
+    assert out["appended"] and out["appended"][0].startswith("index.js?")
+    assert 'Execute<span class="tasks">2/5</span>' in html
+    assert '<span class="tag ok">clean</span>' in html and "Finalize" in html
+    assert '<span class="tag wait">waiting for you</span>' in html and "Pick a mode" in html
+    assert "10m 00s" in html, "a finished run shows how long it took"
+    assert 'data-since="3000"' in html, "a running run ticks"
+    assert ">api<" in html, "the project is the repo's name"
+
+
+def test_page_escapes_every_string(tmp_path):
+    evil = "<img src=x onerror=alert(1)>"
+    index = {
+        'x"><b>': summary('x"><b>', title=evil, repo="~/<i>repo</i>", branch='"><u>', activity="</a><h1>pwn",
+                           phase="<s>p</s>"),
+    }  # fmt: skip
+    html = run_index_page(tmp_path, MT.index_js(index))["html"]
+    for raw in ("<img", "<i>repo", '"><u>', "<h1>pwn", "<s>p", '"><b>'):
+        assert raw not in html, raw
+    assert "&lt;img src=x onerror=alert(1)&gt;" in html
+    assert rows(html) == ["x%22%3E%3Cb%3E/dashboard.html"]
+
+
+def test_page_shows_error_and_empty_index(tmp_path):
+    html = run_index_page(tmp_path, MT.index_js({"r": summary("r", error="task 2 failed")}))["html"]
+    assert '<span class="tag bad">error</span>' in html and "task 2 failed" in html
+    html = run_index_page(tmp_path, MT.index_js({}))["html"]
+    assert "No runs yet." in html and not rows(html)
+
+
+def test_page_of_a_real_index(mt, git_repo, isolate, tmp_path):
+    run = init_run(mt, git_repo, "Real run")
+    assert mt("phase", "brainstorm").code == 0
+    html = run_index_page(tmp_path, (isolate.state_home / "index.js").read_text())["html"]
+    assert rows(html) == [f"{run.name}/dashboard.html"]
+    assert "Real run" in html and "Brainstorm" in html

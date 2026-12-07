@@ -430,6 +430,117 @@ def save(run: Path, state: dict[str, Any]) -> None:
         atomic_write(run / "state.js", state_js(state))
     except OSError as e:
         raise MtError(f"cannot write state in {run}: {e}") from e
+    update_index(run, state)
+
+
+# ---------------------------------------------------------------- run index
+
+# seconds save() waits for another mt holding <root>/index.lock before it skips the index update
+INDEX_LOCK_WAIT = 2.0
+INDEX_POLL = 0.05
+
+
+def run_summary(run: Path, state: dict[str, Any]) -> dict[str, Any]:
+    """The run's row in <root>/index.json. A run started before a key existed lacks it: every read is a .get()."""
+    phases = [p for p in state.get("phases") or [] if isinstance(p, dict)]
+    cur = next((p for p in phases if p.get("status") in ("run", "error")), None)
+    if cur is None:
+        cur = next((p for p in reversed(phases) if p.get("status") == "done"), None)
+    tasks = [t for t in state.get("tasks") or [] if isinstance(t, dict)]
+    return {
+        "id": run.name,
+        "title": state.get("title"),
+        "repo": state.get("repo"),
+        "branch": state.get("branch"),
+        "phase": cur.get("id") if cur else None,
+        "activity": state.get("activity"),
+        "now_kind": state.get("now_kind"),
+        "error": state.get("error"),
+        "final_status": state.get("final_status"),
+        "started": state.get("started"),
+        "finished": state.get("finished"),
+        "tasks_done": sum(1 for t in tasks if t.get("status") == "done"),
+        "tasks_total": len(tasks),
+    }
+
+
+def index_js(index: dict[str, Any]) -> str:
+    return f"window.mtIndex({script_json(index)});\n"
+
+
+def read_index(root: Path) -> dict[str, Any] | None:
+    """<root>/index.json, or None when it is missing or not a JSON object."""
+    try:
+        data = json.loads((root / "index.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def rebuild_index(root: Path) -> dict[str, Any]:
+    """A summary of every <root>/<id>/state.json; one that cannot be read is left out."""
+    index: dict[str, Any] = {}
+    for d in sorted(root.iterdir()):
+        if d.name.startswith(".") or not (d / "state.json").is_file():
+            continue
+        try:
+            st = json.loads((d / "state.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(st, dict):
+            index[d.name] = run_summary(d, st)
+    return index
+
+
+@contextlib.contextmanager
+def index_lock(root: Path) -> Iterator[bool]:
+    """Hold an exclusive flock on <root>/index.lock for the block; yields False when another mt holds it for
+    INDEX_LOCK_WAIT seconds."""
+    fd = os.open(root / "index.lock", os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        deadline = time.monotonic() + INDEX_LOCK_WAIT
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    yield False
+                    return
+                time.sleep(INDEX_POLL)
+        yield True
+    finally:
+        os.close(fd)  # drops the lock
+
+
+def write_index(root: Path, run_id: str, summary: dict[str, Any]) -> bool:
+    """Put run_id's summary into <root>/index.json and index.js (`window.mtIndex(<json>)`) under the index lock.
+    A missing or broken index.json is rebuilt from every run's state.json; entries whose state.json is gone are
+    dropped. Writes only when the index changed. False when the lock was busy (nothing written). Raises OSError."""
+    with index_lock(root) as locked:
+        if not locked:
+            return False
+        old = read_index(root)
+        index = dict(old) if old is not None else rebuild_index(root)
+        index[run_id] = summary
+        index = {k: v for k, v in index.items() if (root / k / "state.json").is_file()}
+        if index != old or not (root / "index.js").is_file():
+            atomic_write(root / "index.json", json.dumps(index, ensure_ascii=False, indent=1) + "\n")
+            atomic_write(root / "index.js", index_js(index))
+        return True
+
+
+def update_index(run: Path, state: dict[str, Any]) -> None:
+    """save()'s index update: only a run dir right under state_root(); any failure only warns."""
+    try:
+        root = state_root().resolve()
+        run = run.resolve()
+        if run.parent != root:
+            return
+        if not write_index(root, run.name, run_summary(run, state)):
+            warn(f"run index not updated: another make-task command held {root / 'index.lock'}")
+    except Exception as e:  # noqa: BLE001 - the index is UI only; it never fails a workflow command
+        warn(f"run index not updated: {e}")
 
 
 def now() -> float:
@@ -909,6 +1020,11 @@ def cmd_init(args: argparse.Namespace) -> int:
         write_viewer_pages(run)
     except OSError as e:
         state["warnings"].append(f"cannot write the viewer pages: {e}")
+        pages_failed = True
+    try:
+        atomic_write(root / "index.html", (ASSETS / "index.html").read_text(encoding="utf-8"))
+    except OSError as e:
+        state["warnings"].append(f"cannot copy index.html: {e}")
         pages_failed = True
     if pages_failed:
         save(run, state)

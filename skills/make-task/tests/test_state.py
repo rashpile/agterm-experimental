@@ -519,7 +519,9 @@ def test_init_fails_on_an_invalid_profile_and_creates_no_run(mt, git_repo, isola
     r = mt(*init_args("second"), cwd=git_repo)
     assert r.code == 1 and message in r.err, r.err
     assert r.out == ""
-    assert sorted(p.name for p in isolate.state_home.iterdir()) == sorted([first.name, pointer.name])
+    index_files = {"index.html", "index.json", "index.js", "index.lock"}
+    left = sorted(p.name for p in isolate.state_home.iterdir() if p.name not in index_files)
+    assert left == sorted([first.name, pointer.name])
     assert pointer.read_text().strip() == str(first), "the pointer still names the earlier run"
 
 

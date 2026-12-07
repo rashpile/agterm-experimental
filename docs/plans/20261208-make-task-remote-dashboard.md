@@ -151,22 +151,22 @@
 - Create: `skills/make-task/tests/test_index.py`
 - Modify: `skills/make-task/tests/test_viewer.py` (статические проверки для `index.html`)
 
-- [ ] в `mt`: `run_summary(run, state)`, `write_index(root, run_id, summary)` (неблокирующий flock на
+- [x] в `mt`: `run_summary(run, state)`, `write_index(root, run_id, summary)` (неблокирующий flock на
       `index.lock` со сроком ~2 с, пересборка без/при битом `index.json`, удаление записей без
       `state.json`, запись `index.json` и `index.js` только при изменении, прогон вне `state_root()`
       не индексируется), вызов из `save()` через обёртку, которая ловит любые ошибки и только предупреждает
-- [ ] `index_js(index)` в стиле `script_json` (ASCII, экранированные `<`, `>`, `&`)
-- [ ] `assets/index.html`: таблица прогонов (проект, задача, фаза, статус, начало, длительность), новые
+- [x] `index_js(index)` в стиле `script_json` (ASCII, экранированные `<`, `>`, `&`)
+- [x] `assets/index.html`: таблица прогонов (проект, задача, фаза, статус, начало, длительность), новые
       сверху, строка — ссылка на `<run>/dashboard.html`; переподключает `index.js` раз в 1,5 с через
       `<script src>`; все строки экранируются; цвета — `--agterm-*` с запасными значениями, как в
       `dashboard.html`
-- [ ] `mt init` копирует `assets/index.html` в корень (ошибка — предупреждение)
-- [ ] тесты (`test_index.py`): сводка при `save`, нет лишней записи при той же сводке, пересборка без
+- [x] `mt init` копирует `assets/index.html` в корень (ошибка — предупреждение)
+- [x] тесты (`test_index.py`): сводка при `save`, нет лишней записи при той же сводке, пересборка без
       `index.json` и с битым, удалённый прогон уходит из индекса, старый прогон без ключей, занятый замок →
       предупреждение и команда успешна, `--run` вне корня не индексируется, `init` кладёт `index.html`
-- [ ] тест страницы `index.html` в node (stub DOM, как `run_page`): строки, экранирование, порядок
-- [ ] статические проверки `test_viewer.py`/`test_agterm.py` распространить на `index.html`
-- [ ] run tests - must pass before task 2
+- [x] тест страницы `index.html` в node (stub DOM, как `run_page`): строки, экранирование, порядок
+- [x] статические проверки `test_viewer.py`/`test_agterm.py` распространить на `index.html`
+- [x] run tests - must pass before task 2
 
 ### Task 2: `mt serve` — конфиг и HTTP-сервер только для чтения
 

@@ -66,6 +66,29 @@ def test_viewer_declares_no_agterm_variables_and_loads_scripts_only():
     assert "'changes'" not in script and "revdiff" not in text, "Changes stays revdiff, outside the viewer"
 
 
+INDEX = TESTS.parent / "assets" / "index.html"
+
+
+def test_index_page_declares_no_agterm_variables_and_loads_index_js_only():
+    text = INDEX.read_text()
+    assert not re.search(r"--agterm-[\w-]+\s*:", text), "agterm injects these; the page only reads them"
+    assert "var(--agterm-background" in text and "var(--agterm-foreground" in text
+    m = re.search(r"<script>(.*?)</script>", text, re.DOTALL)
+    assert m
+    assert "'index.js?'" in m.group(1) and "window.mtIndex" in m.group(1)
+    assert not re.search(r"\bfetch\(", m.group(1)), "a page opened from file:// cannot fetch"
+    assert not re.search(r"<script[^>]*\bsrc=", text), "no external scripts; index.js is injected at runtime"
+
+
+@pytest.mark.parametrize("page", sorted(p.name for p in (TESTS.parent / "assets").glob("*.html")))
+def test_every_page_declares_no_agterm_variables_and_fetches_nothing(page):
+    text = (TESTS.parent / "assets" / page).read_text()
+    assert not re.search(r"--agterm-[\w-]+\s*:", text), "agterm injects these; the page only reads them"
+    scripts = "".join(re.findall(r"<script>(.*?)</script>", text, re.DOTALL))
+    assert not re.search(r"\bfetch\(", scripts)
+    assert not re.search(r"<script[^>]*\bsrc=", text)
+
+
 def test_doc_page_declares_no_agterm_variables_and_runs_no_script():
     text = DOC.read_text()
     assert not re.search(r"--agterm-[\w-]+\s*:", text)
