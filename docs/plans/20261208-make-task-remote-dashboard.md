@@ -231,17 +231,17 @@
 - Modify: `skills/make-task/scripts/mt`
 - Create: `skills/make-task/tests/test_watch.py`
 
-- [ ] `watch_frame(state, width, urls, progress_lines, now)` — чистая функция кадра по Technical Details
-- [ ] `cmd_watch`: цикл с `--interval`, перерисовка только при изменении, проба сервера раз в ~10 с,
+- [x] `watch_frame(state, width, urls, progress_lines, now)` — чистая функция кадра по Technical Details
+- [x] `cmd_watch`: цикл с `--interval`, перерисовка только при изменении, проба сервера раз в ~10 с,
       `KeyboardInterrupt` → 0, нечитаемый `state.json` → строка ошибки; `--once` — один кадр без ANSI;
       парсер и usage
-- [ ] тесты `watch_frame`/`watch --once` на фикстурах state: brainstorm, exec с задачами (`✓ 2/5`,
+- [x] тесты `watch_frame`/`watch --once` на фикстурах state: brainstorm, exec с задачами (`✓ 2/5`,
       текущая задача), review с раундами и счётчиками, ошибка, ожидание ответа, финиш, старый прогон
       без ключей, обрезка по ширине, хвост прогресса
-- [ ] тест: `watch --once` на битом `state.json` печатает ошибку и выходит 0
-- [ ] тест цикла `cmd_watch` (monkeypatch `time.sleep`, на N-м тике `KeyboardInterrupt`): неизменный
+- [x] тест: `watch --once` на битом `state.json` печатает ошибку и выходит 0
+- [x] тест цикла `cmd_watch` (monkeypatch `time.sleep`, на N-м тике `KeyboardInterrupt`): неизменный
       state → одна перерисовка, выход 0, проба сервера не чаще раза в ~10 с, битый `serve.json` не валит
-- [ ] run tests - must pass before task 6
+- [x] run tests - must pass before task 6
 
 ### Task 6: Автозапуск `mt watch` в панели Rex
 

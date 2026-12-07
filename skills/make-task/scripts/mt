@@ -39,6 +39,7 @@ Usage:
     mt [--run DIR] revmux put-back --state-dir DIR --toplevel DIR
     mt [--run DIR] revmux exclude --toplevel DIR
     mt [--run DIR] revmux archive --task T --from DIR --to DIR
+    mt [--run DIR] watch [--interval S] [--once]
     mt serve
     mt profile resolve|check|status|install-default [--profile NAME | --dir DIR]
     mt profile import ID --source S [--replace] [--profile NAME | --dir DIR]
@@ -5332,6 +5333,169 @@ def current_dashboard_urls(run: Path) -> list[str]:
     return dashboard_urls(serve_probe(cfg["port"]).marker, run)
 
 
+# ---------------------------------------------------------------- watch
+
+# seconds between `mt watch` frames (--interval)
+WATCH_INTERVAL = 1.5
+# seconds between `mt watch`'s probes of `mt serve` for the dashboard addresses
+WATCH_PROBE_EVERY = 10.0
+# non-empty lines of the progress log at the bottom of a frame
+WATCH_PROGRESS_LINES = 6
+# bytes read from the end of the progress log for those lines
+WATCH_PROGRESS_TAIL = 65536
+WATCH_CLEAR = "\x1b[H\x1b[2J"
+# C0 and C1 control characters: state strings go to a terminal, never as escape sequences
+WATCH_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+WATCH_PHASE_MARKS = {"done": "✓", "run": "▸", "error": "!", "skipped": "–"}
+
+
+def watch_duration(seconds: float) -> str:
+    """The dashboard's fmtDur: `1h 2m`, `3m 05s`, `7s`."""
+    s = max(0, int(seconds))
+    h, m, x = s // 3600, s % 3600 // 60, s % 60
+    return f"{h}h {m}m" if h else f"{m}m {x:02d}s" if m else f"{x}s"
+
+
+def watch_span(item: dict[str, Any], t: float) -> str:
+    """How long a phase, task or run took (finished) or has been going (running); '' without a start."""
+    start = item.get("started")
+    if not isinstance(start, (int, float)) or isinstance(start, bool):
+        return ""
+    end = item.get("finished")
+    end = end if isinstance(end, (int, float)) and not isinstance(end, bool) else t
+    return watch_duration(end - start)
+
+
+def watch_text(value: Any) -> str:
+    return WATCH_CONTROL.sub(" ", "" if value is None else str(value))
+
+
+def watch_fit(line: str, width: int) -> str:
+    return line if len(line) <= width else line[: width - 1] + "…"
+
+
+def watch_frame(state: Any, width: int, urls: list[str], progress_lines: list[str], now: float) -> str:
+    """One `mt watch` frame of a run's state as plain text, every line cut to width. Pure: the caller reads the
+    state, the progress tail and the dashboard addresses. A run started before a key existed lacks it: every read
+    is a .get()."""
+    if not isinstance(state, dict):
+        state = {}
+
+    def dicts(key: str) -> list[dict[str, Any]]:
+        items = state.get(key)
+        return [x for x in items if isinstance(x, dict)] if isinstance(items, list) else []
+
+    lines = [f"make-task · {watch_text(state.get('title') or 'untitled run')}"]
+    where = "worktree" if state.get("worktree") else "in place"
+    lines.append(f"{watch_text(state.get('repo') or '—')} · {watch_text(state.get('branch') or '—')} · {where}")
+    lines += [watch_text(u) for u in urls]
+
+    error = state.get("error")
+    if state.get("finished") or state.get("now_kind") == "done":
+        now_line = f"✓ {watch_text(state.get('final_status') or state.get('activity') or 'finished')}"
+    elif error:
+        now_line = f"! {watch_text(error)}"
+    elif state.get("now_kind") == "wait":
+        now_line = f"? {watch_text(state.get('activity'))}"
+    else:
+        now_line = f"▸ {watch_text(state.get('activity'))}"
+    took = watch_span(state, now)
+    lines += [f"{now_line} · {took}" if took else now_line, ""]
+
+    tasks = dicts("tasks")
+    rounds = sorted(dicts("review"), key=lambda r: r.get("round") if isinstance(r.get("round"), int) else 0)
+    for p in dicts("phases"):
+        status = p.get("status")
+        label = watch_text(p.get("label") or p.get("id"))
+        span = "skipped" if status == "skipped" else watch_span(p, now)
+        lines.append(f"{WATCH_PHASE_MARKS.get(status, '·')} {label:<10}  {span}".rstrip())
+        if p.get("id") == "exec" and tasks:
+            done = sum(1 for t in tasks if t.get("status") == "done")
+            row = f"    ✓ {done}/{len(tasks)}"
+            cur = next((t for t in tasks if t.get("status") == "run"), None)
+            if cur is not None:
+                row += f" · Task {watch_text(cur.get('n'))} · {watch_text(cur.get('title'))}"
+            lines.append(row)
+        if p.get("id") == "review" and rounds:
+            for r in rounds:
+                verdict = r.get("verdict") or r.get("milestone") or "reviewing"
+                lines.append(f"    r{watch_text(r.get('round'))} {watch_text(verdict)}")
+            unresolved = len(dicts("unresolved"))
+            deferred = len(dicts("deferred"))
+            lines.append(f"    unresolved {unresolved} · deferred {deferred}")
+
+    if progress_lines:
+        lines += ["", "Progress"]
+        lines += [f"  {watch_text(line)}" for line in progress_lines]
+    width = max(width, 10)
+    return "\n".join(watch_fit(line, width) for line in lines)
+
+
+def progress_tail(path: Any, n: int = WATCH_PROGRESS_LINES) -> list[str]:
+    """The last n non-empty lines of the progress log (read from its last WATCH_PROGRESS_TAIL bytes); [] when there
+    is none or it cannot be read."""
+    if not isinstance(path, str) or not path:
+        return []
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - WATCH_PROGRESS_TAIL))
+            data = f.read()
+    except OSError:
+        return []
+    lines = data.decode("utf-8", errors="replace").splitlines()
+    if len(data) < size:
+        lines = lines[1:]  # the first line may be cut
+    return [line.rstrip() for line in lines if line.strip()][-n:]
+
+
+def watch_urls(run: Path) -> list[str]:
+    """The dashboard addresses of a server answering now; [] when none does or serve.json is bad (no warning: it
+    would land in the middle of the frames)."""
+    try:
+        cfg = serve_config()
+    except MtError:
+        return []
+    return dashboard_urls(serve_probe(cfg["port"]).marker, run)
+
+
+def watch_render(run: Path, urls: list[str]) -> str:
+    """A frame of the run as it is now; an unreadable state.json is a frame with the error, never a failure."""
+    width = shutil.get_terminal_size().columns
+    try:
+        state = load(run)
+    except MtError as e:
+        lines = [f"make-task · {watch_text(run.name)}", f"! cannot read state.json: {watch_text(e.__cause__ or e)}"]
+        return "\n".join(watch_fit(line, max(width, 10)) for line in lines)
+    return watch_frame(state, width, urls, progress_tail(state.get("progress_path")), now())
+
+
+def cmd_watch(args: argparse.Namespace) -> int:
+    if not 0 < args.interval < float("inf"):
+        raise MtError(f"watch: --interval must be a number of seconds above 0, got {args.interval:g}")
+    run = resolve_run(args.run)
+    if args.once:
+        print(watch_render(run, watch_urls(run)))
+        return 0
+    last: str | None = None
+    urls: list[str] = []
+    probed: float | None = None
+    try:
+        while True:
+            t = time.monotonic()
+            if probed is None or t - probed >= WATCH_PROBE_EVERY:
+                urls, probed = watch_urls(run), t
+            frame = watch_render(run, urls)
+            if frame != last:
+                sys.stdout.write(WATCH_CLEAR + frame + "\n")
+                sys.stdout.flush()
+                last = frame
+            time.sleep(args.interval)
+    except KeyboardInterrupt:
+        return 0
+
+
 # ---------------------------------------------------------------- cli
 
 
@@ -5506,6 +5670,20 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--from", dest="src", required=True, metavar="DIR", help="the worktree's tasks dir")
     a.add_argument("--to", dest="dest", required=True, metavar="DIR", help="the main checkout's tasks dir")
     a.set_defaults(func=cmd_revmux_archive)
+
+    p = sub.add_parser(
+        "watch",
+        help="show the run as a text dashboard in this terminal, redrawn when it changes (Ctrl+C stops it)",
+    )
+    p.add_argument(
+        "--interval",
+        type=float,
+        default=WATCH_INTERVAL,
+        metavar="S",
+        help=f"seconds between frames (default {WATCH_INTERVAL:g})",
+    )
+    p.add_argument("--once", action="store_true", help="print one frame, without terminal escapes, and exit")
+    p.set_defaults(func=cmd_watch)
 
     p = sub.add_parser(
         "serve",
