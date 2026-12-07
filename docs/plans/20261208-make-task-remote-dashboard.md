@@ -290,9 +290,9 @@
 
 ### Task 9: [Final] Update documentation
 
-- [ ] update README.md if needed
-- [ ] update CLAUDE.md if new patterns discovered
-- [ ] move this plan to `docs/plans/completed/`
+- [x] update README.md if needed
+- [x] update CLAUDE.md if new patterns discovered (skills/make-task/CLAUDE.md already covers them since task 7; no root CLAUDE.md)
+- [x] move this plan to `docs/plans/completed/` (skipped - the orchestrator moves the plan at the end)
 
 ## Post-Completion
 
