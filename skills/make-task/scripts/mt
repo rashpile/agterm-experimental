@@ -124,7 +124,14 @@ ThreadingHTTPServer per address, on 127.0.0.1 and the listen addresses of
 <config root>/serve.json ({"listen": [IPv4 ...], "port": 8733, "autostart": true}, every
 key optional; 0.0.0.0, IPv6 and non-IP values are config errors). 127.0.0.1 not bound →
 exit 1; another address not bound → a stderr line and a retry every 30 s. A Host header
-other than <bound address>:<port> or localhost:<port> gets 421. Routes (query string
+other than <bound address>:<port> or localhost:<port> gets 421 (DNS rebinding). A request
+another site's page made gets 403, so that page cannot run index.js, state.js or an
+artifact .js under its own window.mt* callback: Sec-Fetch-Site other than same-origin or
+none, unless Sec-Fetch-Mode is navigate; without Sec-Fetch-Site (every browser on a plain-http
+listen address, older browsers), an Origin or Referer naming another host, except for / and
+*.html, and a request for a file served as JavaScript that has no Origin or Referer naming
+this host (the other page can drop both). The pages load their scripts same-origin, which
+sends that Referer; other files (mt's probe of /.mt-serve) need no header. Routes (query string
 dropped): /.mt-serve, the marker {"mt_serve": 1, "pid", "listen": [bound addresses],
 "port"}; / → index.html; /<run>/wrapup/<rel> → a file in the directory of the page
 `artifact wrapup` registered; anything else a file under the root. A dot segment, `..`, a
@@ -4950,6 +4957,10 @@ SERVE_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".htm": "text/html; charset=utf-8",
 }
+# Content-Type values a browser runs from a script tag; nosniff keeps every other type from running
+SERVE_SCRIPT_TYPES = frozenset(
+    {"text/javascript", "application/javascript", "application/x-javascript", "text/ecmascript", "application/ecmascript"}
+)
 
 
 def serve_config() -> dict[str, Any]:
@@ -5004,6 +5015,12 @@ def serve_content_type(path: str) -> str:
         return SERVE_TYPES[ext]
     ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
     return f"{ctype}; charset=utf-8" if ctype.startswith("text/") else ctype
+
+
+def serve_script(path: str) -> bool:
+    """True when `path` is served as JavaScript: the one kind of answer another site's page can use (a script
+    tag runs it in that page without CORS); it cannot read any other file."""
+    return serve_content_type(path).split(";", 1)[0].strip() in SERVE_SCRIPT_TYPES
 
 
 def contained_file(base: str | Path, parts: list[str]) -> str | None:
@@ -5083,6 +5100,41 @@ class ServeHandler(http.server.BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
+    def cross_site(self, host: str, raw: str) -> bool:
+        """True for a request (path `raw`, query dropped) another site's page may have made for anything but a
+        navigation. Such a page can run a served JavaScript file (serve_script) in its own context, since a
+        script tag needs no CORS, and read the run through the window.mt* callback it defined.
+
+        With Sec-Fetch-Site (the browser sets it; a page can neither set nor drop it): same-origin and none
+        pass, any other value only for Sec-Fetch-Mode: navigate (the other site cannot read a page it opens).
+        Without it (every browser on a plain-http listen address, older browsers on 127.0.0.1, http.client):
+        an Origin or Referer naming another host than `host` refuses everything but a page (`/` or *.html),
+        and a script passes only when an Origin or Referer names `host`. The other page decides whether these
+        headers are sent (a script tag sends no Origin, referrerpolicy=no-referrer drops Referer), so their
+        absence never lets a script through. The pages load their scripts same-origin under the default
+        referrer policy, which sends that Referer; mt's probe asks for /.mt-serve, which is JSON."""
+        site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if site:
+            if site in ("same-origin", "none"):
+                return False
+            return (self.headers.get("Sec-Fetch-Mode") or "").strip().lower() != "navigate"
+        path = urllib.parse.unquote(raw, errors="replace")  # the name resolve() serves and types the answer by
+        if path == "/" or path.endswith(".html"):
+            return False
+        own = False
+        for name in ("Origin", "Referer"):
+            value = self.headers.get(name)
+            if value is None:
+                continue
+            try:
+                netloc = urllib.parse.urlsplit(value.strip()).netloc.lower()
+            except ValueError:
+                return True
+            if netloc != host:
+                return True
+            own = True
+        return serve_script(path) and not own
+
     def answer(self) -> None:
         mt = self.server.mt
         host = (self.headers.get("Host") or "").strip().lower()
@@ -5090,6 +5142,9 @@ class ServeHandler(http.server.BaseHTTPRequestHandler):
             self.fail(421)
             return
         raw = self.path.split("?", 1)[0].split("#", 1)[0]
+        if self.cross_site(host, raw):
+            self.fail(403)
+            return
         if raw == "/.mt-serve":
             body = (json.dumps(mt.marker()) + "\n").encode()
             self.send_response(200)

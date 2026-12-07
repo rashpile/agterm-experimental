@@ -30,14 +30,21 @@ class Reply:
     body: bytes
 
 
-def request(port: int, path: str, method: str = "GET", host: str | None = None) -> Reply:
+def request(
+    port: int, path: str, method: str = "GET", host: str | None = None, headers: dict[str, str] | None = None
+) -> Reply:
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     try:
-        conn.request(method, path, headers={"Host": host or f"127.0.0.1:{port}"})
+        conn.request(method, path, headers={"Host": host or f"127.0.0.1:{port}", **(headers or {})})
         resp = conn.getresponse()
         return Reply(resp.status, {k.lower(): v for k, v in resp.getheaders()}, resp.read())
     finally:
         conn.close()
+
+
+def own(port: int) -> dict[str, str]:
+    """The Referer the run's own page sends with a script it loads (no Sec-Fetch-* on a plain-http address)."""
+    return {"Referer": f"http://127.0.0.1:{port}/{RUN}/dashboard.html"}
 
 
 @pytest.fixture
@@ -55,6 +62,8 @@ def served(tmp_path: Path) -> Iterator[tuple[Any, Path]]:
     (wrap / "img").mkdir(parents=True)
     (wrap / "index.html").write_text("<!doctype html><title>wrapup</title>")
     (wrap / "img" / "a.svg").write_text("<svg/>")
+    (wrap / "app.js").write_text("window.mtState({});\n")
+    (wrap / "mod.mjs").write_text("export {};\n")
     (tmp_path / "secret.txt").write_text("secret")
     (wrap / "out.txt").symlink_to(tmp_path / "secret.txt")
     (run / "leak.txt").symlink_to(tmp_path / "secret.txt")
@@ -126,15 +135,15 @@ def test_serves_pages_and_scripts(served):
     assert r.headers["content-length"] == str(len(r.body))
 
     for path in (f"/{RUN}/state.js", f"/{RUN}/state.js?123", f"/{RUN}/state.js?t=1#x"):
-        r = request(srv.port, path)
+        r = request(srv.port, path, headers=own(srv.port))
         assert r.status == 200 and r.body == b"window.mtState({});\n", path
         assert r.headers["content-type"].startswith("text/javascript")
-    assert request(srv.port, f"/{RUN}/artifacts/plan.js").status == 200
+    assert request(srv.port, f"/{RUN}/artifacts/plan.js", headers=own(srv.port)).status == 200
 
     r = request(srv.port, "/")
     assert r.status == 200 and b"runs" in r.body
     assert r.headers["content-type"] == "text/html; charset=utf-8"
-    assert request(srv.port, "/index.js").status == 200
+    assert request(srv.port, "/index.js", headers=own(srv.port)).status == 200
 
 
 def test_head_has_headers_and_no_body(served):
@@ -176,7 +185,7 @@ def test_marker_names_the_bound_addresses(served):
 )
 def test_refuses_paths_outside_or_hidden(served, path):
     srv, _ = served
-    r = request(srv.port, path)
+    r = request(srv.port, path, headers=own(srv.port))
     assert r.status == 404, path
     assert r.headers["cache-control"] == "no-store" and r.headers["x-content-type-options"] == "nosniff"
 
@@ -197,6 +206,139 @@ def test_host_must_name_the_server(served):
     assert request(srv.port, "/", host=f"10.0.0.2:{srv.port}").status == 421, "an address not bound"
     assert request(srv.port, "/", host=f"localhost:{srv.port}").status == 200
     assert request(srv.port, "/", host=f"LocalHost:{srv.port}").status == 200
+
+
+# JavaScript, which a script tag on another site can run; DATA are files that site cannot read (no CORS, nosniff)
+SCRIPTS = [
+    "/index.js",
+    f"/{RUN}/state.js",
+    f"/{RUN}/artifacts/plan.js",
+    f"/{RUN}/wrapup/app.js",
+    f"/{RUN}/wrapup/mod.mjs",
+]
+DATA = ["/.mt-serve", f"/{RUN}/state.json", f"/{RUN}/wrapup/img/a.svg"]
+PAGES = ["/", "/index.html", f"/{RUN}/dashboard.html", f"/{RUN}/wrapup/index.html"]
+
+
+@pytest.mark.parametrize("site", ["same-origin", "none", "Same-Origin"])
+@pytest.mark.parametrize("path", SCRIPTS + DATA + PAGES)
+def test_own_pages_and_typed_urls_pass_sec_fetch_site(served, site, path):
+    srv, _ = served
+    for mode in ("no-cors", "navigate", "cors"):
+        r = request(srv.port, path, headers={"Sec-Fetch-Site": site, "Sec-Fetch-Mode": mode})
+        assert r.status == 200, (path, site, mode)
+
+
+@pytest.mark.parametrize("site", ["cross-site", "same-site", "bogus"])
+def test_another_site_cannot_load_the_scripts(served, site):
+    """A script tag on another site (another port on 127.0.0.1 is same-site) is refused, before the path is
+    resolved, so a missing run answers the same; a navigation from that site still opens the page."""
+    srv, _ = served
+    for path in [*SCRIPTS, *DATA, *PAGES, "/no-such-run/state.js"]:
+        for mode in ("no-cors", "cors", ""):
+            r = request(srv.port, path, headers={"Sec-Fetch-Site": site, "Sec-Fetch-Mode": mode, **own(srv.port)})
+            assert r.status == 403, (path, site, mode)
+            assert b"window.mt" not in r.body
+    for path in [*SCRIPTS, *DATA, *PAGES]:
+        r = request(srv.port, path, headers={"Sec-Fetch-Site": site, "Sec-Fetch-Mode": "Navigate"})
+        assert r.status == 200, (path, site)
+    assert (
+        request(
+            srv.port, "/no-such-run/state.js", headers={"Sec-Fetch-Site": site, "Sec-Fetch-Mode": "navigate"}
+        ).status
+        == 404
+    )
+
+
+@pytest.mark.parametrize("header", ["Origin", "Referer"])
+def test_without_sec_fetch_a_foreign_origin_or_referer_is_refused(served, header):
+    srv, _ = served
+    origin = f"http://127.0.0.1:{srv.port}"
+    for value in (
+        "http://evil.example",
+        "http://evil.example/page.html",
+        f"http://localhost:{srv.port}/x",
+        f"http://127.0.0.1:{srv.port + 1}/x",
+        "null",
+        "",
+        "http://[bad",
+    ):
+        for path in SCRIPTS + DATA:
+            assert request(srv.port, path, headers={header: value}).status == 403, (path, value)
+        for path in PAGES:
+            assert request(srv.port, path, headers={header: value}).status == 200, (path, value)
+    for path in SCRIPTS + DATA + PAGES:
+        assert request(srv.port, path, headers={header: f"{origin}/{RUN}/dashboard.html"}).status == 200, path
+        assert request(srv.port, path, headers={header: origin}).status == 200, path
+    host = f"localhost:{srv.port}"
+    assert request(srv.port, "/index.js", host=host, headers={header: f"http://LocalHost:{srv.port}/"}).status == 200
+    assert request(srv.port, "/index.js", host=host, headers={header: f"{origin}/"}).status == 403
+
+
+def test_without_sec_fetch_a_script_needs_its_own_host_named(served):
+    """A script tag sends no Origin and referrerpolicy=no-referrer drops the Referer, so without Sec-Fetch-Site
+    a script with neither header is refused, before the path is resolved (a missing run answers the same), and
+    under any spelling resolve() would serve as JavaScript. One own header is enough; a foreign one beside it
+    still refuses."""
+    srv, _ = served
+    origin = f"http://127.0.0.1:{srv.port}"
+    for path in [
+        *SCRIPTS,
+        "/no-such-run/state.js",
+        f"/{RUN}/state%2Ejs",
+        f"/{RUN}/state%2ejs?x=1",
+        f"/{RUN}/STATE.JS",
+        f"/{RUN}/artifacts/plan.js%3Fx.html.js",
+    ]:
+        r = request(srv.port, path)
+        assert r.status == 403, path
+        assert b"window.mt" not in r.body
+    for path in SCRIPTS:
+        assert request(srv.port, path, headers={"Origin": origin}).status == 200, path
+        assert request(srv.port, path, headers={"Referer": f"{origin}/index.html"}).status == 200, path
+        r = request(srv.port, path, headers={"Origin": origin, "Referer": "http://evil.example/"})
+        assert r.status == 403, path
+        r = request(srv.port, path, headers={"Origin": "http://evil.example", "Referer": f"{origin}/"})
+        assert r.status == 403, path
+    assert request(srv.port, f"/{RUN}/state%2Ejs", headers=own(srv.port)).status == 200
+    assert request(srv.port, "/no-such-run/state.js", headers=own(srv.port)).status == 404
+
+
+def test_no_browser_headers_pass_for_pages_and_data(served):
+    """mt's own probe (http.client, /.mt-serve) and a bookmark in a browser without Sec-Fetch-* reach every
+    file but a script."""
+    srv, _ = served
+    for path in DATA + PAGES + [f"/{RUN}/dash%62oard.html"]:
+        assert request(srv.port, path).status == 200, path
+    assert MT.serve_probe(srv.port).marker == {
+        "mt_serve": 1,
+        "pid": MT.os.getpid(),
+        "listen": ["127.0.0.1"],
+        "port": srv.port,
+    }
+
+
+@pytest.mark.parametrize("page", ["dashboard.html", "viewer.html", "index.html", "doc.html"])
+def test_pages_keep_the_default_referrer_policy(page):
+    """Over a plain-http listen address the pages' own script loads pass only by their same-origin Referer."""
+    assert "referrer" not in (MT.ASSETS / page).read_text().lower()
+
+
+def test_serve_script_follows_the_served_type():
+    for path in ("/a.js", "/a.mjs", "/x/A.JS", "/wrapup/app.Js"):
+        assert MT.serve_script(path), path
+    for path in ("/", "/a.json", "/a.html", "/a.js.html", "/a.svg", "/a.css", "/a.txt", "/a", "/a.js/"):
+        assert not MT.serve_script(path), path
+
+
+def test_sec_fetch_site_wins_over_referer(served):
+    srv, _ = served
+    r = request(srv.port, "/index.js", headers={"Sec-Fetch-Site": "same-origin", "Referer": "http://evil.example/"})
+    assert r.status == 200
+    r = request(
+        srv.port, "/index.js", headers={"Sec-Fetch-Site": "cross-site", "Referer": f"http://127.0.0.1:{srv.port}/"}
+    )
+    assert r.status == 403
 
 
 def test_missing_index_page_is_404(served):

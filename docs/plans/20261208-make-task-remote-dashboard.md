@@ -69,6 +69,15 @@
   Маркер сообщает реально привязанные адреса; `dashboard_urls` везде строятся из них, а не из конфига.
 - **Проверка `Host`** (защита от DNS rebinding из браузера на Mac): запрос с `Host`, не равным
   `<привязанный адрес>:<port>` или `localhost:<port>`, получает 421 Misdirected Request.
+- **Чужой сайт** (подключение `index.js`/`state.js`/`artifacts/<id>.js` тегом `<script>` со страницы
+  другого сайта): 403, если `Sec-Fetch-Site` не `same-origin`/`none` и `Sec-Fetch-Mode` не `navigate`;
+  без `Sec-Fetch-Site` (любой браузер на plain-http адресе из `listen`, старые браузеры) — если `Origin`
+  или `Referer` называют другой хост (кроме `/` и `*.html`), а для файла, отдаваемого как JavaScript, —
+  ещё и когда ни `Origin`, ни `Referer` не называют этот хост: чужая страница может убрать оба заголовка
+  (тег `<script>` не шлёт `Origin`, `referrerpolicy="no-referrer"` убирает `Referer`), поэтому их
+  отсутствие скрипт не пропускает. Свои страницы грузят скрипты с того же origin и шлют `Referer`;
+  проба `mt` запрашивает `/.mt-serve` (JSON) и заголовков не требует. Прочие файлы чужая страница
+  прочитать не может (нет CORS, `nosniff`).
 - **Индекс прогонов**: `index.json` (словарь run id → сводка) и `index.js` (`window.mtIndex(<json>)`)
   в корне. Обновляет `save()` под `fcntl.flock` (`<root>/index.lock`), только когда сводка изменилась.
 - **`assets/index.html`** — страница всех прогонов; `mt init` копирует её в корень.
