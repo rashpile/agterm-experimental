@@ -399,8 +399,8 @@ except the plan reviewer (Plan step 3: `Plan`, without `bypassPermissions`). One
    last line that is exactly ```` ``` ```` (stats has fences inside its prompt; the outer pair is the first
    and the last). The wrapper names `USER_RULES` and `FINDINGS_LIST` itself and must not be passed on.
 2. Append the addenda: task → the profile's `## exec` section (when `<profile_dir>/profile.md` has one),
-   then harness; fixer → harness + fixer; finalizer → harness, plus no-origin when `has_origin` is false.
-   Stats gets none (it is read-only). The harness comes after the profile section, so its rules win.
+   then harness; fixer → harness + fixer; finalizer → harness, plus no-origin when `has_origin` is false,
+   plus local-base when `base_ref` is the local `default_branch` (`mt status`). Stats gets none (it is read-only). The harness comes after the profile section, so its rules win.
 3. Substitute every structural placeholder:
 
    | token | value |
@@ -493,6 +493,22 @@ settle an open question; only the findings listed are in scope.
 THIS REPOSITORY HAS NO origin REMOTE: skip every git fetch and every rebase step above. Wherever the
 instructions say origin/DEFAULT_BRANCH, use DEFAULT_BRANCH instead, in every command. A rebase skipped
 for this reason is not a failure; report it as "rebase skipped (no origin)".
+```
+
+### Local-base addendum (finalizer, only when `base_ref` is `default_branch` and `has_origin` is true)
+
+Exec step 1's `mt branch-base` stores `base_ref` = `default_branch` only with `origin` and a local default
+ahead of `origin/<default>`, so the condition implies both. Append verbatim, then fill `<review_base>` with
+the stored `review_base`, as in the harness addendum (the Resolving step 4 grep catches an unfilled one):
+
+```text
+THE TASK'S BRANCH STARTS FROM THE LOCAL DEFAULT_BRANCH, WHICH HOLDS COMMITS origin/DEFAULT_BRANCH LACKS.
+A rebase onto origin/DEFAULT_BRANCH would rewrite them: skip every git fetch, and in place of the rebase
+above run: git rebase --onto DEFAULT_BRANCH <review_base>
+It replays only this task's commits and does nothing when DEFAULT_BRANCH has not moved. Wherever the
+instructions say origin/DEFAULT_BRANCH, use DEFAULT_BRANCH instead: where the commits are listed for
+squashing, the task's commits are DEFAULT_BRANCH..HEAD, and an interactive rebase for the squash starts at
+DEFAULT_BRANCH. Report the rebase as "onto local DEFAULT_BRANCH".
 ```
 
 ## Brainstorm
@@ -961,7 +977,7 @@ Whatever that round reports is final: no further loop; new gating findings or a 
    confirming round has not run → run that round first (Recovery), then set it. Any other cause → set it
    anyway; `mt done` then refuses `clean` and names why.
 2. **In place only, set the `.revmux/` edits aside first.** The finalizer rebases onto `origin/<default>`
-   and squashes with `git rebase -i`, and `git rebase` refuses to start while a tracked file has unstaged
+   (onto the local `<default>` with the local-base addendum) and squashes with `git rebase -i`, and `git rebase` refuses to start while a tracked file has unstaged
    changes. In place, `.revmux/` is the only dirt left in the tree, and an edited tracked profile (or a
    staged edit, unstaged at Exec step 1) would fail every rebase. The review is over, so save those edits
    as raw copies and put HEAD's version back for the finalizer, in one Bash call (idempotent: a rerun keeps
@@ -999,9 +1015,13 @@ Whatever that round reports is final: no further loop; new gating findings or a 
    Completion step 3, and every stop, puts the edits back.
 
    Then `mt checkpoint begin finalize`; resolve `prompts/finalizer.md`, append the harness addendum (plus the
-   no-origin addendum when `has_origin` is false), substitute every placeholder; one subagent (description
+   no-origin addendum when `has_origin` is false, plus the local-base addendum when `base_ref` is the local
+   `default_branch`), substitute every placeholder; one subagent (description
    "Finalize"); `mt checkpoint end finalize --result <ok|rebase failed|tests failed>` (`ok` also for a
-   rebase skipped for lack of `origin`; `mt done` accepts `clean` only after `ok`).
+   rebase skipped for lack of `origin`; `mt done` accepts `clean` only after `ok`). With the local-base
+   addendum a rebase onto `origin/<default>` never runs: the finalizer replays only the task's commits onto
+   the local `<default>` (`git rebase --onto <default> <review_base>`), so no commit before `review_base`
+   is rewritten.
 3. `mt review verify-final` → prints `unchanged` or `changed` (`changed` sets `review_stale`). It also
    stamps the checked `reviewed_sha`; `clean` needs that stamp. HEAD must hold exactly the reviewed
    content replayed onto its new base (whitespace, binary files and line positions count; a replay that
@@ -1210,7 +1230,10 @@ here is reported and does not block completion.
    final status nor anything before it. When it leaves an HTML page about the task, register that page:
    `mt artifact wrapup <absolute path of the page>`. The dashboard's Wrapup button, disabled until then,
    opens that file as it is, with its directory as the working directory.
-6. Final report: final status, the branch and (worktree mode) `worktree_path`, which tree was reviewed
+6. Final report: final status, the branch and (worktree mode) `worktree_path`, the base the branch started
+   from (`base_ref` from `mt status`, "not recorded" when it is null or unset, and whether Exec step 1's
+   `mt branch-base` moved it: its `moved` field, also the run's "Worktree branch moved" event on the
+   dashboard), which tree was reviewed
    (`reviewed_sha`) and the final HEAD, the dashboard addresses (`dashboard_urls` in `mt status`, when
    non-empty), the `info/exclude` edit if one was made, the archive copy of
    step 2 (worktree mode), the stash outcome of
@@ -1222,8 +1245,8 @@ here is reported and does not block completion.
    **Changes table: where the lines went.** Run `git -C <toplevel> diff --numstat <base> HEAD`, with
    `<base>` the stored `review_base` while it is still an ancestor of HEAD
    (`git -C <toplevel> merge-base --is-ancestor <review_base> HEAD`), else HEAD's merge-base with
-   `origin/<default_branch>` (`<default_branch>` without `origin`); say which base was used when it is not
-   `review_base`. Group the files by purpose, not by directory: the plan, tests, docs, one group for each
+   `base_ref` when it is set, else with `origin/<default_branch>`, else with `<default_branch>`; say which
+   base was used when it is not `review_base`. Group the files by purpose, not by directory: the plan, tests, docs, one group for each
    part of the change (a new component, a manager, a hook, a refactor that moved code), and code removed.
    One row per group: the group, its added and removed lines, its main files with their counts. Under the
    table: the totals, and the net lines of code outside tests, docs and the plan. Then one line on the

@@ -715,6 +715,31 @@ def test_branch_base_runs_after_the_branch_and_before_review_base() -> None:
     assert "against `base_ref` first" in finalize
 
 
+def test_local_base_addendum_replays_only_the_task_onto_the_local_default() -> None:
+    """With base_ref = the local default the finalizer must not rebase onto origin (it would rewrite the local
+    commits): the addendum replays from review_base onto the local default, and every step that builds the
+    finalizer prompt names it with its condition."""
+    head = "### Local-base addendum (finalizer, only when `base_ref` is `default_branch` and `has_origin` is true)"
+    assert TEXT.index("### No-origin addendum") < TEXT.index(head) < TEXT.index("## Brainstorm")
+    addendum = section(TEXT, head, "## Brainstorm")
+    block = addendum[addendum.index("```text\n") : addendum.rindex("```")]
+    assert "git rebase --onto DEFAULT_BRANCH <review_base>" in block
+    assert "DEFAULT_BRANCH..HEAD" in block
+    assert "skip every git fetch" in block and 'Report the rebase as "onto local DEFAULT_BRANCH"' in block
+    assert not re.search(r"\bmt [a-z]", block), "a project override of finalizer.md never sees mt commands"
+    assert not re.search(r"\bstep \d", block, re.IGNORECASE),"no step numbers: an overridden finalizer.md may number differently"
+    assert "fill `<review_base>`" in flat(addendum)
+    resolving = flat(section(TEXT, "### Resolving and substituting", "### Harness addendum (task, fixer, finalizer)"))
+    step2 = resolving[resolving.index("2. Append the addenda:") : resolving.index("3. Substitute")]
+    assert "plus local-base when `base_ref` is the local `default_branch`" in step2
+    finalize = flat(section(TEXT, "### Finalize", "### Stats (best-effort)"))
+    assert "plus the local-base addendum when `base_ref` is the local `default_branch`" in finalize
+    assert "With the local-base addendum a rebase onto `origin/<default>` never runs" in finalize
+    completion = flat(section(TEXT, "### Completion", "## Errors"))
+    assert "merge-base with `base_ref` when it is set, else with `origin/<default_branch>`" in completion
+    assert "the base the branch started from (`base_ref`" in completion and "`moved` field" in completion
+
+
 def test_worktree_mode_names_no_git_the_isolation_guard_refuses() -> None:
     """After EnterWorktree Claude Code refuses `git -C <main_checkout>`, git inside `$(...)`, a `cd` into the main
     checkout next to git, and Write/Edit into the main checkout; those reads go through mt."""

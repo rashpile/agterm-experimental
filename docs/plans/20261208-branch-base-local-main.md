@@ -179,23 +179,23 @@
 - Modify: `skills/make-task/SKILL.md`
 - Modify: `skills/make-task/tests/test_skill_md.py`
 
-- [ ] add a section "### Local-base addendum (finalizer, only when `base_ref` is `default_branch` and
+- [x] add a section "### Local-base addendum (finalizer, only when `base_ref` is `default_branch` and
       `has_origin` is true)" after the No-origin addendum, with the text from Technical Details
-- [ ] Subagent prompts step 2 and Harness-addendum fill rules: finalizer gets harness, plus no-origin when
+- [x] Subagent prompts step 2 and Harness-addendum fill rules: finalizer gets harness, plus no-origin when
       `has_origin` is false, plus local-base when `base_ref` is the local default; `<review_base>` in it is
       filled the same way and the placeholder check catches an unfilled one
-- [ ] Finalize step 2: append the local-base addendum when it applies; state that in that case a rebase onto
+- [x] Finalize step 2: append the local-base addendum when it applies; state that in that case a rebase onto
       `origin/<default>` never runs
-- [ ] Completion step 6 changes table: the fallback merge-base is with `base_ref` when set, else
+- [x] Completion step 6 changes table: the fallback merge-base is with `base_ref` when set, else
       `origin/<default_branch>`, else `<default_branch>`; the final report says which base the branch started
       from (`base_ref`, and whether `branch-base` moved it)
-- [ ] write tests in `test_skill_md.py`: the addendum section exists, holds `git rebase --onto DEFAULT_BRANCH
+- [x] write tests in `test_skill_md.py`: the addendum section exists, holds `git rebase --onto DEFAULT_BRANCH
       <review_base>` and `DEFAULT_BRANCH..HEAD`, names no `mt` command; Finalize step 2 and Subagent prompts
       step 2 name it with its condition; the fixer-addendum slice test still finds its bounds
-- [ ] verify all requirements from Overview are implemented; edge cases (equal, behind, diverged, no origin,
+- [x] verify all requirements from Overview are implemented; edge cases (equal, behind, diverged, no origin,
       in place own branch, detached, baseRef=head) covered by tests
-- [ ] run the full test suite: `uv run --with pytest --with markdown-it-py --with mdit-py-plugins --with pyyaml pytest skills/make-task/tests -q`
-- [ ] run `uvx ruff check skills/make-task/scripts/mt skills/make-task/tests` (default config); fix what the
+- [x] run the full test suite: `uv run --with pytest --with markdown-it-py --with mdit-py-plugins --with pyyaml pytest skills/make-task/tests -q`
+- [x] run `uvx ruff check skills/make-task/scripts/mt skills/make-task/tests` (default config); fix what the
       change introduced
 
 ### Task 5: [Final] Update documentation
