@@ -244,15 +244,18 @@
 - Modify: `skills/make-task/README.md`
 - Modify: `docs/superpowers/specs/2026-12-07-make-task-proof-of-done-design.md` (status line only)
 
-- [ ] README: the scenario question, the proof step, `proof.md` and the Proof view in the menu
-- [ ] design doc status line: the pilot is implemented on this branch (one line)
-- [ ] verify every item of the Overview and the design's scenarios 1–3 is implemented (SKILL.md text for 1,
+- [x] README: the scenario question, the proof step, `proof.md` and the Proof view in the menu
+- [x] design doc status line: the pilot is implemented on this branch (one line)
+- [x] verify every item of the Overview and the design's scenarios 1–3 is implemented (SKILL.md text for 1,
       Proof view for 2, outcome and report for 3)
-- [ ] build a temp run with the tests' helpers or a small script, register a `proof.md` with a `proof/s1.png`,
+- [x] ➕ `assets/prompts/prover.md`: blank lines between the `proof.md` field lines (the Proof view ran
+      `Status:`/`Command:`/`Observed:` together into one paragraph, seen in the headless screenshot), with a
+      `test_prover.py` test that renders the shape
+- [x] build a temp run with the tests' helpers or a small script, register a `proof.md` with a `proof/s1.png`,
       and open `viewer-proof.html` under `file://` and through `mt serve` on a free port to see the frame
       render (headless browser screenshot); stop the server afterwards; with no headless browser available,
       log it as a `[deviation]` and check the served html and png instead
-- [ ] run the full test suite: `uv run --with pytest --with markdown-it-py --with mdit-py-plugins --with pyyaml pytest skills/make-task/tests -q`
+- [x] run the full test suite: `uv run --with pytest --with markdown-it-py --with mdit-py-plugins --with pyyaml pytest skills/make-task/tests -q`
 
 ## Post-Completion
 *Items requiring manual intervention or external systems - no checkboxes, informational only*

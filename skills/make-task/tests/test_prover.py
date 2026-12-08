@@ -53,6 +53,19 @@ def test_prover_prompt_carries_the_statuses_safety_and_frames() -> None:
     assert "Link frames as `proof/<file>`" in text
 
 
+def test_prover_prompt_shape_renders_each_field_as_its_own_paragraph() -> None:
+    """The proof.md shape in the prompt, rendered as the Proof view renders it: Status, Command and Observed
+    do not run together into one paragraph, and the frame stays an image."""
+    lines = prover_text().splitlines()
+    start = lines.index("    # Proof")
+    end = next(i for i in range(start, len(lines)) if lines[i].startswith("- "))
+    shape = "\n".join(line[4:] for line in lines[start:end])
+    html, _ = MT.render_markdown(shape)
+    for field in ("Status:", "Command:", "Observed:", "Reason:"):
+        assert f"<p>{field}" in html
+    assert '<img src="proof/s1-after.png"' in html
+
+
 def test_prover_prompt_examples_are_generic() -> None:
     """No device or project named in the examples."""
     lowered = prover_text().lower()

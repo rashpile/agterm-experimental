@@ -1,6 +1,6 @@
 # make-task: сценарии пользователя и proof of done (черновик)
 
-Статус: черновик, обсуждение. Ничего не реализовано. Сверен с make-task на 2026-12-08.
+Статус: пилот (раздел «Ревью Codex (2026-12-08) и версия для пилота») реализован на ветке make-task-proof-of-done-pilot, план `docs/plans/20261208-make-task-proof-of-done-pilot.md`.
 
 Источник идей: видео «The New Rules of Building With AI» (Nate Herk по докладу Lauren Tan), правила 1 и 2:
 

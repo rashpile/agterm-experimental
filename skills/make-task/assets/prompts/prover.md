@@ -76,14 +76,21 @@ only for `fail` (followed by the steps that reproduce it), `Missing:` only for `
 
     ## 1. <scenario text>
     Status: pass | fail | blocked | n/a
+
     Command: `<the command or the steps you ran>`
+
     Observed: <what you saw, with an output excerpt for a command-line scenario>
+
     Expected: <what the scenario says> / Got: <what you saw>        (fail only)
+
     Missing: <the condition that was missing>                       (blocked only)
+
     Reason: <why it is outside this task, and what covers it>       (n/a only)
 
     ![1 after](proof/s1-after.png)
 
+- Keep the blank line between field lines: the Proof view renders markdown, and without it the fields run
+  together into one paragraph.
 - Link frames as `proof/<file>` exactly (relative, no leading slash, no `..`): other image paths are not shown.
 - When a fix only takes effect under a condition that matters to the user (an app restart, a page reload,
   a new session, a reinstall), say so in the scenario's section.
