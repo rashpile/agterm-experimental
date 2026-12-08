@@ -202,7 +202,7 @@ checkpoints say how far the review got:
 | `review.fix.leftovers`, no `confirming` round after it | the confirming round (Leftovers question); never Finalize first: `mt done` refuses `clean` when `reviewed_sha` is not the `head` of the last finished round |
 | `finalize`, `verified_sha` unset or not `reviewed_sha` | Finalize step 3 |
 | `finalize`, `verified_sha` equal to `reviewed_sha` | Finalize step 4, then Stats, then Completion through the proof step (step 3) when no `proof` checkpoint exists |
-| `proof`, `final_status` unset | Completion step 4 (the stash restore) and on; never a second proof |
+| `proof`, `final_status` unset | `mt artifact proof <state_dir>/proof.md` when `proof.md` exists (the session may have stopped before it), then Completion step 4 (the stash restore) and on; never a second proof |
 
 Other phases: brainstorm running with no `<state_dir>/design.md` → resume at Brainstorm step 2, building
 on the assumptions and decisions recorded so far (under `interactive` also on `<state_dir>/design-draft.md`,
@@ -1111,7 +1111,8 @@ here is reported and does not block completion.
       refuses it (set by an earlier attempt, and HEAD moved since), still `mt checkpoint begin proof`, then
       no prover: the result is `blocked` and the report names both commits.
    2. The prompt, from this skill's own `assets/prompts/prover.md` (Resolving step 1's resolve-file and
-      fence stripping do not apply, and it gets no addendum). Substitute:
+      fence stripping do not apply, and it gets no addendum: the prompt carries the Worktree isolation shell
+      rules itself). Substitute:
 
       | token | value |
       |---|---|

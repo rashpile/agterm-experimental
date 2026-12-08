@@ -53,20 +53,46 @@ def test_prover_prompt_carries_the_statuses_safety_and_frames() -> None:
     assert "Link frames as `proof/<file>`" in text
 
 
-def test_prover_prompt_records_and_matches_each_pid_by_start_time_and_command() -> None:
+def test_prover_prompt_records_each_pid_and_matches_it_by_start_time() -> None:
     """A rerun prover has no memory of the earlier attempt: the pids file records each PID's start time and
     command line, and both the earlier-attempt cleanup (STEP 1) and the final one (STEP 6) stop a PID only when
-    both still match, so a PID the system reused for another process is left alone."""
+    its start time still matches, so a reused PID is left alone. The command line only names the process: a
+    wrapper that execs into the server, or a server that renames itself, still gets stopped."""
     text = " ".join(prover_text().split())
     step1 = text[text.index("STEP 1 -") : text.index("STEP 2 -")]
     step3 = text[text.index("STEP 3 -") : text.index("Statuses (")]
     step6 = text[text.index("STEP 6 -") : text.index("STEP 7 -")]
     record = "its PID, a tab, its start time as `ps -o lstart= -p <pid>` prints it, a tab, its command line as `ps -o command= -p <pid>` prints it"
     assert record in step3
-    assert "both `ps -o lstart= -p <pid>` and `ps -o command= -p <pid>` print exactly the start time and command line recorded" in step1
-    assert "A line without both recorded is never stopped" in step1
-    assert "by STEP 1's rule (still running, start time and command line as recorded)" in step6
+    assert "A later attempt stops it only when its start time still matches." in step3
+    assert "`ps -o lstart= -p <pid>` prints exactly the start time recorded on that line" in step1
+    assert "The recorded command line only names the process in the report" in step1
+    assert "`ps -o command=" not in step1
+    assert "A line without a start time is never stopped" in step1
+    assert "by STEP 1's rule (still running, start time as recorded)" in step6
+    assert "command line as recorded" not in text and "both still match" not in text
     assert "Stop every process" not in text
+
+
+def test_prover_prompt_follows_the_worktree_shell_rules() -> None:
+    """The prover gets no addendum, so its prompt carries the one-command-per-call rule, the retry after a
+    worktree refusal, and a way to read a background PID without `$!`."""
+    text = " ".join(prover_text().split())
+    step3 = text[text.index("STEP 3 -") : text.index("Statuses (")]
+    assert "one plain command per Bash call, with no `;` or `&&` chain and no shell variable" in step3
+    assert "When a command is refused because the session is isolated in a worktree, rewrite it" in step3
+    assert "a refusal is not a reason for `blocked`" in step3
+    assert "`lsof -ti :<port>`" in step3 and "not through a shell variable such as `$!`" in step3
+
+
+def test_prover_prompt_keeps_real_data_out_of_the_served_proof_dir() -> None:
+    """PROOF_DIR sits under the state root the run's pages are served from, so the prover makes demo data there
+    and never copies a real config or data directory in."""
+    text = " ".join(prover_text().split())
+    step3 = text[text.index("STEP 3 -") : text.index("Statuses (")]
+    assert "No real user data, and no copy of it" in step3
+    assert "create demo data under PROOF_DIR/tmp" in step3
+    assert "copy a config" not in text and "disposable copy" not in text
 
 
 def test_prover_prompt_shape_renders_each_field_as_its_own_paragraph() -> None:

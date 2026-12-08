@@ -1368,7 +1368,11 @@ def test_proof_recovery_rows() -> None:
     assert rows["`finalize`, `verified_sha` equal to `reviewed_sha`"] == (
         "Finalize step 4, then Stats, then Completion through the proof step (step 3) when no `proof` checkpoint exists"
     )
-    assert rows["`proof`, `final_status` unset"] == "Completion step 4 (the stash restore) and on; never a second proof"
+    # an ended proof registers its view again (the session may have stopped between end and artifact), never reruns
+    assert rows["`proof`, `final_status` unset"] == (
+        "`mt artifact proof <state_dir>/proof.md` when `proof.md` exists (the session may have stopped before it), "
+        "then Completion step 4 (the stash restore) and on; never a second proof"
+    )
 
 
 def test_proof_outcome_and_report() -> None:

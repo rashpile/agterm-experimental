@@ -14,10 +14,11 @@ Inputs:
 
 STEP 1 - CLEAN UP AN EARLIER ATTEMPT:
 - If PROOF_DIR/pids exists, an earlier attempt left processes behind. For each line in it, stop the process
-  only if its PID is still running and both `ps -o lstart= -p <pid>` and `ps -o command= -p <pid>` print
-  exactly the start time and command line recorded on that line (a PID the system gave to another process
-  has another start time). A line without both recorded is never stopped: name it in the report. Then empty
-  the file. Remove PROOF_DIR/tmp if it exists. Create PROOF_DIR and PROOF_DIR/tmp.
+  only if its PID is still running and `ps -o lstart= -p <pid>` prints exactly the start time recorded on
+  that line (a PID the system gave to another process has another start time). The recorded command line
+  only names the process in the report: a wrapper that execs into the server, or a server that renames its
+  process, shows another one. A line without a start time is never stopped: name it in the report. Then
+  empty the file. Remove PROOF_DIR/tmp if it exists. Create PROOF_DIR and PROOF_DIR/tmp.
 - Note what `git -C TOPLEVEL status --porcelain` prints now; STEP 6 compares against it.
 
 STEP 2 - PLAN EACH CHECK:
@@ -33,8 +34,9 @@ STEP 2 - PLAN EACH CHECK:
 STEP 3 - CHECK EACH SCENARIO, SAFELY:
 - Nothing irreversible and nothing sent outside this machine: no deploys, no publishing, no messages, mail,
   issues or comments, no paid or rate-limited external API calls.
-- No real user data. When a scenario needs data, use demo data or a disposable copy under PROOF_DIR/tmp
-  (copy a config or a data directory there and point the program at the copy).
+- No real user data, and no copy of it: files under PROOF_DIR can be read over HTTP by anyone who reaches
+  the run's pages. When a scenario needs data or a config, create demo data under PROOF_DIR/tmp and point
+  the program at it.
 - Servers: pick a free port yourself (ask the OS for one, do not reuse a well-known default), start the
   server, and check that the process answering on that port is the one you started (its PID owns the
   listening socket, or the page carries a marker only your copy serves). A server left over from another
@@ -43,7 +45,12 @@ STEP 3 - CHECK EACH SCENARIO, SAFELY:
   reason to wait forever.
 - Record every process you start in the background in PROOF_DIR/pids at the moment you start it, one line
   each: its PID, a tab, its start time as `ps -o lstart= -p <pid>` prints it, a tab, its command line as
-  `ps -o command= -p <pid>` prints it. A later attempt stops it only when both still match.
+  `ps -o command= -p <pid>` prints it. A later attempt stops it only when its start time still matches.
+  Read the PID in its own call (`lsof -ti :<port>` for a server, `pgrep -n -f <pattern>` otherwise), not
+  through a shell variable such as `$!`.
+- Shell commands: one plain command per Bash call, with no `;` or `&&` chain and no shell variable, function
+  or loop, every path written out (a pipe is fine). When a command is refused because the session is
+  isolated in a worktree, rewrite it that way and run it again; a refusal is not a reason for `blocked`.
 - No git state change: no commit, stash, checkout, switch, reset, rebase, merge, tag or push, and no edit of
   any file in TOPLEVEL. If a build would write files into TOPLEVEL that git does not ignore, build a copy
   instead: `git -C TOPLEVEL archive PROOF_SHA | tar -x -C PROOF_DIR/tmp/src` (create the directory first).
@@ -99,8 +106,8 @@ only for `fail` (followed by the steps that reproduce it), `Missing:` only for `
   a new session, a reinstall), say so in the scenario's section.
 
 STEP 6 - CLEAN UP:
-- Stop each process listed in PROOF_DIR/pids by STEP 1's rule (still running, start time and command line
-  as recorded), then empty the file. Remove PROOF_DIR/tmp. Leave the frames and PROOF_FILE_PATH in place.
+- Stop each process listed in PROOF_DIR/pids by STEP 1's rule (still running, start time as
+  recorded), then empty the file. Remove PROOF_DIR/tmp. Leave the frames and PROOF_FILE_PATH in place.
 - Check that `git -C TOPLEVEL status --porcelain` prints what it printed before you started; if it does not,
   say in the report which paths changed.
 
