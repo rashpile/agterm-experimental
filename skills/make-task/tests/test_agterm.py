@@ -416,16 +416,19 @@ CLEAN_ROUND = {
     "degraded": [],
     "verdict": "clean",
 }
+FINALIZE_OK = {"key": "finalize", "state": "ended", "result": "ok"}
 
 
 def reviewed_run(mt, git_repo) -> Path:
     """A run that went through every phase up to finalize (running) and may end clean: one clean round,
-    reviewed_sha checked by verify-final, the finalize checkpoint ended ok."""
+    reviewed_sha checked by verify-final, the finalize checkpoint ended ok, the proof checkpoint ended pass."""
     run = Path(init(mt, git_repo)["state_dir"])
     for pid in ("brainstorm", "plan", "exec", "review", "finalize"):
         assert mt("phase", pid).code == 0
     assert mt("checkpoint", "begin", "finalize").code == 0
     assert mt("checkpoint", "end", "finalize", "--result", "ok").code == 0
+    assert mt("checkpoint", "begin", "proof").code == 0
+    assert mt("checkpoint", "end", "proof", "--result", "pass").code == 0
     edit_state(run, review=[dict(CLEAN_ROUND)], reviewed_sha="abc123", verified_sha="abc123")
     return run
 
@@ -501,11 +504,18 @@ def test_done_twice_is_harmless(mt, git_repo, isolate, in_agterm, run_state):
         ({"checkpoints": [{"key": "finalize", "state": "ended", "result": "rebase failed"}]},
          "did not end ok (ended, result 'rebase failed')"),
         ({"checkpoints": [{"key": "finalize", "state": "begun", "result": None}]}, "did not end ok (begun"),
+        ({"checkpoints": [FINALIZE_OK]}, "the proof checkpoint did not end pass (never begun)"),
+        ({"checkpoints": [FINALIZE_OK, {"key": "proof", "state": "ended", "result": "fail"}]},
+         "the proof checkpoint did not end pass (ended, result 'fail')"),
+        ({"checkpoints": [FINALIZE_OK, {"key": "proof", "state": "ended", "result": "blocked"}]},
+         "the proof checkpoint did not end pass (ended, result 'blocked')"),
+        ({"checkpoints": [FINALIZE_OK, {"key": "proof", "state": "begun", "result": None}]},
+         "the proof checkpoint did not end pass (begun, result None)"),
     ],
     ids=["unresolved", "deferred", "stale", "stop-skipped", "degraded", "error", "no-round", "round-unfinished",
          "latest-round-unfinished", "no-reviewed-sha", "not-verified", "verified-other-sha", "unreviewed-commits",
          "round-without-head", "latest-round-head-counts", "no-finalize",
-         "finalize-failed", "finalize-begun"],
+         "finalize-failed", "finalize-begun", "no-proof", "proof-fail", "proof-blocked", "proof-begun"],
 )  # fmt: skip
 def test_done_refuses_clean(mt, git_repo, isolate, in_agterm, run_state, change, msg):
     run = reviewed_run(mt, git_repo)
@@ -517,6 +527,31 @@ def test_done_refuses_clean(mt, git_repo, isolate, in_agterm, run_state, change,
     assert "cannot finish as clean" in r.err and msg in r.err
     assert (run / "state.json").read_text() == before, "a refused done changes nothing"
     assert len(isolate.agterm_calls()) == calls
+    assert mt("done", "--status", "not clean").code == 0
+    assert run_state(run)["final_status"] == "not clean"
+
+
+def test_done_clean_follows_the_proof_checkpoint(mt, git_repo, run_state):
+    """A proof that ended fail refuses clean; a second attempt that ends pass lets the run end clean."""
+    run = reviewed_run(mt, git_repo)
+    assert mt("checkpoint", "begin", "proof").code == 0
+    r = mt("done", "--status", "clean")
+    assert r.code == 1 and "the proof checkpoint did not end pass (begun, result None)" in r.err
+    assert mt("checkpoint", "end", "proof", "--result", "fail").code == 0
+    r = mt("done", "--status", "clean")
+    assert r.code == 1 and "(ended, result 'fail')" in r.err
+    assert mt("checkpoint", "begin", "proof").code == 0
+    assert mt("checkpoint", "end", "proof", "--result", "pass").code == 0
+    assert mt("done", "--status", "clean").code == 0, "a proof that ended pass allows clean"
+    assert run_state(run)["final_status"] == "clean"
+
+
+@pytest.mark.parametrize("result", ["fail", "blocked"])
+def test_done_not_clean_allowed_after_a_failed_proof(mt, git_repo, run_state, result):
+    run = reviewed_run(mt, git_repo)
+    assert mt("checkpoint", "begin", "proof").code == 0
+    assert mt("checkpoint", "end", "proof", "--result", result).code == 0
+    assert mt("done", "--status", "clean").code == 1
     assert mt("done", "--status", "not clean").code == 0
     assert run_state(run)["final_status"] == "not clean"
 
@@ -597,6 +632,56 @@ def test_done_status_failure_only_warns(mt, git_repo, isolate, in_agterm, monkey
     assert r.code == 0
     assert "agtermctl session status completed" in r.err
     assert run_state(run)["final_status"] == "clean"
+
+
+# ---------------------------------------------------------------- proof frames
+
+
+def frame(tmp_path: Path) -> Path:
+    png = tmp_path / "run" / "proof" / "s1.png"
+    png.parent.mkdir(parents=True)
+    png.write_bytes(b"\x89PNG\r\n\x1a\n")
+    return png
+
+
+def test_proof_show_opens_one_image_overlay(mt, isolate, in_agterm, tmp_path):
+    png = frame(tmp_path)
+    r = mt("proof", "show", "proof/s1.png", cwd=png.parent.parent)
+    assert (r.code, r.out, r.err) == (0, "", "")
+    assert isolate.agterm_calls() == [
+        ["session", "overlay", "open", "--image", str(png.resolve()), "--target", SID]
+    ], "one frame, by its absolute path, in this session"
+
+
+def test_proof_show_outside_agterm_only_warns(mt, isolate, tmp_path):
+    png = frame(tmp_path)
+    r = mt("proof", "show", str(png))
+    assert r.code == 0
+    assert "mt: warning: proof show: not in agterm" in r.err and str(png.resolve()) in r.err
+    assert isolate.agterm_calls() == []
+
+
+def test_proof_show_refused_overlay_only_warns(mt, isolate, in_agterm, tmp_path):
+    png = frame(tmp_path)
+    isolate.agterm_replies.write_text(
+        json.dumps({"session overlay open": {"exit": 1, "stderr": "an overlay is already open"}})
+    )
+    r = mt("proof", "show", str(png))
+    assert r.code == 0
+    assert "mt: warning: proof show: agtermctl session overlay open failed: an overlay is already open" in r.err
+    assert len(isolate.agterm_calls()) == 1
+
+
+def test_proof_show_missing_file_only_warns(mt, isolate, in_agterm, tmp_path):
+    r = mt("proof", "show", str(tmp_path / "proof" / "s9.png"))
+    assert r.code == 0
+    assert "mt: warning: proof show: no such file" in r.err and "s9.png" in r.err
+    assert isolate.agterm_calls() == [], "nothing is opened for a missing frame"
+
+
+def test_proof_show_needs_a_png(mt):
+    assert mt("proof", "show").code == 2
+    assert mt("proof").code == 2
 
 
 def test_page_renders_done_run(mt, git_repo, isolate, tmp_path):

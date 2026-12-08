@@ -817,6 +817,24 @@ def test_head_keeps_reviewed_sha_written_once(mt, git_repo, run_state):
     assert s["reviewed_sha"] == first and s["loop_start_sha"] is None, "a refused head changes nothing"
 
 
+def test_head_proof_sha_is_replaced_by_a_rerun(mt, git_repo, run_state):
+    """proof_sha is not write-once: a recovery rerun after a new HEAD proves that HEAD."""
+    run = Path(init(mt, git_repo)["state_dir"])
+    first = git(git_repo, "rev-parse", "HEAD")
+    r = mt("head", "proof_sha")
+    assert (r.code, r.out) == (0, f"proof_sha={first}\n"), r.err
+    assert run_state(run)["proof_sha"] == first
+    (git_repo / "b.txt").write_text("b\n")
+    git(git_repo, "add", "b.txt")
+    git(git_repo, "commit", "-q", "-m", "b")
+    second = git(git_repo, "rev-parse", "HEAD")
+    assert mt("head", "proof_sha").code == 0
+    assert run_state(run)["proof_sha"] == second != first
+    assert mt("set", f"proof_sha={first}").code == 0, "mt set may write it too"
+    r = mt("status")
+    assert json.loads(r.out)["values"]["proof_sha"] == first
+
+
 def test_head_refuses_a_cwd_outside_the_worktree(mt, git_repo, tmp_path):
     init(mt, git_repo)
     wt = tmp_path / "wt"

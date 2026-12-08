@@ -47,13 +47,17 @@ def round_(mt, tmp: Path, n: int, report: Path, *flags: str) -> None:
 
 
 def finalize_ok(mt, repo: Path) -> None:
-    """Finalize as the orchestrator does it: reviewed_sha, the checkpoint ended ok, verify-final."""
+    """Finalize as the orchestrator does it: reviewed_sha, the checkpoint ended ok, verify-final; then the
+    Completion proof step: proof_sha and the proof checkpoint ended pass."""
     assert mt("phase", "finalize").code == 0
     assert mt("set", f"reviewed_sha={git(repo, 'rev-parse', 'HEAD')}").code == 0
     assert mt("checkpoint", "begin", "finalize").code == 0
     assert mt("checkpoint", "end", "finalize", "--result", "ok").code == 0
     r = mt("review", "verify-final", cwd=repo)
     assert (r.code, r.out) == (0, "unchanged\n"), r.err
+    assert mt("head", "proof_sha", cwd=repo).code == 0
+    assert mt("checkpoint", "begin", "proof").code == 0
+    assert mt("checkpoint", "end", "proof", "--result", "pass").code == 0
 
 
 def refuse_clean(mt, *why: str) -> None:

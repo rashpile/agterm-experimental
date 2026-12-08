@@ -141,19 +141,19 @@
 - Modify: `skills/make-task/tests/test_scenarios.py` (its `finalize_ok` helper), `skills/make-task/tests/test_agterm.py`
   (its `mt done --status clean` calls), `skills/make-task/tests/test_state.py` (as needed)
 
-- [ ] add `proof_sha` to `HEAD_KEYS` and `SET_KEYS` (not write-once) and to `mt status`'s values
-- [ ] `clean_blockers`: refuse `clean` when the `proof` checkpoint is missing or did not end `pass`, naming its
+- [x] add `proof_sha` to `HEAD_KEYS` and `SET_KEYS` (not write-once) and to `mt status`'s values
+- [x] `clean_blockers`: refuse `clean` when the `proof` checkpoint is missing or did not end `pass`, naming its
       state and result; `mt done --status "not clean"` stays allowed
-- [ ] add `mt proof show <png>` (argparse help, docstring), one frame: in agterm one `agtermctl session
+- [x] add `mt proof show <png>` (argparse help, docstring), one frame: in agterm one `agtermctl session
       overlay open --image <abs png> --target <session>`; outside agterm, on an agtermctl refusal (an overlay
       already open) or a missing file only `mt: warning:` and exit 0
-- [ ] update every existing test that builds a `clean` run to end a `proof` checkpoint with `pass` (extend
+- [x] update every existing test that builds a `clean` run to end a `proof` checkpoint with `pass` (extend
       `finalize_ok` in `test_scenarios.py`; the `mt done --status clean` calls in `test_agterm.py`)
-- [ ] write tests: `mt done --status clean` refused without the checkpoint, with `fail`, with `blocked`, with a
+- [x] write tests: `mt done --status clean` refused without the checkpoint, with `fail`, with `blocked`, with a
       begun checkpoint, accepted with `pass`; `mt head proof_sha` sets it and a second call replaces it;
       `mt proof show` calls the fake agtermctl with `--image` in agterm, warns outside it, when the fake
       refuses the overlay, and on a missing file
-- [ ] run tests - must pass before next task
+- [x] run tests - must pass before next task
 
 ### Task 3: The prover prompt
 

@@ -36,6 +36,7 @@ Usage:
                                 [--deferred ID=REASON ...] [--confirming]
     mt [--run DIR] review verify-final
     mt [--run DIR] done --status S [--note N]
+    mt proof show PNG
     mt [--run DIR] revmux aside --state-dir DIR --toplevel DIR
     mt [--run DIR] revmux put-back --state-dir DIR --toplevel DIR
     mt [--run DIR] revmux exclude --toplevel DIR
@@ -326,9 +327,16 @@ status), sets now_kind done and the sidebar status completed and clears the info
 findings are unresolved or deferred, the review is stale, skipped, never ran, has no
 recorded round, its latest round has no result or was degraded, reviewed_sha is not the
 `head` of the latest finished round (commits after it were never reviewed), verify-final
-has not checked reviewed_sha, the finalize checkpoint did not end `ok`, or an error is set.
-`set reviewed_sha` is write-once: a second, different value is refused.
+has not checked reviewed_sha, the finalize checkpoint did not end `ok`, the proof checkpoint
+is missing or did not end `pass`, or an error is set.
+`set reviewed_sha` is write-once: a second, different value is refused. `head proof_sha` stores
+the HEAD the prover checks; it is not write-once (a recovery rerun after a new HEAD sets it again).
 A second call keeps the first finish time.
+
+Proof frames: `proof show PNG` opens one frame (a session has one overlay slot) with
+`agtermctl session overlay open --image <absolute PNG> --target <AGTERM_SESSION_ID>`; it needs
+no run. Outside agterm, on a missing file or a refused overlay (one already open) it prints a
+`mt: warning:` line and exits 0: it never fails the run.
 
 .revmux/ working copies (in place, Finalize and Completion): `revmux aside` saves every
 tracked .revmux/ path whose working copy differs, in bytes, type or executable bit, from
@@ -486,6 +494,7 @@ SET_KEYS = (
     "stash_ref",
     "stash_restored",
     "worktree_path",
+    "proof_sha",
 )
 # keys an empty VALUE may clear; for the others an empty value is a failed $(...) and is refused
 CLEARABLE_KEYS = ("stash_ref", "worktree_path")
@@ -493,7 +502,7 @@ CLEARABLE_KEYS = ("stash_ref", "worktree_path")
 # for the finalizer's own commits)
 WRITE_ONCE_KEYS = ("reviewed_sha",)
 # keys `mt head` fills with the HEAD of the tree the commits go to
-HEAD_KEYS = ("review_base", "loop_start_sha", "reviewed_sha")
+HEAD_KEYS = ("review_base", "loop_start_sha", "reviewed_sha", "proof_sha")
 SET_CHOICES = {
     "mode": ("worktree", "inplace"),
     "stop_reason": ("clean", "not-converging", "round-cap", "degraded", "skipped"),
@@ -1762,6 +1771,10 @@ def clean_blockers(state: dict[str, Any]) -> list[str]:
     if fin is None or fin.get("state") != "ended" or fin.get("result") != "ok":
         got = "never begun" if fin is None else f"{fin.get('state')}, result {fin.get('result')!r}"
         why.append(f"the finalize checkpoint did not end ok ({got})")
+    proof = next((c for c in state.get("checkpoints") or [] if c.get("key") == "proof"), None)
+    if proof is None or proof.get("state") != "ended" or proof.get("result") != "pass":
+        got = "never begun" if proof is None else f"{proof.get('state')}, result {proof.get('result')!r}"
+        why.append(f"the proof checkpoint did not end pass ({got})")
     if state.get("error"):
         why.append(f"the run is in the error state ({state['error']})")
     return why
@@ -1799,6 +1812,23 @@ def cmd_done(args: argparse.Namespace) -> int:
     sync_phase_info(state, clear=True)
     save(run, state)
     set_status(state, "completed")
+    return 0
+
+
+def cmd_proof_show(args: argparse.Namespace) -> int:
+    """Open one proof frame as an image overlay of this agterm session (a session has one overlay slot).
+    Outside agterm, on a missing file or a refused overlay it only warns: it never fails the run."""
+    png = Path(args.png).expanduser().resolve()
+    sid = agterm_session()
+    if sid is None:
+        warn(f"proof show: not in agterm; open {png} yourself")
+        return 0
+    if not png.is_file():
+        warn(f"proof show: no such file {png}")
+        return 0
+    r = agtermctl("session", "overlay", "open", "--image", str(png), "--target", sid)
+    if not r.ok:
+        warn(f"proof show: agtermctl session overlay open failed: {r.why()}; open {png} yourself")
     return 0
 
 
@@ -7178,10 +7208,20 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="S",
         help=f"one of: {', '.join(repr(s) for s in FINAL_STATUSES)}; clean is refused while findings are "
         "unresolved or deferred, the review is stale, skipped, unfinished or degraded, verify-final or "
-        "finalize did not pass, or an error is set",
+        "finalize did not pass, the proof checkpoint did not end pass, or an error is set",
     )
     p.add_argument("--note", metavar="N", help="closing note shown on the now line and in the timeline")
     p.set_defaults(func=cmd_done)
+
+    p = sub.add_parser("proof", help="the proof's frames: show one in agterm")
+    pr = p.add_subparsers(dest="action", required=True, metavar="ACTION")
+    a = pr.add_parser(
+        "show",
+        help="open one frame as an image overlay of this agterm session; outside agterm, on a missing file "
+        "or a refused overlay only a warning (exit 0)",
+    )
+    a.add_argument("png", metavar="PNG", help="the frame, e.g. <state_dir>/proof/s1.png")
+    a.set_defaults(func=cmd_proof_show)
 
     p = sub.add_parser(
         "revmux", help="the .revmux/ working copies (aside, put-back), the tasks dir's ignore rule and its archive copy"
