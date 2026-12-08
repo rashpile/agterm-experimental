@@ -114,25 +114,25 @@
 - Modify: `skills/make-task/tests/test_artifacts.py`, `skills/make-task/tests/test_viewer.py`,
   `skills/make-task/tests/test_agterm.py`, `skills/make-task/tests/test_serve.py` (as needed)
 
-- [ ] add `proof` to `ARTIFACT_IDS`, `DOCUMENT_IDS` (else no `artifacts/proof.js` is written),
+- [x] add `proof` to `ARTIFACT_IDS`, `DOCUMENT_IDS` (else no `artifacts/proof.js` is written),
       `ARTIFACT_LABELS` and `VIEWER_TABS` (after `stats`) and to the module docstring's payload shapes; `mt init`
       writes `viewer-proof.html`; `mt artifact proof <md>` registers and renders it like the other doc
       artifacts and writes a missing `viewer-proof.html` for an older run
-- [ ] add the Proof button to the dashboard menu (`FILES` and `VIEWER` lists in `dashboard.html`, between
+- [x] add the Proof button to the dashboard menu (`FILES` and `VIEWER` lists in `dashboard.html`, between
       Stats and Changes) and to the viewer's `TABS` and `RENDER` (`proof: docView`); disabled until
       registered, as the others
-- [ ] filter images in `render_markdown` for every artifact as Technical Details says (kept: `proof/…` with no
+- [x] filter images in `render_markdown` for every artifact as Technical Details says (kept: `proof/…` with no
       scheme, `/` start, `..`, `%`, `?`, `#`, `\`; else the alt text); the doc page under `artifacts/` gets
       `../proof/…` while the payload keeps `proof/…`; add `height: auto` next to the existing
       `.doc img { max-width: 100% }` in `viewer.html` and `doc.html`
-- [ ] make sure `mt serve` serves `<run>/proof/*.png` (it serves run-dir files; add a test)
-- [ ] write tests (`test_artifacts.py`, `test_viewer.py` incl. its `VIEWER_TABS` tuple assertion,
+- [x] make sure `mt serve` serves `<run>/proof/*.png` (it serves run-dir files; add a test)
+- [x] write tests (`test_artifacts.py`, `test_viewer.py` incl. its `VIEWER_TABS` tuple assertion,
       `test_agterm.py`, `test_serve.py`): artifact id accepted, payload html keeps `proof/s1.png` and drops
       `../x.png`, `proof/%2e%2e/x.png`, `https://…` and `/etc/x.png`; the doc page has `../proof/s1.png`;
       viewer renders the Proof tab with the `<img>`; dashboard shows Proof in agterm and in a browser,
       disabled before registration; `mt artifact proof` on a run without `viewer-proof.html` writes it; `mt
       serve` returns the png with `image/png`; the static page checks still pass
-- [ ] run tests - must pass before next task
+- [x] run tests - must pass before next task
 
 ### Task 2: proof_sha, the clean rule and `mt proof show`
 

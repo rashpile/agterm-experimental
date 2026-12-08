@@ -103,6 +103,40 @@ def test_render_markdown_raw_html_is_text():
     assert "&lt;b onclick=&quot;x&quot;&gt;b&lt;/b&gt;" in html
 
 
+def test_render_markdown_keeps_a_proof_frame():
+    html, _ = MT.render_markdown("![1 *after*](proof/s1-after.png)\n\n![frame](proof/s2.png \"t\")\n")
+    assert '<img src="proof/s1-after.png" alt="1 after" />' in html
+    assert '<img src="proof/s2.png" alt="frame" title="t" />' in html
+    assert MT.render_inline("![x](proof/s1.png)") == '<img src="proof/s1.png" alt="x" />'
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "../x.png",
+        "proof/../x.png",
+        "proof/%2e%2e/x.png",
+        "proof/s1.png?x=1",
+        "proof/s1.png#a",
+        "proof\\s1.png",
+        "proof/a\\..\\b.png",
+        "/etc/x.png",
+        "/proof/s1.png",
+        "https://example.test/x.png",
+        "//example.test/proof/x.png",
+        "data:image/png;base64,AAAA",
+        "x.png",
+        "proofs/x.png",
+        "./proof/x.png",
+    ],
+)
+def test_render_markdown_drops_any_other_image_for_its_alt_text(src):
+    html, _ = MT.render_markdown(f"before ![the <alt>]({src}) after\n")
+    assert "<img" not in html, src
+    assert "<p>before the &lt;alt&gt; after</p>" in html, html
+    assert not MT.proof_image_src(src)
+
+
 @pytest.mark.parametrize("text", ["", "\n\n", "   \n"])
 def test_render_markdown_empty(text):
     assert MT.render_markdown(text) == ("", [])
@@ -337,6 +371,61 @@ def test_stats_payload_title_falls_back_to_the_label(mt, git_repo, run_state, tm
     data = artifact_data(run, "stats")
     assert data["title"] == "Stats" and "<h2" in data["html"]
     assert sorted(p.name for p in (run / "artifacts").iterdir()) == ["stats.html", "stats.js"]
+
+
+PROOF_MD = (
+    "# Proof\nCommit: abc123 · Checked: 2026-12-08T21:00:00Z\n\n## 1. The menu has Proof\nStatus: pass\n\n"
+    "![1 after](proof/s1.png)\n\n![remote](https://example.test/x.png) ![up](../x.png)\n"
+)
+
+
+def test_proof_artifact_keeps_its_frames_relative_to_each_page(mt, git_repo, run_state, tmp_path):
+    """The payload (read by viewer-proof.html in the run dir) keeps proof/s1.png; the doc page under
+    artifacts/ points one level up."""
+    run = init_run(mt, git_repo)
+    proof = run / "proof.md"
+    proof.write_text(PROOF_MD)
+    assert mt("artifact", "proof", str(proof), cwd=git_repo).code == 0
+    art = artifact(run_state(run), "proof")
+    assert art["html"] == str(run / "artifacts" / "proof.html")
+    data = artifact_data(run, "proof")
+    assert data["title"] == "Proof" and data["toc"][0]["text"] == "1. The menu has Proof"
+    assert '<img src="proof/s1.png" alt="1 after" />' in data["html"]
+    assert "../x.png" not in data["html"] and "example.test" not in data["html"]
+    assert "remote up" in data["html"], "a dropped image leaves its alt text"
+    page = (run / "artifacts" / "proof.html").read_text()
+    assert '<img src="../proof/s1.png" alt="1 after" />' in page and 'src="proof/' not in page
+    assert "../x.png" not in page and "example.test" not in page
+
+
+def test_proof_artifact_writes_a_missing_viewer_page(mt, git_repo, tmp_path):
+    """A run started before the Proof tab has no viewer-proof.html; `mt artifact proof` writes it."""
+    run = init_run(mt, git_repo)
+    viewer = run / "viewer-proof.html"
+    assert viewer.is_file(), "mt init writes it"
+    viewer.unlink()
+    design = run / "viewer-design.html"
+    before = design.read_text()
+    proof = tmp_path / "proof.md"
+    proof.write_text(PROOF_MD)
+    assert mt("artifact", "proof", str(proof), cwd=git_repo).code == 0
+    assert viewer.read_text() == before.replace('<body data-tab="design">', '<body data-tab="proof">')
+    assert design.read_text() == before
+
+
+def test_proof_artifact_warns_when_its_viewer_page_cannot_be_written(git_repo, mt, monkeypatch, tmp_path):
+    run = init_run(mt, git_repo)
+    (run / "viewer-proof.html").unlink()
+
+    def fail(run: Path, tab: str) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(MT, "write_viewer_page", fail)
+    proof = tmp_path / "proof.md"
+    proof.write_text(PROOF_MD)
+    art = {"id": "proof", "source": str(proof)}
+    assert MT.render_artifact(run, {}, art) == "artifact proof: cannot write viewer-proof.html: disk full"
+    assert Path(art["html"]).is_file(), "the doc page is still rendered"
 
 
 @pytest.mark.parametrize(

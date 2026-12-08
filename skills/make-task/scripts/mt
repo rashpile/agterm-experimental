@@ -90,9 +90,11 @@ on PATH among them) and one for a review phase that is `skip` join init's warnin
 on a run whose state has none of these keys (started before profiles).
 
 Viewer: init writes viewer-<tab>.html into the run dir for each tab (design, plan, progress,
-review, stats): assets/viewer.html with <body data-tab="<tab>">, the tab the page opens on.
+review, stats, proof): assets/viewer.html with <body data-tab="<tab>">, the tab the page opens on.
 The page re-injects state.js and the current tab's artifacts/<id>.js every 1.5 s and writes
 nothing, so closing it never affects the run; a failure to write the entry pages only warns.
+Rendering a tab's artifact writes its viewer-<tab>.html when it is missing (a run started
+before that tab existed, e.g. viewer-proof.html); a failure there only warns.
 
 Dashboard: init copies assets/dashboard.html into the run dir. In agterm it closes an
 earlier run's dashboard still open over the pane it needs (taking over that run's
@@ -262,11 +264,15 @@ changed (on `artifact`, `plan` and `refresh`): mt renders the markdown itself
 (markdown-it, raw HTML off, with tables, strikethrough, task lists, footnotes and
 `doc-` heading ids) into assets/doc.html; a source that is not markdown renders as
 a code block. Rendering is best-effort: a source mt cannot read prints a warning
-and keeps the previous html. design, stats, plan, progress and review also get
+and keeps the previous html. A markdown image is kept only when its src is a relative
+path under proof/ (no scheme, no leading /, no `..` segment, none of % ? # \\); any
+other renders as its alt text (proof_image_src). The payload's html keeps proof/<file>
+(the viewer reads it from the run dir); the doc page under artifacts/ gets ../proof/<file>.
+design, stats, proof, plan, progress and review also get
 <run>/artifacts/<id>.js, `window.mtArtifact("<id>", {...})` in ASCII-escaped JSON,
-rewritten with a new `updated` only when the rest of it changed: design and stats hold
-{title, html, toc, source, updated} (title: the first `#` heading, else the artifact's
-label), plan adds each task's checkbox `items`, progress holds {source, header, entries,
+rewritten with a new `updated` only when the rest of it changed: design, stats and proof
+hold {title, html, toc, source, updated} (title: the first `#` heading, else the
+artifact's label), plan adds each task's checkbox `items`, progress holds {source, header, entries,
 raw, updated}, the log parsed into entries (parse_progress) and its whole text, review
 holds {rounds, updated} (review_payload), written by `review start`, `wait` and `result`.
 artifact_payload is the only builder of these payloads and write_artifact_data the only
@@ -498,11 +504,11 @@ SET_CHOICES = {
 ID = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 ID_RULE = "letters, digits, '.', '_' and '-', starting with a letter or digit"
 
-ARTIFACT_IDS = ("design", "plan", "progress", "review", "stats", "changes", "wrapup")
+ARTIFACT_IDS = ("design", "plan", "progress", "review", "stats", "proof", "changes", "wrapup")
 # artifacts whose source is itself the page the dashboard opens: never rendered, never copied
 PAGE_IDS = ("wrapup",)
 # the viewer's tabs, in order: every artifact but changes (a plannotator session) and wrapup (its own page)
-VIEWER_TABS = ("design", "plan", "progress", "review", "stats")
+VIEWER_TABS = ("design", "plan", "progress", "review", "stats", "proof")
 VIEWER_BODY = re.compile(r'<body data-tab="[^"]*">')
 # assets init writes beside the pages: the shared theme into each run dir, the theme and the home-screen icon
 # into the state root
@@ -514,6 +520,7 @@ ARTIFACT_LABELS = {
     "progress": "Progress log",
     "review": "Review",
     "stats": "Stats",
+    "proof": "Proof",
     "changes": "Changes",
     "wrapup": "Wrapup",
 }
@@ -1097,11 +1104,16 @@ def open_dashboard(run: Path, state: dict[str, Any]) -> None:
 
 
 def write_viewer_pages(run: Path) -> None:
-    """Write <run>/viewer-<tab>.html for each viewer tab: assets/viewer.html with the tab in its
-    <body data-tab>, the tab the page shows first. Raises OSError."""
-    template = (ASSETS / "viewer.html").read_text(encoding="utf-8")
+    """Write <run>/viewer-<tab>.html for each viewer tab (write_viewer_page). Raises OSError."""
     for tab in VIEWER_TABS:
-        atomic_write(run / f"viewer-{tab}.html", VIEWER_BODY.sub(f'<body data-tab="{tab}">', template, count=1))
+        write_viewer_page(run, tab)
+
+
+def write_viewer_page(run: Path, tab: str) -> None:
+    """Write <run>/viewer-<tab>.html: assets/viewer.html with the tab in its <body data-tab>, the tab the page
+    shows first. Raises OSError."""
+    template = (ASSETS / "viewer.html").read_text(encoding="utf-8")
+    atomic_write(run / f"viewer-{tab}.html", VIEWER_BODY.sub(f'<body data-tab="{tab}">', template, count=1))
 
 
 def write_page_files(dest: Path, names: tuple[str, ...]) -> None:
@@ -1923,9 +1935,39 @@ def markdown_parser() -> Any:
     from mdit_py_plugins.tasklists import tasklists_plugin
 
     md = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
+    md.add_render_rule("image", render_image)
     return (
         md.use(tasklists_plugin).use(footnote_plugin).use(anchors_plugin, min_level=2, max_level=3, slug_func=doc_slug)
     )
+
+
+# a proof frame's path, relative to the run dir: the only image src the pages keep
+PROOF_IMAGE_DIR = "proof/"
+PROOF_IMAGE_BAD = set("%?#\\")
+
+
+def proof_image_src(src: str) -> bool:
+    """Whether an image src (as markdown-it normalized it) is a relative path under proof/: no scheme, no
+    leading `/`, no `..` segment, none of `%` (a `%2e%2e` would resolve as `..`), `?`, `#` or a backslash."""
+    return (
+        src.startswith(PROOF_IMAGE_DIR)
+        and not PROOF_IMAGE_BAD.intersection(src)
+        and ".." not in src.split("/")
+    )
+
+
+def render_image(self: Any, tokens: list[Any], idx: int, options: Any, env: Any) -> str:
+    """markdown-it's image rule: the image when proof_image_src keeps its src, else its alt text, escaped."""
+    token = tokens[idx]
+    if proof_image_src(str(token.attrGet("src") or "")):
+        token.attrSet("alt", self.renderInlineAsText(token.children or [], options, env))
+        return self.renderToken(tokens, idx, options, env)
+    return html_escape(self.renderInlineAsText(token.children or [], options, env), quote=False)
+
+
+# render_markdown's kept images, as they start in its html, and as the doc page under artifacts/ has them
+PROOF_IMG_TAG = '<img src="proof/'
+PROOF_IMG_DOC_TAG = '<img src="../proof/'
 
 
 def render_markdown(text: str) -> tuple[str, list[dict[str, Any]]]:
@@ -2089,7 +2131,7 @@ def parse_progress(text: str) -> dict[str, Any]:
 
 
 # the ids whose payload is the document alone
-DOCUMENT_IDS = ("design", "stats")
+DOCUMENT_IDS = ("design", "stats", "proof")
 # the ids artifact_payload builds a payload for: render_artifact keeps their artifacts/<id>.js too
 PAYLOAD_IDS = (*DOCUMENT_IDS, "plan", "progress", "review")
 
@@ -2168,7 +2210,10 @@ def render_artifact(run: Path, state: dict[str, Any], art: dict[str, Any]) -> st
     the previous page stays and the next call retries. An id in PAGE_IDS is a finished HTML page: its source
     becomes `html` as it is and `cwd` its directory (its relative files resolve there), nothing is written.
     Before a render it writes the run dir's theme files (RUN_PAGE_FILES) when one is missing, as in a run
-    started before mt init wrote them; a failure there is a warning and the page is still written.
+    started before mt init wrote them; a failure there is a warning and the page is still written. A viewer
+    tab's viewer-<id>.html is written the same way when it is missing (a run started before the tab existed).
+    The doc page's kept images (render_markdown keeps proof/<file> only) point one level up, ../proof/<file>,
+    as the page sits in artifacts/; the payload's html keeps proof/<file> for the viewer in the run dir.
     """
     aid, src = art["id"], Path(art["source"])
     try:
@@ -2179,6 +2224,12 @@ def render_artifact(run: Path, state: dict[str, Any], art: dict[str, Any]) -> st
         if art.get("mtime") != mtime or art.get("html") != str(src):
             art.update(html=str(src), cwd=str(src.parent), mtime=mtime, updated=now())
         return None
+    problems = []
+    if aid in VIEWER_TABS and not (run / f"viewer-{aid}.html").is_file():
+        try:  # a run started before this tab existed: the final report still names the page
+            write_viewer_page(run, aid)
+        except OSError as e:
+            problems.append(f"artifact {aid}: cannot write viewer-{aid}.html: {e}")
     js = run / "artifacts" / f"{aid}.js"
     if (
         art.get("mtime") == mtime
@@ -2186,27 +2237,27 @@ def render_artifact(run: Path, state: dict[str, Any], art: dict[str, Any]) -> st
         and Path(art["html"]).is_file()
         and (aid not in PAYLOAD_IDS or js.is_file())
     ):
-        return None
+        return "; ".join(problems) or None
     out = run / "artifacts" / f"{aid}.html"
-    warning = None
     if not all((run / name).is_file() for name in RUN_PAGE_FILES):
         try:  # a run started before mt init wrote them: the page links ../theme.css for all its colours
             write_page_files(run, RUN_PAGE_FILES)
         except OSError as e:
-            warning = f"artifact {aid}: cannot write the theme files into the run dir: {e}"
+            problems.append(f"artifact {aid}: cannot write the theme files into the run dir: {e}")
     try:
         text = read_source(src)
         doc = document_payload(art, text)
-        page = doc_page(f"{ARTIFACT_LABELS.get(aid, aid)} · {src.name}", doc["html"], doc["toc"])
+        body = doc["html"].replace(PROOF_IMG_TAG, PROOF_IMG_DOC_TAG)
+        page = doc_page(f"{ARTIFACT_LABELS.get(aid, aid)} · {src.name}", body, doc["toc"])
         out.parent.mkdir(exist_ok=True)
         atomic_write(out, page)
         payload = artifact_payload(run, state, art, doc, text)
         if payload is not None:
             write_artifact_data(run, aid, payload)
     except OSError as e:
-        return f"artifact {aid}: cannot render {src}: {e}"
+        return "; ".join([*problems, f"artifact {aid}: cannot render {src}: {e}"])
     art.update(html=str(out), mtime=mtime, updated=now())
-    return warning
+    return "; ".join(problems) or None
 
 
 def render_changed(run: Path, state: dict[str, Any]) -> None:

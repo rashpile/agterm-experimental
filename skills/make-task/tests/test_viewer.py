@@ -22,7 +22,9 @@ DOC = TESTS.parent / "assets" / "doc.html"
 
 def test_init_writes_one_viewer_entry_per_tab(mt, git_repo):
     run = init_run(mt, git_repo)
-    assert MT.VIEWER_TABS == ("design", "plan", "progress", "review", "stats"), "every artifact but changes"
+    assert MT.VIEWER_TABS == ("design", "plan", "progress", "review", "stats", "proof"), (
+        "every artifact but changes and wrapup"
+    )
     assert not (run / "viewer.html").exists(), "only the entry pages: each opens on its own tab"
     asset = VIEWER.read_text()
     same = asset.replace('<body data-tab="design">', '<body data-tab="">')
@@ -299,7 +301,7 @@ def test_design_tab_renders_the_document_and_its_toc(tmp_path):
     assert 'class="file cur" data-show="design" aria-current="page"' in tab_button(head, "design")
     labels = re.findall(r'data-show="(\w+)"[^>]*>([^<]+)<', head)
     assert labels == [("design", "Design"), ("plan", "Plan"), ("progress", "Progress log"), ("review", "Review"),
-                      ("stats", "Stats")], "no Changes tab"  # fmt: skip
+                      ("stats", "Stats"), ("proof", "Proof")], "no Changes tab"  # fmt: skip
 
 
 def test_stats_tab_renders_from_its_entry_page(tmp_path):
@@ -315,6 +317,37 @@ def test_stats_tab_renders_from_its_entry_page(tmp_path):
         snap["head"], "design"
     )
     assert snap["title"] == "make-task · Stats · Persist sessions"
+
+
+PROOF_MD = (
+    "# Proof\nCommit: abc123 · Checked: 2026-12-08T21:00:00Z\n\n## 1. The menu has Proof\nStatus: pass\n\n"
+    "![1 after](proof/s1-after.png)\n"
+)
+
+
+def test_proof_tab_renders_its_frame_from_its_entry_page(tmp_path):
+    proof = doc_payload(PROOF_MD)
+    s = base_state(artifacts=[art("design"), art("proof")])
+    out = run_viewer(tmp_path, [state_step(s), artifact_step("proof", proof), SNAP], tab="proof")
+    snap = out["snaps"][0]
+    assert out["appended"][1].startswith("artifacts/proof.js?"), "the entry page's tab loads first"
+    assert '<img src="proof/s1-after.png" alt="1 after" />' in snap["pane"], "the frame, beside the viewer page"
+    assert '<h2 id="doc-1-the-menu-has-proof">' in snap["pane"]
+    assert "aria-current" in tab_button(snap["head"], "proof")
+    assert snap["title"] == "make-task · Proof · Persist sessions"
+
+
+def test_proof_tab_is_marked_not_yet_until_registered(tmp_path):
+    snap = run_viewer(tmp_path, [state_step(base_state()), SNAP])["snaps"][0]
+    button = tab_button(snap["head"], "proof")
+    assert 'class="file none"' in button and 'title="not yet"' in button, "as the other tabs without an entry"
+    out = run_viewer(tmp_path, [state_step(base_state()), SNAP], tab="proof")
+    assert out["snaps"][0]["pane"] == '<p class="empty">Proof: not yet</p>'
+
+
+def test_doc_images_fit_the_column():
+    for page in (VIEWER, DOC):
+        assert ".doc img { max-width: 100%; height: auto; }" in page.read_text(), page.name
 
 
 def test_document_without_headings_has_no_toc(tmp_path):
@@ -445,7 +478,7 @@ def all_runs(head: str) -> list[str]:
 def test_viewer_menu_starts_with_the_dashboard(tmp_path):
     for protocol in ("http:", "file:"):
         head = run_viewer(tmp_path, [state_step(base_state()), SNAP], protocol=protocol)["snaps"][0]["head"]
-        assert menu(head) == ["Dashboard", "Design", "Plan", "Progress log", "Review", "Stats"], protocol
+        assert menu(head) == ["Dashboard", "Design", "Plan", "Progress log", "Review", "Stats", "Proof"], protocol
         assert f'<nav class="tabs">{DASH_TAB}<button' in head, "a link to the dashboard, first"
         assert "← Dashboard" not in head and 'class="back"' not in head, "no line above the title"
         assert head.startswith("<h1>"), protocol
@@ -475,7 +508,7 @@ def test_viewer_in_agterm_draws_no_dashboard_tab_and_no_links(tmp_path):
     for protocol in ("http:", "file:"):
         snap = run_viewer(tmp_path, [state_step(base_state()), SNAP], agterm=True, protocol=protocol)["snaps"][0]
         assert "href=" not in snap["head"] and "All runs" not in snap["head"], protocol
-        assert menu(snap["head"]) == ["Design", "Plan", "Progress log", "Review", "Stats"], protocol
+        assert menu(snap["head"]) == ["Design", "Plan", "Progress log", "Review", "Stats", "Proof"], protocol
         assert snap["head"].startswith("<h1>Persist sessions</h1>"), "the agterm header as before"
 
 

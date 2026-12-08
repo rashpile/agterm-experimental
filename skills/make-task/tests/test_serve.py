@@ -179,6 +179,23 @@ def test_serves_the_theme_and_the_icon_with_their_types(served):
     assert request(srv.port, "/icon.png").status == 200, "a home screen fetches the icon without a Referer"
 
 
+def test_serves_a_proof_frame_and_the_proof_view(served):
+    """viewer-proof.html loads its frames from <run>/proof/ beside it."""
+    srv, root = served
+    png = b"\x89PNG\r\n\x1a\n" + bytes(range(64))
+    (root / RUN / "proof").mkdir()
+    (root / RUN / "proof" / "s1.png").write_bytes(png)
+    (root / RUN / "viewer-proof.html").write_text('<!doctype html><body data-tab="proof">')
+    viewer = {"Referer": f"http://127.0.0.1:{srv.port}/{RUN}/viewer-proof.html"}
+    for headers in (viewer, {"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Dest": "image"}):
+        r = request(srv.port, f"/{RUN}/proof/s1.png", headers=headers)
+        assert r.status == 200 and r.body == png, headers
+        assert r.headers["content-type"] == "image/png" and r.headers["x-content-type-options"] == "nosniff"
+    r = request(srv.port, f"/{RUN}/viewer-proof.html")
+    assert r.status == 200 and b'data-tab="proof"' in r.body
+    assert request(srv.port, f"/{RUN}/proof/missing.png", headers=viewer).status == 404
+
+
 def test_marker_names_the_bound_addresses(served):
     srv, _ = served
     r = request(srv.port, "/.mt-serve")

@@ -325,8 +325,8 @@
   // The viewer's tabs open the viewer on that tab; Changes runs its command (`mt changes open --agterm`,
   // the plannotator session as a page companion); Wrapup opens its own page as it is.
   const FILES = [['design', 'Design'], ['plan', 'Plan'], ['progress', 'Progress log'], ['review', 'Review'],
-                 ['stats', 'Stats'], ['changes', 'Changes'], ['wrapup', 'Wrapup']];
-  const VIEWER = ['design', 'plan', 'progress', 'review', 'stats'];
+                 ['stats', 'Stats'], ['proof', 'Proof'], ['changes', 'Changes'], ['wrapup', 'Wrapup']];
+  const VIEWER = ['design', 'plan', 'progress', 'review', 'stats', 'proof'];
   const PAGE = ['wrapup'];
   const artifact = id => list(state && state.artifacts).find(x => x.id === id);
   const isLive = id => id === 'review' && liveRound(state) != null;

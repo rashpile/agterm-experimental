@@ -14,7 +14,7 @@
 <link rel="stylesheet" href="theme.css">
 <script src="theme.js"></script>
 <!--
-  make-task viewer: the run's artifacts in tabs Design · Plan · Progress · Review · Stats.
+  make-task viewer: the run's artifacts in tabs Design · Plan · Progress · Review · Stats · Proof.
   mt init writes one copy per tab into the run directory, viewer-<tab>.html, differing only in
   <body data-tab>, the tab shown first. The dashboard opens one with
   {html, cwd: <run>, javascript: true, sizePercent: 85, follow: true}.
@@ -258,7 +258,7 @@
   .doc th { background: var(--wash); font-weight: 600; }
   .doc blockquote { margin: 0 0 10px; padding: 2px 12px; border-left: 3px solid var(--faint); color: var(--dim); }
   .doc hr { border: 0; border-top: 1px solid var(--faint); margin: 18px 0; }
-  .doc img { max-width: 100%; }
+  .doc img { max-width: 100%; height: auto; }
   .doc s { color: var(--dim); }
   .doc .contains-task-list { list-style: none; padding-left: 4px; }
   .doc .contains-task-list .contains-task-list { padding-left: 22px; }
@@ -277,7 +277,8 @@
 </main>
 <script>
 (function () {
-  const TABS = [['design', 'Design'], ['plan', 'Plan'], ['progress', 'Progress log'], ['review', 'Review'], ['stats', 'Stats']];
+  const TABS = [['design', 'Design'], ['plan', 'Plan'], ['progress', 'Progress log'], ['review', 'Review'], ['stats', 'Stats'],
+                ['proof', 'Proof']];
   const LABEL = Object.fromEntries(TABS);
   const app = document.getElementById('app'), head = document.getElementById('head'), pane = document.getElementById('pane');
   let cur = LABEL[document.body.dataset.tab] ? document.body.dataset.tab : 'design';
@@ -707,6 +708,7 @@
   const RENDER = {
     design: docView,
     stats: docView,
+    proof: docView,
     plan: planView,
     progress: progressView,
     review: reviewView,

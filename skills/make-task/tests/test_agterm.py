@@ -1086,7 +1086,7 @@ def with_pages(s: dict[str, Any], *ids: str) -> dict[str, Any]:
 
 
 def test_page_file_buttons_open_the_viewer_on_their_tab(tmp_path):
-    tabs = ["design", "plan", "progress", "review", "stats"]
+    tabs = ["design", "plan", "progress", "review", "stats", "proof"]
     s = with_pages(base_state(state_dir="/state/run/"), *tabs)  # a trailing slash is not doubled
     clicks = [["[data-open]", {"open": t}] for t in [*tabs, "changes"]]
     out = run_page(tmp_path, js(s), clicks)
@@ -1097,6 +1097,16 @@ def test_page_file_buttons_open_the_viewer_on_their_tab(tmp_path):
     assert '<a class="open" data-open="plan">docs/plans/x.md</a>' not in html, "the plan entry was replaced"
     assert '<a class="open" data-open="plan">plan.md</a>' in html, "the plan phase's link opens the Plan tab too"
     assert "target=" not in html and "href=" not in html, "agterm buttons, not links"
+
+
+def test_page_proof_button_sits_between_stats_and_changes(tmp_path):
+    """Proof is a viewer tab: disabled until `mt artifact proof` registers it, then it opens viewer-proof.html."""
+    html = run_page(tmp_path, js(base_state()))["html"]
+    order = r'disabled title="not yet">Stats</button><button [^>]*disabled title="not yet">Proof</button><button '
+    assert re.search(order + r'[^>]*data-open="changes"', html), "Stats | Proof | Changes"
+    out = run_page(tmp_path, js(with_pages(base_state(), "proof")), [["[data-open]", {"open": "proof"}]])
+    assert re.search(r'<button type="button" class="file" data-open="proof" title="proof.md">Proof', out["html"])
+    assert out["requests"] == [viewer_open("proof")]
 
 
 def test_page_wrapup_button_opens_its_page_as_it_is(tmp_path):
@@ -1332,6 +1342,7 @@ def test_browser_file_buttons_are_links_to_the_viewer(tmp_path):
     for tab, label in [("design", "Design"), ("plan", "Plan"), ("stats", "Stats")]:
         assert re.search(rf'<a class="file" href="viewer-{tab}.html" title="{tab}.md">{label}<', html), "same window"
     assert re.search(r'<button type="button" class="file" disabled title="not yet">Progress log</button>', html)
+    assert re.search(r'<button type="button" class="file" disabled title="not yet">Proof</button>', html)
     assert "data-open=" not in html
     for gone in ("data-close", "data-expand", "data-agent", 'class="actions"'):
         assert gone not in html, gone
@@ -1559,10 +1570,19 @@ def test_browser_menu_starts_with_the_dashboard_as_the_current_tab(tmp_path):
     for protocol in ("http:", "file:"):
         html = browser(tmp_path, s, protocol)["html"]
         assert f'<nav class="files">{DASH_CUR}' in html, protocol
-        tabs = ["Dashboard", "Design", "Plan", "Progress log", "Review", "Stats"]
+        tabs = ["Dashboard", "Design", "Plan", "Progress log", "Review", "Stats", "Proof"]
         assert files_row(html)[: len(tabs)] == tabs, "the viewer's menu, the dashboard first"
     html = run_page(tmp_path, js(s))["html"]
     assert "Dashboard" not in html and 'class="file cur"' not in html, "agterm keeps its row"
+
+
+def test_browser_proof_is_a_link_to_its_viewer_page_once_registered(tmp_path):
+    s = with_pages(base_state(), "proof")
+    for protocol in ("http:", "file:"):
+        html = browser(tmp_path, s, protocol)["html"]
+        assert '<a class="file" href="viewer-proof.html" title="proof.md">Proof<' in html, protocol
+        row = files_row(html)
+        assert row[row.index("Stats") + 1] == "Proof", protocol
 
 
 def test_browser_open_live_review_is_a_link(tmp_path):
