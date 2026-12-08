@@ -198,18 +198,18 @@
 - Modify: `skills/make-task/scripts/mt`
 - Modify: `skills/make-task/tests/test_serve.py`
 
-- [ ] add `do_POST` to `ServeHandler` with the order and answers in Technical Details, calling `changes_ensure`
+- [x] add `do_POST` to `ServeHandler` with the order and answers in Technical Details, calling `changes_ensure`
       (through a hook tests can replace); every other method still 405 with `Allow: GET, HEAD`; GET/HEAD
       behaviour unchanged
-- [ ] update the docstring "Serve:" paragraph (read only except this one route, its checks and answers) and
+- [x] update the docstring "Serve:" paragraph (read only except this one route, its checks and answers) and
       `ServeHandler`'s docstring
-- [ ] write tests: same-origin POST (Origin = Host, and with `Sec-Fetch-Site: same-origin`) → 303 with
+- [x] write tests: same-origin POST (Origin = Host, and with `Sec-Fetch-Site: same-origin`) → 303 with
       `Location: http://<host>:<port>/` for both 127.0.0.1 and a listen-address Host; reuse returns the same port
-- [ ] write tests for refusals: no Origin, foreign Origin, `Sec-Fetch-Site: cross-site` + `Sec-Fetch-Mode:
+- [x] write tests for refusals: no Origin, foreign Origin, `Sec-Fetch-Site: cross-site` + `Sec-Fetch-Mode:
       navigate` → 403; bad Host → 421; unknown run / run without state.json / dot segments → 404; POST to
       another path → 405 (with and without Origin); oversize body → 413; `changes_ensure` MtError → 409 with
       the message; keep `test_refuses_methods_other_than_get_and_head` passing (update it only if needed)
-- [ ] run tests - must pass before next task
+- [x] run tests - must pass before next task
 
 ### Task 5: Changes artifact and dashboard button use plannotator
 

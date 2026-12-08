@@ -138,8 +138,8 @@ rebuilt from every <root>/*/state.json; entries whose state.json is gone are dro
 copies assets/index.html, the page of all runs, to <root>/index.html. Any index failure
 only warns.
 
-Serve: `serve` serves the state root over HTTP, read only (GET and HEAD, else 405), one
-ThreadingHTTPServer per address, on 127.0.0.1 and the listen addresses of
+Serve: `serve` serves the state root over HTTP, read only (GET and HEAD, else 405) except for
+one route, POST /<run>/changes (below), one ThreadingHTTPServer per address, on 127.0.0.1 and the listen addresses of
 <config root>/serve.json ({"listen": [IPv4 ...], "port": 8733, "autostart": true}, every
 key optional; 0.0.0.0, IPv6 and non-IP values are config errors). 127.0.0.1 not bound →
 exit 1; another address not bound → a stderr line and a retry every 30 s. A Host header
@@ -158,7 +158,15 @@ directory, a missing file or a real path outside its base is 404. Content-Type c
 SERVE_TYPES (.js, .mjs, .json, .html, .htm, .css, .png), else the mimetypes guess, else
 application/octet-stream. Responses carry
 Cache-Control: no-store and X-Content-Type-Options: nosniff; only non-2xx/304 answers and
-bind events are logged. init (ensure_server) probes the marker on 127.0.0.1:<port> and,
+bind events are logged. POST /<run>/changes (the dashboard's Changes form) runs
+changes_ensure for the run and answers 303 with Location http://<Host without port>:<session
+port>/, or 409 with the MtError text; its checks, in order: the Host (421); the path shape
+/<x>/changes, query dropped (any other POST is 405 with Allow: GET, HEAD); an Origin whose host
+is the Host (missing or other → 403); Sec-Fetch-Site, when sent, same-origin (else 403, the
+navigation exemption does not apply); <x> a direct child dir of the root holding state.json,
+no dot segment (404); a body up to SERVE_POST_MAX bytes, read and discarded (larger → 413, a
+chunked one 411, a bad Content-Length 400).
+init (ensure_server) probes the marker on 127.0.0.1:<port> and,
 when nothing answers, starts `serve` detached with this interpreter, output to
 <root>/serve.log, and waits up to SERVE_START_WAIT s: it stores and prints `serve` (off
 under MT_SERVE_AUTOSTART=0 or `autostart: false`, running, started, failed) and
@@ -5546,6 +5554,8 @@ SERVE_RETRY = 30.0
 SERVE_POLL = 0.1
 # seconds an idle client connection keeps its handler thread
 SERVE_TIMEOUT = 30.0
+# bytes of a POST body serve reads (and discards); a larger one is 413
+SERVE_POST_MAX = 64 * 1024
 SERVE_TYPES = {
     ".js": "text/javascript; charset=utf-8",
     ".mjs": "text/javascript; charset=utf-8",
@@ -5647,7 +5657,9 @@ class MtHTTPServer(http.server.ThreadingHTTPServer):
 
 
 class ServeHandler(http.server.BaseHTTPRequestHandler):
-    """Read-only GET/HEAD over the state root; every other method is 405 (see MtServe.resolve for the paths)."""
+    """GET/HEAD over the state root (see MtServe.resolve for the paths) and one POST route, /<run>/changes, which
+    starts or reuses the run's Changes session (do_POST); every other method, and a POST to any other path, is
+    405."""
 
     server: MtHTTPServer
     server_version = "mt-serve"
@@ -5666,6 +5678,85 @@ class ServeHandler(http.server.BaseHTTPRequestHandler):
 
     def do_HEAD(self) -> None:
         self.answer()
+
+    def do_POST(self) -> None:
+        """POST /<run>/changes: run changes_ensure (MtServe.changes) for the run and send the browser to the
+        session, 303 to http://<Host without port>:<session port>/; its MtError is a 409 with the message.
+        Checks in order: Host (421), path shape (405), same-origin (403), the run (404), the body (413)."""
+        mt = self.server.mt
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host not in mt.allowed_hosts():
+            self.fail(421)
+            return
+        parts = self.path.split("?", 1)[0].split("#", 1)[0].split("/")
+        if len(parts) != 3 or parts[0] != "" or parts[2] != "changes":
+            self.refuse_method()
+            return
+        if not self.same_origin_post(host):
+            self.fail(403)
+            return
+        run = mt.run_dir(parts[1])
+        if run is None:
+            self.fail(404)
+            return
+        if not self.discard_body():
+            return
+        try:
+            port = int(mt.changes(run)["port"])
+        except MtError as e:
+            self.fail(409, text=f"{e}\n")
+            return
+        except Exception as e:  # noqa: BLE001 - answered and logged, the server keeps running
+            mt.log(f"mt serve: changes for {run.name} failed: {e!r}")
+            self.fail(500)
+            return
+        self.send_response(303)
+        self.send_header("Location", f"http://{host.rsplit(':', 1)[0]}:{port}/")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def same_origin_post(self, host: str) -> bool:
+        """True when the POST came from a page of this server: an Origin naming `host` (a form POST always sends
+        one; a missing Origin is refused) and, when the browser sent Sec-Fetch-Site, same-origin. Unlike
+        cross_site, a navigation from another site is no exemption: a cross-site form POST is a navigation."""
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return False
+        try:
+            netloc = urllib.parse.urlsplit(origin.strip()).netloc.lower()
+        except ValueError:
+            return False
+        if netloc != host:
+            return False
+        site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        return site in ("", "same-origin")
+
+    def discard_body(self) -> bool:
+        """Read and drop a POST body of up to SERVE_POST_MAX bytes; False after answering a body that cannot be
+        read that way (chunked 411, a bad length 400, too large 413), the connection then closed unread."""
+        if self.headers.get("Transfer-Encoding"):
+            self.close_connection = True
+            self.fail(411)
+            return False
+        raw = (self.headers.get("Content-Length") or "0").strip()
+        try:
+            length = int(raw)
+        except ValueError:
+            length = -1
+        if length < 0:
+            self.close_connection = True
+            self.fail(400)
+            return False
+        if length > SERVE_POST_MAX:
+            self.close_connection = True
+            self.fail(413)
+            return False
+        while length > 0:
+            chunk = self.rfile.read(min(length, 16384))
+            if not chunk:
+                break
+            length -= len(chunk)
+        return True
 
     def refuse_method(self) -> None:
         self.fail(405, [("Allow", "GET, HEAD")])
@@ -5687,8 +5778,8 @@ class ServeHandler(http.server.BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         pass  # every answer is logged by log_request, the failures only
 
-    def fail(self, code: int, headers: Iterable[tuple[str, str]] = ()) -> None:
-        body = f"{code} {http.HTTPStatus(code).phrase}\n".encode()
+    def fail(self, code: int, headers: Iterable[tuple[str, str]] = (), text: str | None = None) -> None:
+        body = (text if text is not None else f"{code} {http.HTTPStatus(code).phrase}\n").encode()
         self.send_response(code)
         for key, value in headers:
             self.send_header(key, value)
@@ -5785,8 +5876,11 @@ class MtServe:
         port: int,
         retry: float = SERVE_RETRY,
         log: Callable[[str], None] | None = None,
+        changes: Callable[[Path], dict[str, Any]] | None = None,
     ) -> None:
         self.root = os.path.realpath(root)
+        # POST /<run>/changes runs this (tests replace it)
+        self.changes = changes or changes_ensure
         self.listen = [SERVE_LOOPBACK, *(a for a in listen if a != SERVE_LOOPBACK)]
         self.port = port
         self.retry = retry
@@ -5858,6 +5952,20 @@ class MtServe:
         with self.lock:
             bound = list(self.bound)
         return {f"{a}:{self.port}" for a in [*bound, "localhost"]}
+
+    def run_dir(self, name: str) -> Path | None:
+        """The run dir a POST path segment names (%-decoded): a direct child dir of the root, by real path, that
+        holds state.json; None (404) for anything else, a dot-led or empty name included."""
+        try:
+            name = urllib.parse.unquote(name, errors="strict")
+        except UnicodeDecodeError:
+            return None
+        if not name or name.startswith(".") or any(c in name for c in "/\\\x00"):
+            return None
+        path = os.path.realpath(os.path.join(self.root, name))
+        if os.path.dirname(path) != self.root or not os.path.isfile(os.path.join(path, "state.json")):
+            return None
+        return Path(path)
 
     def wrapup_dir(self, run_id: str) -> str | None:
         """The dir of the page `artifact wrapup` registered in <root>/<run_id>/state.json, or None."""

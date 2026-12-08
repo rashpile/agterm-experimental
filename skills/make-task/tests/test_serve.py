@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import MT, MT_PATH, init
+from conftest import MT, MT_PATH, init, init_run
 
 RUN = "repo-task-20261208-0100"
 
@@ -31,11 +31,16 @@ class Reply:
 
 
 def request(
-    port: int, path: str, method: str = "GET", host: str | None = None, headers: dict[str, str] | None = None
+    port: int,
+    path: str,
+    method: str = "GET",
+    host: str | None = None,
+    headers: dict[str, str] | None = None,
+    body: bytes | None = None,
 ) -> Reply:
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     try:
-        conn.request(method, path, headers={"Host": host or f"127.0.0.1:{port}", **(headers or {})})
+        conn.request(method, path, body=body, headers={"Host": host or f"127.0.0.1:{port}", **(headers or {})})
         resp = conn.getresponse()
         return Reply(resp.status, {k.lower(): v for k, v in resp.getheaders()}, resp.read())
     finally:
@@ -404,6 +409,217 @@ def test_logs_failures_only(tmp_path):
     assert len(lines) == 3, lines
     assert lines[1].endswith(" 404") and "/missing" in lines[1]
     assert lines[2].endswith(" 421")
+
+
+# ---------------------------------------------------------------- POST /<run>/changes
+
+LISTEN = "10.0.0.2"
+
+
+@dataclass
+class FakeChanges:
+    """Stands in for changes_ensure: records the run dirs, answers one port, or raises `error`."""
+
+    port: int = 19555
+    error: Exception | None = None
+    runs: list[Path] | None = None
+
+    def __call__(self, run: Path) -> dict[str, Any]:
+        self.runs = [*(self.runs or []), run]
+        if self.error is not None:
+            raise self.error
+        return {"port": self.port, "pid": 4242, "reused": len(self.runs) > 1}
+
+
+@pytest.fixture
+def changes(served: tuple[Any, Path]) -> FakeChanges:
+    """The served server with its changes hook replaced, and LISTEN counted as a bound address (the requests
+    still go to 127.0.0.1; only the Host header names LISTEN)."""
+    srv, _ = served
+    fake = FakeChanges()
+    srv.changes = fake
+    with srv.lock:
+        srv.bound.append(LISTEN)
+    return fake
+
+
+def post(port: int, path: str = f"/{RUN}/changes", host: str | None = None, **kw: Any) -> Reply:
+    host = host or f"127.0.0.1:{port}"
+    headers = {"Origin": f"http://{host}", "Content-Type": "application/x-www-form-urlencoded", **kw}
+    headers = {k.replace("_", "-"): v for k, v in headers.items() if v is not None}
+    return request(port, path, method="POST", host=host, headers=headers, body=b"")
+
+
+@pytest.mark.parametrize("addr", ["127.0.0.1", LISTEN, "localhost"])
+@pytest.mark.parametrize("site", [None, "same-origin"])
+def test_post_changes_sends_the_browser_to_the_session(served, changes, addr, site):
+    srv, root = served
+    r = post(srv.port, host=f"{addr}:{srv.port}", Sec_Fetch_Site=site, Sec_Fetch_Mode="navigate")
+    assert r.status == 303, r.body
+    assert r.headers["location"] == f"http://{addr}:19555/"
+    assert r.headers["content-length"] == "0" and r.body == b""
+    assert r.headers["cache-control"] == "no-store"
+    assert changes.runs == [root / RUN]
+
+
+def test_post_changes_reuse_answers_the_same_port_and_reads_the_body(served, changes):
+    srv, _ = served
+    host = f"127.0.0.1:{srv.port}"
+    body = b"x" * MT.SERVE_POST_MAX
+    first = request(srv.port, f"/{RUN}/changes?a=1", "POST", host, {"Origin": f"http://{host}"}, body)
+    second = post(srv.port)
+    assert first.status == second.status == 303
+    assert first.headers["location"] == second.headers["location"] == "http://127.0.0.1:19555/"
+    assert changes.runs is not None and len(changes.runs) == 2
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Origin": None},
+        {"Origin": "http://evil.example"},
+        {"Origin": "null"},
+        {"Origin": "http://127.0.0.1:1"},
+        {"Origin": "http://evil.example", "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"},
+        {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"},
+        {"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "navigate"},
+        {"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate"},
+    ],
+)
+def test_post_changes_refuses_another_origin(served, changes, headers):
+    srv, _ = served
+    r = post(srv.port, **{k.replace("-", "_"): v for k, v in headers.items()})
+    assert r.status == 403, headers
+    assert changes.runs is None
+
+
+def test_post_changes_refuses_a_foreign_host(served, changes):
+    srv, _ = served
+    for host in (f"evil.example:{srv.port}", "127.0.0.1", f"10.9.9.9:{srv.port}"):
+        assert post(srv.port, host=host).status == 421, host
+    assert changes.runs is None
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/no-such-run/changes",
+        "/.hidden/changes",
+        "/..%2Fstate/changes",
+        "/%2e%2e/changes",
+        "/./changes",
+        "/%2e/changes",
+        "/%ff/changes",
+        "/artifacts/changes",
+    ],
+)
+def test_post_changes_refuses_what_is_no_run(served, changes, path):
+    srv, root = served
+    (root / "artifacts").mkdir()  # a dir in the root without state.json
+    r = post(srv.port, path)
+    assert r.status == 404, path
+    assert changes.runs is None
+
+
+def test_post_changes_refuses_a_run_dir_outside_the_root(served, changes, tmp_path):
+    srv, root = served
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "state.json").write_text("{}")
+    (root / "linked").symlink_to(outside)
+    assert post(srv.port, "/linked/changes").status == 404
+    assert changes.runs is None
+
+
+@pytest.mark.parametrize("path", [f"/{RUN}/state.js", f"/{RUN}/changes/x", f"/{RUN}", "/changes", f"/x/{RUN}/changes"])
+@pytest.mark.parametrize("origin", [True, False])
+def test_post_to_another_path_is_405(served, changes, path, origin):
+    srv, _ = served
+    r = post(srv.port, path, Origin=None if not origin else f"http://127.0.0.1:{srv.port}")
+    assert r.status == 405, path
+    assert r.headers["allow"] == "GET, HEAD"
+    assert changes.runs is None
+
+
+def raw_post(port: int, head: str) -> bytes:
+    """Send a POST's request line and headers (no body) and read the answer until the server closes."""
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+        s.sendall(head.encode())
+        data = b""
+        while chunk := s.recv(65536):
+            data += chunk
+    return data
+
+
+@pytest.mark.parametrize(
+    ("header", "status"),
+    [
+        (f"Content-Length: {64 * 1024 + 1}", b"413"),
+        ("Content-Length: 1000000000", b"413"),
+        ("Content-Length: -1", b"400"),
+        ("Content-Length: x", b"400"),
+        ("Transfer-Encoding: chunked", b"411"),
+    ],
+)
+def test_post_changes_refuses_a_body_it_will_not_read(served, changes, header, status):
+    srv, _ = served
+    host = f"127.0.0.1:{srv.port}"
+    head = f"POST /{RUN}/changes HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n{header}\r\n\r\n"
+    answer = raw_post(srv.port, head)
+    assert answer.split(b"\r\n", 1)[0] == b"HTTP/1.0 " + status + b" " + http.HTTPStatus(int(status)).phrase.encode()
+    assert changes.runs is None
+
+
+def test_post_changes_answers_409_with_the_mterror(served, changes):
+    srv, _ = served
+    changes.error = MT.MtError("the run's tree is gone: /x")
+    r = post(srv.port)
+    assert r.status == 409
+    assert r.body == b"the run's tree is gone: /x\n"
+    assert r.headers["content-type"] == "text/plain; charset=utf-8"
+
+
+def test_post_changes_answers_500_on_another_error_and_logs_it(tmp_path):
+    root = tmp_path / "state"
+    (root / RUN).mkdir(parents=True)
+    (root / RUN / "state.json").write_text("{}")
+    lines: list[str] = []
+    srv = MT.MtServe(root, [], 0, log=lines.append, changes=FakeChanges(error=RuntimeError("boom")))
+    srv.start()
+    try:
+        assert post(srv.port).status == 500
+        assert post(srv.port).status == 500, "the server keeps answering"
+    finally:
+        srv.stop()
+    assert any(f"changes for {RUN} failed: RuntimeError('boom')" in line for line in lines), lines
+
+
+def test_post_changes_runs_changes_ensure_by_default(served):
+    """The served run has no review_base: the real changes_ensure refuses it, before any plannotator."""
+    srv, _ = served
+    assert srv.changes is MT.changes_ensure
+    r = post(srv.port)
+    assert r.status == 409
+    assert r.body.startswith(b"no changes yet")
+
+
+def test_post_changes_starts_and_reuses_a_plannotator_session(mt, git_repo, fake_plannotator, isolate):
+    """End to end against the fake plannotator: the first POST starts the session, the second reuses it."""
+    run = init_run(mt, git_repo)
+    assert mt("--run", str(run), "head", "review_base", cwd=git_repo).code == 0
+    srv = MT.MtServe(MT.state_root(), [], 0, log=lambda text: None)
+    srv.start()
+    try:
+        path = f"/{run.name}/changes"
+        first = post(srv.port, path)
+        second = post(srv.port, path)
+    finally:
+        srv.stop()
+    assert first.status == second.status == 303, (first.body, second.body)
+    sess = MT.read_changes_session(run)
+    assert sess is not None
+    assert first.headers["location"] == second.headers["location"] == f"http://127.0.0.1:{sess['port']}/"
+    assert len(fake_plannotator.calls()) == 1
 
 
 # ---------------------------------------------------------------- binding
