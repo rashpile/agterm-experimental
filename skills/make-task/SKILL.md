@@ -37,8 +37,9 @@ run from the project's directory, and after an auto-compact the absolute paths i
 still say where the skill lives. The script runs itself through `uv` (its shebang).
 
 - The Bash tool runs zsh: never keep `mt` with arguments in a variable (`M="<skill dir>/scripts/mt --run
-  <state_dir>"; $M status` fails with `no such file or directory`). Write each call out, or define a
-  function in the same command: `mt() { <skill dir>/scripts/mt --run <state_dir> "$@"; }`.
+  <state_dir>"; $M status` fails with `no such file or directory`). Write each call out. Before
+  `EnterWorktree`, and in place, a function in the same command also works:
+  `mt() { <skill dir>/scripts/mt --run <state_dir> "$@"; }`; after it, not (Worktree isolation).
 
 - **Global `--run DIR` goes before the command**: `mt --run <state_dir> status`. After `review start`
   the word `--run` means the revmux run name: `mt review start --round 1 --run 01-initial --round-dir D`.
@@ -144,17 +145,22 @@ what could reach the main checkout. A refusal is not an error of the run: rewrit
 and run it again. Never work around one by changing what a step does. From `EnterWorktree` on, every Bash
 call of this session and of its subagents follows them:
 
+- One plain command per Bash call: no `;` or `&&` chain, no shell variable, function or loop, every
+  path written out. A pipe into a script (`printf '%s\n' '…' | bash <exec_scripts>/append-progress.sh …`)
+  is fine. The check refuses a command it cannot parse even when no part of it reaches the
+  main checkout (a `S=` assignment followed by an `mt()` function, `git add … && git commit …`, a `grep` over `$S/…`). Several
+  independent calls go out together in one message instead.
 - Git runs in the worktree: `git …` from cwd, or `git -C <toplevel>` with the path written out. Never
   `git -C <main_checkout>`, and never a `cd <main_checkout>` in a Bash call that also names git (a
   subshell counts).
 - Git never runs inside `$(…)` or backticks. A HEAD that goes into the run state goes through
   `mt head <key>`; a value a later call needs (a branch name, a sha) is read in its own call and written
   out in the next.
-- Every word of a git command is written out: no unquoted variable that expands to a path list.
+- Every word of a git command is written out: no variable, quoted or not.
 - Write and Edit never target a path in the main checkout. A file the run needs from there is moved or
   copied with `mv`/`cp` in Bash; the revmux tasks dir lives in the worktree (Where revmux runs).
-- `(cd <main_checkout> && revmux …)`, `(cd <main_checkout> && bash <script> …)` and every `mt` call are
-  fine: the check reads the command's text, not what a program runs.
+- `(cd <main_checkout> && revmux …)` and `(cd <main_checkout> && bash <script> …)` are the one allowed
+  chain, and every `mt` call is fine: the check reads the command's text, not what a program runs.
 
 ## Recovery
 
@@ -227,7 +233,7 @@ without `mt done` (a failing workflow-state command) still owes the stash: see "
 stash back" in Errors.
 
 Checkpoint rules: `begin` on a key that is `begun` fails unless `--resume`; `begin` on an `ended` key
-starts a new attempt; `end` on an `ended` key is a harmless no-op. Keys match `[A-Za-z0-9][A-Za-z0-9._-]*`.
+starts a new attempt; `end` on an `ended` key is harmless (it only re-reads the plan's tasks). Keys match `[A-Za-z0-9][A-Za-z0-9._-]*`.
 
 ## Start
 
@@ -284,12 +290,13 @@ starts a new attempt; `end` on an `ended` key is a harmless no-op. Keys match `[
      failed preflight: preflight.sh does not read `requires`) →
      `mt assume "no revmux review" --why "<what preflight or the warning said>"` and the preflight question
      during brainstorm (Errors row "revmux preflight fails at Start").
-4. `TaskCreate` one entry per phase (Brainstorm, Plan, Execute, Review, Finalize) and move them with
-   `TaskUpdate` as the phases change.
+4. When the session has the `TaskCreate` tool: `TaskCreate` one entry per phase (Brainstorm, Plan,
+   Execute, Review, Finalize) and move them with `TaskUpdate` as the phases change. Without it, skip
+   this: the dashboard and `mt` carry the phases.
 
 Phase changes go through `mt phase <id> [--activity A] [--note N] [--skipped]` (ids: `brainstorm`, `plan`,
 `exec`, `review`, `finalize`). It finishes the running phase, clears an error, re-asserts the sidebar
-status `active` and sets the line under the sidebar row to `phase: <id>`, with the current task `2/7` in exec and the round `r2` in review (`mt done` clears it). Smaller steps: `mt activity "<what is happening now>"`. Timeline lines: `mt event "<text>"`.
+status `active`, re-reads the plan's tasks (as `checkpoint end` does) and sets the line under the sidebar row to `phase: <id>`, with the current task `2/7` in exec and the round `r2` in review (`mt done` clears it). Smaller steps: `mt activity "<what is happening now>"`. Timeline lines: `mt event "<text>"`.
 
 ## Question rule
 
@@ -424,15 +431,17 @@ MAKE-TASK HARNESS RULES (they override anything above that conflicts):
   followed by the reason, using only the append script:
   printf '%s\n' '[decision] <what> - <why>' | bash <exec_scripts>/append-progress.sh PROGRESS_FILE_PATH
 - Stage and commit only the paths you changed for this work, named with an explicit pathspec on both
-  commands, as file names (--literal-pathspecs: no globs):
-  git --literal-pathspecs add -- <path> ... && git --literal-pathspecs commit -m "<message>" -- <path> ...
+  commands, as file names (--literal-pathspecs: no globs), each command in its own Bash call:
+  git --literal-pathspecs add -- <path> ...
+  git --literal-pathspecs commit -m "<message>" -- <path> ...
   Do not use stage-and-commit.sh: it ends in a bare git commit, which commits everything staged, not
   only your paths. Never git add -A, git add ., git commit -a, git stash or git checkout -- on
   paths you did not change. Never stage anything under .revmux/.
 - Write every word of a git command out: each path in full, no shell variable holding paths, no git
   inside $(...) or backticks. Change files with the Edit and Write tools, not with shell heredocs or
-  scripts that write files. When a command is refused because the session is isolated in a worktree,
-  rewrite it by these rules and run it again.
+  scripts that write files. In a worktree, one plain command per Bash call: no ; or && chain, no
+  shell variable, function or loop (a pipe into a script is fine). When a command is refused because
+  the session is isolated in a worktree, rewrite it by these rules and run it again.
 - The user's own uncommitted edits to these paths are stashed and come back at the end: <pre-existing paths>.
   Never git stash, git stash pop/apply/drop or git checkout them; edit and commit one only when the plan
   needs that file changed.
@@ -536,7 +545,12 @@ Inputs: the absolute path of `<state_dir>/design.md`, the assumptions and decisi
 2. Read `<plan_entry>` and follow it (Running a companion) with those inputs, then the profile's
    `## plan` section. Record the testing approach it settles:
    `mt assume "testing approach: <x>" --why "<reason>"`. No commit, whatever the companion's last step
-   says: the plan stays uncommitted until Exec step 1 has its branch.
+   says: the plan stays uncommitted until Exec step 1 has its branch. Two changes to the companion's
+   plan template, whatever it says:
+   - no separate "Verify acceptance criteria" task: its checks (every requirement implemented, the edge
+     cases, the full test suite, the e2e tests when the project has them, test coverage) go as the last
+     checkboxes of the last task that changes code;
+   - no checkbox that moves the plan to `completed/`: the orchestrator moves it (Completion).
 3. Plan review, when `<plan_reviewer>` is set: Read `<plan_reviewer>`, drop its frontmatter, and run the
    body as one Agent call with `subagent_type: "Plan"` (Claude Code's built-in read-only type: no Edit,
    Write or NotebookEdit tool) and `model: <plan_reviewer_model>` (left out when null or not a model the
@@ -593,8 +607,8 @@ file: this section is the playbook.
      `git branch -m <name>` (never `-M`: it would overwrite a branch of the user's; failing → Errors row
      "worktree branch"); verify with `mt main-branch --expect '<branch>'` (`''` when `branch` is null)
      that the main checkout is still on the `branch` init reported (exit 1 → `mt fail` and stop: isolation
-     breach); `mt set worktree_path=<wt>`; then `mkdir -p` the plan's directory in the worktree and `mv`
-     the untracked plan file there from the main checkout;
+     breach); `mt set worktree_path=<wt>`; then `mkdir -p` the plan's directory in the worktree and, in its own
+     call, `mv` the untracked plan file there from the main checkout;
    - in place (or dirty linked worktree), in this order, so that nothing that can fail runs while the
      user's edits sit only in the stash:
      1. **Branch first.** When the name recipe ran: `git -C <toplevel> checkout -b <name>`. It starts at the
@@ -695,7 +709,8 @@ file: this section is the playbook.
      `mt head review_base` (the review, the Changes view and the
      finalizer's squash limit all start there; the next `mt plan` turns the Changes button on, so the
      user can follow the task's work while it runs), then
-     `git -C <toplevel> --literal-pathspecs add -- <plan> && git -C <toplevel> --literal-pathspecs commit -m "docs: add <topic> plan" -- <plan>`.
+     `git -C <toplevel> --literal-pathspecs add -- <plan>`, then in its own call
+     `git -C <toplevel> --literal-pathspecs commit -m "docs: add <topic> plan" -- <plan>`.
 2. **Progress**: `bash <exec_scripts>/init-progress.sh /tmp/progress-<plan-stem>.txt <plan> <feature branch>`
    (the branch the commits go to, not `<branch>`: `<name>`, or `<branch>` in place on a branch of the
    user's; `git branch --show-current` in its own call prints it), then

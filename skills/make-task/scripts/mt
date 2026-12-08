@@ -1288,6 +1288,7 @@ def cmd_phase(args: argparse.Namespace) -> int:
     state = load(run)
     t = now()
     target = next(p for p in state["phases"] if p["id"] == args.id)
+    sync_plan_quietly(run, state)
     cur = running_phase(state)
     if cur is not None and cur is not target:
         cur["status"], cur["finished"] = "done", t
@@ -1364,7 +1365,8 @@ def cmd_checkpoint(args: argparse.Namespace) -> int:
 
     `begin` on a key that is `begun` fails unless --resume; `begin` on an `ended` key starts a
     new attempt. `end` on an unknown key fails; `end` on an
-    already `ended` key is a no-op except that --result replaces the stored result.
+    already `ended` key changes no checkpoint field except that --result replaces the stored result.
+    Every `end` also re-reads the plan's tasks, best-effort (sync_plan_quietly), as `phase` does.
     """
     key = args.key
     if not CHECKPOINT_KEY.match(key):
@@ -1392,6 +1394,8 @@ def cmd_checkpoint(args: argparse.Namespace) -> int:
             cp.update(state="ended", ended=t)
         if args.result is not None:
             cp["result"] = args.result
+        sync_plan_quietly(run, state)
+        sync_phase_info(state)
     save(run, state)
     return 0
 
@@ -2018,6 +2022,22 @@ def sync_plan(state: dict[str, Any], toplevel: str) -> None:
     except OSError as e:
         raise MtError(f"cannot read plan {plan}: {e}") from e
     merge_tasks(state, parse_plan(text), now())
+
+
+def sync_plan_quietly(run: Path, state: dict[str, Any]) -> None:
+    """Best-effort `refresh` of the plan's tasks from the stored toplevel, for `checkpoint end` and `phase`.
+
+    The task's status then follows its checkboxes even when no `mt refresh` ran after the task. It reads
+    the stored toplevel, not cwd, and a plan it cannot find, read or decode leaves the tasks as they were.
+    """
+    toplevel = state.get("toplevel")
+    if not state.get("plan_rel") or not toplevel:
+        return
+    try:
+        sync_plan(state, toplevel)
+    except (MtError, OSError, ValueError):
+        return
+    render_changed(run, state)
 
 
 def set_changes(state: dict[str, Any], toplevel: str, base: str, hint: str | None = None) -> None:

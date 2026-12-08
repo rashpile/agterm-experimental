@@ -693,10 +693,9 @@ def test_harness_commits_with_a_pathspec_not_stage_and_commit() -> None:
     """stage-and-commit.sh runs `git add -- <paths>` and a bare `git commit`, which sweeps whatever else is
     staged into the task commit; the harness rule commits only the named paths."""
     harness = TEXT[TEXT.index("MAKE-TASK HARNESS RULES") : TEXT.index("### Fixer addendum")]
-    assert (
-        'git --literal-pathspecs add -- <path> ... && git --literal-pathspecs commit -m "<message>" -- <path> ...'
-        in harness
-    ), "literal pathspecs: a path is never read as a glob"
+    assert "git --literal-pathspecs add -- <path> ...\n" in harness, "literal pathspecs: a path is never read as a glob"
+    assert 'git --literal-pathspecs commit -m "<message>" -- <path> ...' in harness
+    assert "each command in its own Bash call" in harness, "a chain is refused in a worktree-isolated session"
     assert "Do not use stage-and-commit.sh" in harness
     assert "scripts/stage-and-commit.sh" not in TEXT
 
@@ -1098,3 +1097,21 @@ def test_profile_finalize_section_runs_after_done_and_registers_its_page() -> No
     assert "Completion steps 5 and 6" in flat(section(TEXT, "## Recovery", "## Start"))
     assert "SKILL.md Completion step 5" in flat(section(PROFILES_TEXT, "## What a profile holds", "## First use"))
     assert "`## finalize` section" in flat(section(PROFILES_TEXT, "## The interview", "## Replacing a phase"))
+
+
+def test_plan_step_folds_verify_and_never_moves_the_plan() -> None:
+    plan = flat(TEXT[TEXT.index("## Plan\n") : TEXT.index("## Exec\n")])
+    assert 'no separate "Verify acceptance criteria" task' in plan
+    assert "last checkboxes of the last task that changes code" in plan
+    assert "no checkbox that moves the plan to `completed/`" in plan
+
+
+def test_task_list_step_is_conditional() -> None:
+    assert "When the session has the `TaskCreate` tool" in flat(TEXT)
+
+
+def test_worktree_isolation_asks_for_one_plain_command_per_call() -> None:
+    isolation = flat(TEXT[TEXT.index("## Worktree isolation") : TEXT.index("## Recovery")])
+    assert "One plain command per Bash call" in isolation
+    harness = flat(TEXT[TEXT.index("MAKE-TASK HARNESS RULES") : TEXT.index("### Fixer addendum")])
+    assert "one plain command per Bash call" in harness, "subagents see only the harness addendum"

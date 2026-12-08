@@ -330,6 +330,69 @@ def test_refresh_stamps_run_then_done(mt, git_repo, run_state):
     assert by_n(s)[4]["finished"] is None, "done before the run stays unstamped"
 
 
+def test_checkpoint_end_and_phase_sync_the_plan_without_refresh(mt, git_repo, tmp_path, run_state):
+    """A task ticked off shows done after `checkpoint end` or `phase`, with no `mt refresh` between.
+
+    Both read the plan from the stored toplevel, so they work from any cwd.
+    """
+    run = init_run(mt, git_repo)
+    plan = add_plan(git_repo, "### Task 1: A\n- [ ] one\n### Task 2: B\n- [ ] two\n")
+    mt("plan", PLAN_REL, cwd=git_repo)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+
+    mt("checkpoint", "begin", "exec.task.1", cwd=elsewhere)
+    check_all(plan, "### Task 1:")
+    assert mt("checkpoint", "end", "exec.task.1", "--result", "done", cwd=elsewhere).code == 0
+    s = run_state(run)
+    assert [(t["n"], t["status"]) for t in s["tasks"]] == [(1, "done"), (2, "run")]
+    assert "Task 1 done · A" in [e["text"] for e in s["events"]]
+
+    check_all(plan, "### Task 2:")
+    assert mt("phase", "review", cwd=elsewhere).code == 0
+    s = run_state(run)
+    assert all(t["status"] == "done" for t in s["tasks"])
+    assert "Task 2 done · B" in [e["text"] for e in s["events"]]
+
+
+def test_checkpoint_end_and_phase_survive_a_missing_plan(mt, git_repo, run_state):
+    """The plan sync is best-effort: a plan that cannot be read leaves the tasks as they were."""
+    run = init_run(mt, git_repo)
+    plan = add_plan(git_repo, "### Task 1: A\n- [ ] one\n")
+    mt("plan", PLAN_REL, cwd=git_repo)
+    mt("checkpoint", "begin", "exec.task.1", cwd=git_repo)
+    tasks = run_state(run)["tasks"]
+    plan.unlink()
+    assert mt("checkpoint", "end", "exec.task.1", cwd=git_repo).code == 0
+    assert mt("phase", "review", cwd=git_repo).code == 0
+    s = run_state(run)
+    assert s["tasks"] == tasks
+    assert next(c for c in s["checkpoints"] if c["key"] == "exec.task.1")["state"] == "ended"
+    assert next(p for p in s["phases"] if p["id"] == "review")["status"] == "run"
+
+
+def test_checkpoint_end_survives_a_plan_that_does_not_decode(mt, git_repo, run_state):
+    run = init_run(mt, git_repo)
+    plan = add_plan(git_repo, "### Task 1: A\n- [ ] one\n")
+    mt("plan", PLAN_REL, cwd=git_repo)
+    mt("checkpoint", "begin", "exec.task.1", cwd=git_repo)
+    tasks = run_state(run)["tasks"]
+    plan.write_bytes(b"### Task 1: A\n- [x] \xff\xfe\n")
+    assert mt("checkpoint", "end", "exec.task.1", cwd=git_repo).code == 0
+    assert run_state(run)["tasks"] == tasks
+
+
+def test_phase_records_the_task_done_before_the_next_phase_starts(mt, git_repo, run_state):
+    run = init_run(mt, git_repo)
+    plan = add_plan(git_repo, "### Task 1: A\n- [ ] one\n")
+    mt("phase", "exec", cwd=git_repo)
+    mt("plan", PLAN_REL, cwd=git_repo)
+    check_all(plan, "### Task 1:")
+    assert mt("phase", "review", cwd=git_repo).code == 0
+    texts = [e["text"] for e in run_state(run)["events"]]
+    assert texts.index("Task 1 done · A") < texts.index("Review started")
+
+
 def test_refresh_picks_up_a_task_added_later(mt, git_repo, run_state):
     run = init_run(mt, git_repo)
     plan = add_plan(git_repo, "### Task 1: A\n- [ ] one\n")
