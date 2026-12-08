@@ -444,7 +444,15 @@ MAKE-TASK HARNESS RULES (they override anything above that conflicts):
 ### Fixer addendum
 
 ```text
-MAKE-TASK FIXER RULES - before committing each fix, do these three checks in this order:
+MAKE-TASK FIXER RULES - size each fix to its finding's severity first:
+- critical and major: fix the mechanism in full.
+- minor: make the smallest change that removes the mechanism the finding names. Add no state field,
+  CLI flag or subcommand, file format, script or module, and touch no file the finding does not name
+  unless the fix cannot work without it. When the finding's `fix` offers options, take the cheapest
+  one that removes the mechanism. When only a larger change would, write the limit down where the
+  finding points (a comment, or the doc that states the behavior) and log it as a [decision] line.
+Then, before committing each fix, do these three checks in this order (for a minor, within the
+files the fix touches):
 1. Sweep for the shape, not the site. Name the defect the finding demonstrates as a construct (for
    example "a switch over a three-value enum that only tests one end"), grep the repo for that construct
    - the pattern, not the literal string - and fix every occurrence in the same commit.
