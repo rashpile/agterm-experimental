@@ -120,8 +120,8 @@ http(s) (serve puts a way back into it) and to its file:// path in a new one oth
 out Close, Expand and Agent. Over http(s) Changes is a form that POSTs to <run>/changes?to=dashboard in the
 same window (`mt serve` starts or reuses the session and redirects back to the dashboard); while <run>/changes.js
 names a live session reachable from the page's host it is "Open review ↗" instead, a link to the session with
-target="_blank" (another origin: a home-screen web app opens it in a window of its own); under file:// it is
-not drawn. The viewer's tabs row then starts with a "Dashboard" link to dashboard.html, and its header links to all runs.
+target="_blank" (a browser opens it in a new tab; an iPadOS home-screen web app keeps it inside itself, and
+iOS's x-safari- prefix, https only, cannot reach plannotator's http); under file:// it is not drawn. The viewer's tabs row then starts with a "Dashboard" link to dashboard.html, and its header links to all runs.
 "← All runs", a button beside the theme toggle, opens the page of all runs: in a browser a link to / over http(s) and to
 ../index.html under file://; in agterm an overlay of the state root's index.html (--js), whose
 run rows load <id>/dashboard.html#all-runs, a dashboard that acts on no session. init sets
@@ -6170,8 +6170,7 @@ class ServeHandler(http.server.BaseHTTPRequestHandler):
             return
         self.send_response(303)
         if query.get("to") == ["dashboard"]:
-            # the dashboard, now told by changes.js the session is live, links it with target=_blank: another
-            # origin, which a home-screen web app opens in a window of its own
+            # the dashboard, now told by changes.js the session is live, links it with target=_blank
             self.send_header("Location", f"/{urllib.parse.quote(run.name)}/dashboard.html")
         else:
             self.send_header("Location", f"http://{name}:{port}/")

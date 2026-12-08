@@ -43,8 +43,9 @@
   the dashboard), the page's one write; disabled with its hint while the artifact has no command. The page
   loads mt serve's changes.js with state.js (window.mtChanges({port, remote}) while the session is live, else
   null): while it is live and reachable from this host (remote, or the page on 127.0.0.1/localhost) the form
-  gives way to "Open review ↗", a link to http://<this host>:<port>/ with target="_blank" (another origin, so a
-  home-screen web app opens it in a window of its own). Under file:// Changes is not drawn.
+  gives way to "Open review ↗", a link to http://<this host>:<port>/ with target="_blank" (a new tab in a browser;
+  an iPadOS home-screen web app keeps it inside itself, and x-safari-, https only, cannot reach plannotator's
+  http). Under file:// Changes is not drawn.
   The header's "← All runs" button opens the page of all runs: over http(s) a link to `/`; under file:// a link to
   `../index.html` (the state root's index.html, beside the run dirs); in agterm a click opens that
   <root>/index.html with {html, cwd: <root>, javascript: true, sizePercent: 85, follow: true}, a refusal
@@ -394,8 +395,8 @@
       : !a || !num(a.updated) ? ''  // Review before review.md has a page
       : state && state.finished ? `<span class="ago">${esc(stamp(a.updated))}</span>`
       : `<span class="ago" data-ago="${num(a.updated)}">${ago(a.updated)}</span>`;
-    // a browser over http(s): while the run's session is live (changes.js) a link to it in a window of its own
-    // (another origin: a home-screen web app opens it in one with Done); else the one POST, to mt serve's
+    // a browser over http(s): while the run's session is live (changes.js) a link to it in a new tab; else the
+    // one POST, to mt serve's
     // <run>/changes?to=dashboard, which starts the session and sends this window back here
     if (!inAgterm() && id === 'changes') {
       const href = reviewHref();
