@@ -28,8 +28,9 @@
   colours. Without window.agterm (and only when theme.js loaded) the header's `.where` line ends with the
   theme toggle, mtTheme.button(); its click calls mtTheme.cycle().
   Without window.agterm (a browser, over `mt serve` or file://) the page is read-only: the file buttons,
-  the plan link and "Open live review" are links to viewer-<tab>.html, Wrapup links to its page
-  (wrapup/<name> over http(s), a file:// URL otherwise), and Changes, Close, Expand and Agent are not drawn.
+  the plan link and "Open live review" are links to viewer-<tab>.html in the same window (the viewer links
+  back), Wrapup links to its page in a new one (target="_blank": that page has no way back; wrapup/<name>
+  over http(s), a file:// URL otherwise), and Changes, Close, Expand and Agent are not drawn.
   The header's "All runs" opens the page of all runs: over http(s) a link to `/`; under file:// a link to
   `../index.html` (the state root's index.html, beside the run dirs); in agterm a click opens that
   <root>/index.html with {html, cwd: <root>, javascript: true, sizePercent: 85, follow: true}, a refusal
@@ -356,9 +357,12 @@
     const html = String(a.html);
     return overHttp() ? `wrapup/${encodeURIComponent(html.replace(/^.*\//, ''))}` : `file://${pathUrl(html)}`;
   }
+  // a viewer page opens in the same window (its header links back); Wrapup's page has no way back, so it
+  // opens in a new one
+  const targetAttr = id => (PAGE.includes(id) ? ' target="_blank"' : '');
   // a link in text into an artifact (text is already escaped)
   const openLink = (id, text) => (inAgterm() ? `<a class="open" data-open="${id}"${tipAttr(id)}>${text}</a>`
-    : `<a class="open" href="${esc(fileHref(id, artifact(id)))}" target="_blank">${text}</a>`);
+    : `<a class="open" href="${esc(fileHref(id, artifact(id)))}"${targetAttr(id)}>${text}</a>`);
 
   function fileButton([id, label]) {
     const a = artifact(id), hint = a ? (a.hint || a.source || '') : '';
@@ -370,7 +374,7 @@
       : state && state.finished ? `<span class="ago">${esc(stamp(a.updated))}</span>`
       : `<span class="ago" data-ago="${num(a.updated)}">${ago(a.updated)}</span>`;
     if (!inAgterm()) {
-      return `<a class="file" href="${esc(fileHref(id, a))}" target="_blank" title="${esc(hint)}">${esc(label)}${when}</a>`;
+      return `<a class="file" href="${esc(fileHref(id, a))}"${targetAttr(id)} title="${esc(hint)}">${esc(label)}${when}</a>`;
     }
     return `<button type="button" class="file" data-open="${esc(id)}" title="${esc(refused[id] || hint)}">` +
       `${esc(label)}${when}</button>`;

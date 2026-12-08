@@ -140,11 +140,11 @@
 - Modify: `skills/make-task/tests/test_viewer.py`
 - Modify: `skills/make-task/tests/test_index.py`
 
-- [ ] dashboard browser mode: viewer links from `fileButton` and `openLink` (file buttons, plan link, "Open live review") without `target`; Wrapup keeps `target="_blank"`; update the header comment
-- [ ] viewer browser mode: a nav line in the header with "← Dashboard" (`dashboard.html`) and "All runs" (`/` over http(s), `../index.html` under `file://`, left out under `file://` while `state_dir` is empty, as the dashboard does); nothing new in agterm; update the header comment
-- [ ] write tests: dashboard viewer links carry no `target`, Wrapup carries `_blank`; agterm buttons unchanged
-- [ ] write tests: viewer nav links over http and under file, absent in agterm; index rows carry no `target`
-- [ ] run tests - must pass before task 4
+- [x] dashboard browser mode: viewer links from `fileButton` and `openLink` (file buttons, plan link, "Open live review") without `target`; Wrapup keeps `target="_blank"`; update the header comment
+- [x] viewer browser mode: a nav line in the header with "← Dashboard" (`dashboard.html`) and "All runs" (`/` over http(s), `../index.html` under `file://`, left out under `file://` while `state_dir` is empty, as the dashboard does); nothing new in agterm; update the header comment
+- [x] write tests: dashboard viewer links carry no `target`, Wrapup carries `_blank`; agterm buttons unchanged
+- [x] write tests: viewer nav links over http and under file, absent in agterm; index rows carry no `target`
+- [x] run tests - must pass before task 4
 
 ### Task 4: mt watch in a floating Rex layer
 

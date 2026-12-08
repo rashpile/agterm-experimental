@@ -328,6 +328,14 @@ def test_page_lists_runs_newest_first_with_links(tmp_path):
     assert ">api<" in html, "the project is the repo's name"
 
 
+def test_page_rows_open_in_the_same_window(tmp_path):
+    # the dashboard's "All runs" links back here, so a row needs no new window
+    index = {"a": summary("a"), "b": summary("b", finished=1600.0, final_status="clean")}
+    for agterm in (False, True):
+        html = run_index_page(tmp_path, MT.index_js(index), agterm=agterm, theme=True)["html"]
+        assert len(rows(html)) == 2 and "target=" not in html, agterm
+
+
 def test_page_escapes_every_string(tmp_path):
     evil = "<img src=x onerror=alert(1)>"
     index = {

@@ -125,7 +125,8 @@ const script = fs.readFileSync(process.argv[2], 'utf8');
 const steps = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
 const tab = process.argv[4];
 // opts.theme: the path of theme.js, evaluated before the page as its <head> loads it; opts.stored: the stored
-// choice it reads; opts.agterm: a window.agterm is there (the page in agterm)
+// choice it reads; opts.agterm: a window.agterm is there (the page in agterm); opts.protocol: the page's
+// location.protocol (file: by default)
 const opts = JSON.parse(process.argv[5] || '{}');
 function element(id) {
   let html = '';
@@ -157,6 +158,7 @@ globalThis.document = {
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
   getItem: k => (k in store ? store[k] : null), setItem(k, v) { store[k] = String(v); } } });
 globalThis.addEventListener = () => {};
+globalThis.location = { protocol: opts.protocol || 'file:' };
 if (opts.agterm) globalThis.agterm = { request: () => Promise.resolve({}) };
 const timers = [];
 globalThis.setInterval = f => { timers.push(f); return timers.length; };
@@ -195,13 +197,15 @@ def run_viewer(
     theme: bool = False,
     stored: str = "",
     agterm: bool = False,
+    protocol: str = "file:",
 ) -> dict[str, Any]:
     """Run the viewer's script for the entry page of `tab`, then each step: {"eval": js} (a state.js or
     artifacts/<id>.js text), {"click": selector, "data": dataset, "attrs": attributes}, {"scroll": y},
     {"fail": src} (the last injected script with that src fails to load), {"now": epoch seconds} (what
     Date.now says from then on), {"timers": true} (every setInterval callback runs once) or {"snap": true}
     (also the root's data-theme and the stored choice). theme: evaluate assets/theme.js first, as the page's
-    <head> does, with `stored` as the stored choice; agterm: a window.agterm is there."""
+    <head> does, with `stored` as the stored choice; agterm: a window.agterm is there; protocol: the page's
+    location.protocol."""
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
@@ -209,7 +213,7 @@ def run_viewer(
     harness.write_text(NODE_HARNESS)
     script.write_text(viewer_script())
     inp.write_text(json.dumps(steps))
-    opts = {"theme": str(THEME_JS) if theme else "", "stored": stored, "agterm": agterm}
+    opts = {"theme": str(THEME_JS) if theme else "", "stored": stored, "agterm": agterm, "protocol": protocol}
     r = subprocess.run(
         [node, str(harness), str(script), str(inp), tab, json.dumps(opts)],
         capture_output=True,
@@ -407,12 +411,50 @@ def test_payload_that_does_not_load_shows_not_yet_until_it_does(tmp_path):
 def test_before_state_js_loads(tmp_path):
     out = run_viewer(tmp_path, [SNAP, {"fail": "state.js"}, SNAP])
     before, failed = out["snaps"]
+    back = f'<nav class="back"><a href="dashboard.html">{BACK}</a></nav>'  # no state_dir yet: no "All runs"
     assert (
-        before["head"] == '<p class="empty">Loading run state…</p>'
+        before["head"] == back + '<p class="empty">Loading run state…</p>'
         and before["pane"] == '<p class="empty">Loading…</p>'
     )
-    assert failed["head"] == '<p class="empty">state.js not loading</p>'
+    assert failed["head"] == back + '<p class="empty">state.js not loading</p>', "a way back even without state"
     assert before["title"] == "make-task · Design"
+    out = run_viewer(tmp_path, [SNAP, {"fail": "state.js"}, SNAP], agterm=True)
+    assert [s["head"] for s in out["snaps"]] == ['<p class="empty">Loading run state…</p>',
+                                                 '<p class="empty">state.js not loading</p>']  # fmt: skip
+
+
+# ---------------------------------------------------------------- the way back in a browser
+
+BACK = "← Dashboard"
+
+
+def nav(head: str) -> list[tuple[str, str]]:
+    m = re.search(r'<nav class="back">(.*?)</nav>', head)
+    return re.findall(r'<a href="([^"]*)">([^<]*)</a>', m.group(1)) if m else []
+
+
+def test_viewer_nav_over_http_links_the_dashboard_and_the_index(tmp_path):
+    for protocol in ("http:", "https:"):
+        for state_dir in ("/state/run", ""):
+            head = run_viewer(tmp_path, [state_step(base_state(state_dir=state_dir)), SNAP], protocol=protocol)
+            head = head["snaps"][0]["head"]
+            assert nav(head) == [("dashboard.html", BACK), ("/", "All runs")], (protocol, state_dir)
+            assert head.index('<nav class="back">') < head.index("<h1>"), "above the title"
+
+
+def test_viewer_nav_under_file_links_the_state_roots_index(tmp_path):
+    for state_dir in ("/state/run", "/state/run/"):
+        head = run_viewer(tmp_path, [state_step(base_state(state_dir=state_dir)), SNAP])["snaps"][0]["head"]
+        assert nav(head) == [("dashboard.html", BACK), ("../index.html", "All runs")], state_dir
+    head = run_viewer(tmp_path, [state_step(base_state(state_dir="")), SNAP])["snaps"][0]["head"]
+    assert nav(head) == [("dashboard.html", BACK)], "no run dir named: no All runs, as the dashboard does"
+
+
+def test_viewer_in_agterm_draws_no_nav(tmp_path):
+    for protocol in ("http:", "file:"):
+        snap = run_viewer(tmp_path, [state_step(base_state()), SNAP], agterm=True, protocol=protocol)["snaps"][0]
+        assert '<nav class="back">' not in snap["head"] and "href=" not in snap["head"], protocol
+        assert snap["head"].startswith("<h1>Persist sessions</h1>"), "the agterm header as before"
 
 
 # ---------------------------------------------------------------- re-rendering

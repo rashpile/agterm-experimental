@@ -1089,6 +1089,7 @@ def test_page_file_buttons_open_the_viewer_on_their_tab(tmp_path):
         assert f'data-open="{t}"' in html
     assert '<a class="open" data-open="plan">docs/plans/x.md</a>' not in html, "the plan entry was replaced"
     assert '<a class="open" data-open="plan">plan.md</a>' in html, "the plan phase's link opens the Plan tab too"
+    assert "target=" not in html and "href=" not in html, "agterm buttons, not links"
 
 
 def test_page_wrapup_button_opens_its_page_as_it_is(tmp_path):
@@ -1105,6 +1106,7 @@ def test_page_wrapup_button_opens_its_page_as_it_is(tmp_path):
     args = {"html": page, "cwd": "/tasks/proj/2026-01-01-x", "javascript": True, "sizePercent": 85, "follow": True}
     assert out["requests"] == [["session.overlay.open", {"args": args}]]
     assert 'data-open="wrapup"' in out["html"]
+    assert "target=" not in out["html"], "an agterm button, not a link"
     del s["artifacts"][-1]["cwd"]  # the page's directory is the fallback
     out = run_page(tmp_path, js(s), [["[data-open]", {"open": "wrapup"}]])
     assert out["requests"] == [["session.overlay.open", {"args": args}]]
@@ -1321,13 +1323,14 @@ def test_browser_file_buttons_are_links_to_the_viewer(tmp_path):
     out = browser(tmp_path, s, clicks=clicks)
     html = out["html"]
     for tab, label in [("design", "Design"), ("plan", "Plan"), ("stats", "Stats")]:
-        assert re.search(rf'<a class="file" href="viewer-{tab}.html" target="_blank" title="{tab}.md">{label}<', html)
+        assert re.search(rf'<a class="file" href="viewer-{tab}.html" title="{tab}.md">{label}<', html), "same window"
     assert re.search(r'<button type="button" class="file" disabled title="not yet">Progress log</button>', html)
     assert "data-open=" not in html
     assert ">Changes<" not in html, "revdiff runs in a terminal"
     for gone in ("data-close", "data-expand", "data-agent", 'class="actions"'):
         assert gone not in html, gone
-    assert '<a class="open" href="viewer-plan.html" target="_blank">plan.md</a>' in html, "the plan phase's link"
+    assert '<a class="open" href="viewer-plan.html">plan.md</a>' in html, "the plan phase's link"
+    assert "target=" not in html, "the viewer links back, so it opens in the same window"
     assert out["requests"] == [] and out["trees"] == 0, "nothing is sent and agterm is never polled"
 
 
@@ -1437,12 +1440,20 @@ def test_browser_wrapup_link_over_http_and_file(tmp_path):
     assert href == "file:///tasks/p%20%22q%22/%3Cx%3E%26y%20%231/index%20page.html", "each segment encoded"
 
 
+def test_browser_only_wrapup_opens_in_a_new_window(tmp_path):
+    # a viewer page links back to the dashboard; Wrapup's page has no way back
+    s = with_pages(wrapup_state(), "design", "plan")
+    for protocol in ("http:", "file:"):
+        html = browser(tmp_path, s, protocol)["html"]
+        assert re.findall(r'<a [^>]*target="([^"]*)"[^>]*>([^<]*)<', html) == [("_blank", "Wrapup")], protocol
+
+
 def test_browser_open_live_review_is_a_link(tmp_path):
     s = review_state(running_round(1))
     out = browser(tmp_path, s, clicks=[["[data-open]", {"open": "review"}]])
     html = out["html"]
-    assert '<a class="open" href="viewer-review.html" target="_blank">Open live review</a>' in html
-    button = r'<a class="file" href="viewer-review.html" target="_blank" title="[^"]*">Review<span class="live">live</span></a>'
+    assert '<a class="open" href="viewer-review.html">Open live review</a>' in html
+    button = r'<a class="file" href="viewer-review.html" title="[^"]*">Review<span class="live">live</span></a>'
     assert re.search(button, html)
     assert out["requests"] == []
 
