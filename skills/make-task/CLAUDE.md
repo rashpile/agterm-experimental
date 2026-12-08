@@ -66,8 +66,9 @@ and has its home paths scrubbed.
   "← All runs" button of this is drawn (it opens the index in an overlay).
 - Changes in a browser: the form posts in the same window and `mt serve` sends it back to the dashboard
   (`?to=dashboard`); while `<run>/changes.js` names a live session, the form gives way to "Open review ↗", a
-  link to plannotator's origin, which a home-screen web app opens in a window of its own (a 303 to that origin
-  stays inside the app, with no way back). A refused POST is an HTML page with a way back.
+  link to plannotator's origin. A home-screen web app keeps even a `target="_blank"` link inside itself, with no
+  way back, so there the link is `x-safari-http://…`, which iOS opens in Safari. A refused POST is an HTML page
+  with a way back.
 - Colors come from the shared `assets/theme.css` and `assets/theme.js` (`mt init` writes them into the run
   dir and the state root, plus `icon.png` into the root). A page never declares the palette: it links
   `theme.css` and loads `theme.js` in `<head>` (doc pages through `../`) and uses `--bg`, `--fg`, `--run`,

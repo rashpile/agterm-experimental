@@ -43,8 +43,9 @@
   the dashboard), the page's one write; disabled with its hint while the artifact has no command. The page
   loads mt serve's changes.js with state.js (window.mtChanges({port, remote}) while the session is live, else
   null): while it is live and reachable from this host (remote, or the page on 127.0.0.1/localhost) the form
-  gives way to "Open review ↗", a link to http://<this host>:<port>/ with target="_blank" (another origin, so a
-  home-screen web app opens it in a window of its own). Under file:// Changes is not drawn.
+  gives way to "Open review ↗", a link to http://<this host>:<port>/ with target="_blank"; in a home-screen web
+  app (navigator.standalone or display-mode standalone), which keeps even that link inside itself, the link is
+  x-safari-http://<this host>:<port>/, which iOS opens in Safari. Under file:// Changes is not drawn.
   The header's "← All runs" button opens the page of all runs: over http(s) a link to `/`; under file:// a link to
   `../index.html` (the state root's index.html, beside the run dirs); in agterm a click opens that
   <root>/index.html with {html, cwd: <root>, javascript: true, sizePercent: 85, follow: true}, a refusal
@@ -362,13 +363,21 @@
   const fromIndex = () => inAgterm() && !!window.location && window.location.hash === '#all-runs';
   const overHttp = () => { const p = window.location && window.location.protocol; return p === 'http:' || p === 'https:'; };
   // the live Changes session changes.js reported, and its address on this page's host: a local session listens on
-  // 127.0.0.1 only, so another host gets none (the form then posts and mt serve's page says why)
+  // 127.0.0.1 only, so another host gets none (the form then posts and mt serve's page says why). A home-screen
+  // web app keeps even a target="_blank" link to another origin inside itself, so there the address carries
+  // iOS's x-safari- prefix, which hands it to Safari
   let review = null, reviewText = 'null';
+  function standalone() {
+    try {
+      if (window.navigator && window.navigator.standalone === true) return true;
+      return !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+    } catch (e) { return false; }
+  }
   function reviewHref() {
     if (!review || !Number.isInteger(review.port)) return '';
     const host = String((window.location && window.location.hostname) || '');
     if (!host || (review.remote !== true && host !== '127.0.0.1' && host !== 'localhost')) return '';
-    return `http://${host}:${review.port}/`;
+    return `${standalone() ? 'x-safari-' : ''}http://${host}:${review.port}/`;
   }
   const pathUrl = p => String(p).split('/').map(encodeURIComponent).join('/');
   function fileHref(id, a) {
