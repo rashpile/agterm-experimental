@@ -263,6 +263,18 @@ def test_theme_css_styles_the_toggle():
     assert ".theme:hover" in THEME_CSS.read_text() and ".theme:focus-visible" in THEME_CSS.read_text()
 
 
+def test_theme_css_clears_the_window_controls_only_on_the_home_screen():
+    # an iPad home-screen web app runs standalone and iPadOS draws its window controls over the top-left corner
+    text = re.sub(r"/\*.*?\*/", "", THEME_CSS.read_text(), flags=re.DOTALL)
+    media = re.search(r"@media\s*\(display-mode:\s*standalone\)\s*\{(.*?)\}\s*\}", text, flags=re.DOTALL)
+    assert media, "a standalone block"
+    assert re.search(r"body\s*\{[^}]*padding-top:\s*calc\(env\(safe-area-inset-top[^;]*\+\s*32px\)", media.group(1))
+    assert re.search(r"body \.doc \[id\]\s*\{[^}]*scroll-margin-top:", media.group(1)), "a toc jump lands below them"
+    outside = text[: media.start()] + text[media.end() :]
+    body_rules = re.findall(r"(?<![\w.-])body\s*\{([^}]*)\}", outside)
+    assert body_rules and not [r for r in body_rules if "padding" in r], "agterm and a browser tab keep the page where it was"
+
+
 @pytest.mark.parametrize("page", sorted(PAGES))
 def test_page_carries_the_web_app_tags(page):
     h = head(page)
