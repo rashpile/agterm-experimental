@@ -150,8 +150,45 @@ def test_skill_md_names_mt_calls() -> None:
         "profile resolve",
         "profile check",
         "profile install-default",
+        "changes take",
+        "changes close",
     ):
         assert cmd in named, f"SKILL.md never shows `mt {cmd}`"
+
+
+def test_changes_go_through_plannotator_and_reach_the_fixers() -> None:
+    """The user's plannotator decisions are taken before every fixer and the leftovers question, their
+    annotations become major user findings, and the run takes, closes and takes again before `mt done`;
+    every stop closes the session; revdiff is gone."""
+    assert "revdiff" not in TEXT
+    text = flat(TEXT)
+    assert "`plannotator`, `warnings`" in flat(section(TEXT, "## Start", "## Question rule"))
+    assert "| plannotator missing (init's `plannotator` is null) | none | — | Changes button disabled |" in TEXT
+    assert "`review …`, `changes take`, `fail`, `done`" in text
+    assert "`mt changes open` (the dashboard's Changes button runs it) and `mt changes close` are UI commands" in text
+    rules = flat(section(TEXT, "### The user's Changes reviews", "## The end of the run"))
+    assert '"source": "user (plannotator)", "severity": "major"' in rules
+    assert "`annotated` review with a non-empty `message`" in rules
+    step8 = flat(TEXT[TEXT.index("8. Stop per loop.md") : TEXT.index("**Re-running a round**")])
+    assert step8.index("`mt changes take`") < step8.index("`mt checkpoint begin review.fix.<n>`")
+    assert "plus every open user finding" in step8
+    leftovers = flat(section(TEXT, "### Leftovers question", "### Finalize"))
+    assert leftovers.index("`mt changes take`") < leftovers.index("ask one question")
+    assert "Gating, deferred or user findings open" in leftovers
+    assert "Open user findings always go to the leftovers fix, also with `defaults.leftovers` `leave`" in leftovers
+    assert leftovers.index("The fix answer runs `mt changes take`") < leftovers.index(
+        "`mt checkpoint begin review.fix.leftovers`"
+    )
+    completion = flat(section(TEXT, "### Completion", "## Errors"))
+    assert "4. `mt changes take`, `mt changes close`, `mt changes take`" in completion
+    assert completion.index("`mt changes close`, `mt changes take`") < completion.index("Then `mt done --status")
+    assert "the user findings no fixer got" in completion
+    stops = flat(TEXT[TEXT.index("**Every stop gives the stash back**") : TEXT.index("## Outside agterm")])
+    assert "Every stop also runs `mt changes close`" in stops
+    outside = flat(section(TEXT, "## Outside agterm"))
+    assert "neither writes anything into the run" not in outside
+    assert "`<state_dir>/changes/`" in outside and "`POST /<run>/changes`" in outside
+    assert "`--progress`" in outside
 
 
 @pytest.mark.parametrize(("doc", "tokens"), ALL_CALLS, ids=[f"{d}: {' '.join(c)[:60]}" for d, c in ALL_CALLS])
@@ -1083,7 +1120,7 @@ def test_profile_finalize_section_runs_after_done_and_registers_its_page() -> No
     """The profile's `## finalize` section is the user's step at the end: after `mt done`, before the final
     report, best-effort, with no git change; its HTML page becomes the dashboard's Wrapup button."""
     completion = section(TEXT, "### Completion", "## Errors")
-    marks = ("4. `mt done --status", "5. **The profile's `## finalize` section**", "6. Final report:")
+    marks = ("4. `mt changes take`", "5. **The profile's `## finalize` section**", "6. Final report:")
     done, step, report = (completion.index(s) for s in marks)
     assert done < step < report
     body = flat(completion[step:report])

@@ -243,7 +243,7 @@
 - Modify: `skills/make-task/CLAUDE.md`
 - Modify: `skills/make-task/tests/test_skill_md.py`
 
-- [ ] SKILL.md: `mt changes take` before every fixer (round step 8, leftovers fix) with annotated messages
+- [x] SKILL.md: `mt changes take` before every fixer (round step 8, leftovers fix) with annotated messages
       added to `FINDINGS_LIST` as user findings (`"source": "user (plannotator)"`, severity major); before the
       leftovers question and on a clean stop, taken annotations count as open items, and they always go to the
       leftovers fixer whatever `defaults.leftovers` says (the user asked for them); Completion before
@@ -251,20 +251,20 @@
       session in the final report; every stop runs `mt changes close`; `take` is a workflow-state command,
       `open`/`close` are UI commands; Start step 2's init output list (`plannotator` instead of `revdiff`);
       Errors row `revdiff` → `plannotator missing → Changes button disabled`
-- [ ] SKILL.md "Outside agterm": Changes in a browser starts a plannotator session in a new window and writes
+- [x] SKILL.md "Outside agterm": Changes in a browser starts a plannotator session in a new window and writes
       `<run>/changes/` (fix "neither writes anything into the run"); `mt watch --progress`
-- [ ] README.md: requirements line (plannotator instead of revdiff), `mt watch --progress`, Changes in a
+- [x] README.md: requirements line (plannotator instead of revdiff), `mt watch --progress`, Changes in a
       browser/agterm, `<run>/changes/` in the run dir listing; CLAUDE.md: the dashboard's one POST form and the
       serve route as the exception to "read only", no `fetch(` still holds
-- [ ] write/extend `test_skill_md.py` checks: SKILL.md names `mt changes take` and `mt changes close`, and no
+- [x] write/extend `test_skill_md.py` checks: SKILL.md names `mt changes take` and `mt changes close`, and no
       longer names revdiff for Changes
-- [ ] verify every requirement of the Overview is implemented (watch default frame, `--progress`, POST route
+- [x] verify every requirement of the Overview is implemented (watch default frame, `--progress`, POST route
       with its refusals, agterm companion, take/close in SKILL.md, tree-removal handling)
-- [ ] verify edge cases: stale session, missing tree, missing plannotator, GUI PATH, old run's copied dashboard
+- [x] verify edge cases: stale session, missing tree, missing plannotator, GUI PATH, old run's copied dashboard
       running the new command, old state without the new keys; `grep -rn revdiff skills/make-task --include=*.py
       --include=*.html --include=SKILL.md --include=README.md` shows no Changes-related hit outside the profile
       template
-- [ ] run the full test suite: `uv run --with pytest --with markdown-it-py --with mdit-py-plugins --with pyyaml pytest skills/make-task/tests -q`
+- [x] run the full test suite: `uv run --with pytest --with markdown-it-py --with mdit-py-plugins --with pyyaml pytest skills/make-task/tests -q`
 
 ## Post-Completion
 *Manual verification*

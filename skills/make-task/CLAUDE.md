@@ -23,7 +23,8 @@ The same goes for the server and Rex. The fixture sets `MT_SERVE_AUTOSTART=0` (s
 `mt serve`) and removes `TERM_PROGRAM` and every `REX_*` variable (so init never calls `rex`). A server test
 runs `MtServe` in a thread on `127.0.0.1` with a free port and stops it before it ends; a Rex test puts a fake
 `rex` on `PATH` and sets `TERM_PROGRAM=rex` and `REX_BLOCK` itself. No test starts a long-lived process or
-opens a real pane.
+opens a real pane. A stub `plannotator` that fails is first on `PATH`; a Changes test uses the
+`fake_plannotator` fixture and kills the process group of every supervisor it spawns.
 
 The same fixture isolates profiles: `MT_CONFIG_HOME` points under `tmp_path` (`XDG_CONFIG_HOME` is dropped),
 `MT.PROFILE_TEMPLATES` too, and a stub `revmux` is on `PATH`. `mt init` requires `--profile-dir`: use conftest's
@@ -54,8 +55,8 @@ and has its home paths scrubbed.
   since that mode honor the hash: `mt init` marks them with the state's `all_runs_hash`, and in agterm the
   index opens nothing for a run without it.
 - Browser navigation stays in one window (a home-screen web app has no browser UI to go back with): the
-  dashboard opens viewer pages with no `target`, only Wrapup gets `target="_blank"` (its page has no way
-  back); the viewer's header links "← Dashboard" (`dashboard.html`) and "All runs" (`/` over http(s),
+  dashboard opens viewer pages with no `target`, only Wrapup and the Changes form get `target="_blank"`
+  (their pages have no way back); the viewer's header links "← Dashboard" (`dashboard.html`) and "All runs" (`/` over http(s),
   `../index.html` under `file://`); index rows carry no `target`. None of this is drawn in agterm.
 - Colors come from the shared `assets/theme.css` and `assets/theme.js` (`mt init` writes them into the run
   dir and the state root, plus `icon.png` into the root). A page never declares the palette: it links
@@ -80,6 +81,9 @@ and has its home paths scrubbed.
   `test_theme.py` hold for every page and for `theme.css`/`theme.js`: no declared `--agterm-*` variable
   (agterm injects them; the pages only read them), no `fetch(`, and no `src=` other than the local
   `theme.js` (`../theme.js` in doc pages, whose only script it is).
+- The pages write nothing, with one exception: over http(s) the dashboard's Changes button is a
+  `<form method="post" action="changes">`, and `mt serve`'s `POST /<run>/changes` is the one route outside
+  its read-only GET/HEAD. Keep both the only ones; no page sends a request from script (no `fetch(`).
 - Every string from the state or a payload is escaped; only renderer output (the `html` fields, markdown-it
   with raw HTML off) goes in as HTML.
 - Expanded items, scroll positions, the Progress filter and the picked review round live in the page's

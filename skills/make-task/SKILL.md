@@ -48,10 +48,12 @@ still say where the skill lives. The script runs itself through `uv` (its sheban
 - `mt --help` and `mt <command> --help` (also `mt review wait --help`) show the exact flags.
 - Exit codes: `0` ok, `1` failure with the message on stderr.
 - **Workflow-state commands** (`init`, `set`, `phase`, `activity`, `checkpoint`, `dirty`, `plan`, `refresh`,
-  `review …`, `fail`, `done`) exiting non-zero → stop the run and report it. `set` refuses an empty
+  `review …`, `changes take`, `fail`, `done`) exiting non-zero → stop the run and report it. `set` refuses an empty
   value (a failed `$(…)`) for every key but `stash_ref` and `worktree_path`, so a failed substitution stops
   the run instead of clearing the key. `reviewed_sha` is written once: `set` refuses a second, different
   value. Never continue without the journal. UI problems (dashboard, artifact pages, sidebar status, the run index, `mt serve`, the Rex block) only print `mt: warning:` and exit 0.
+- `mt changes open` (the dashboard's Changes button runs it) and `mt changes close` are UI commands:
+  `close` only warns on failure and exits 0.
 - Run `mt review wait` with the Bash tool's `timeout: 600000`. It returns before 600 s.
 - `mt revmux aside` and `mt revmux put-back` (Finalize step 2, Completion step 3) take `--state-dir` and
   `--toplevel`, read no run state and print one `revmux_tree=<outcome>` line; their outcomes and exit codes
@@ -267,7 +269,7 @@ starts a new attempt; `end` on an `ended` key is harmless (it only re-reads the 
 2. `mt init --title "<short task title>" --profile-dir <profile_dir>`. Read its one JSON line and keep:
    `state_dir`, `main_checkout`, `toplevel` (the worktree replaces it in worktree mode, see the names
    above), `branch`, `default_branch`, `has_origin`, `linked_worktree`, `dirty_paths`, `agterm`,
-   `serve`, `dashboard_urls`, the profile keys (the table above), `revdiff`, `warnings`. Init runs step 0's check again
+   `serve`, `dashboard_urls`, the profile keys (the table above), `plannotator`, `warnings`. Init runs step 0's check again
    (without the update lookups) and fails (exit 1) on a profile with errors or a template profile,
    creating no run: stop as the Errors row "profile check fails" says. Its `warnings` carry the check's
    warnings, each prefixed `profile <name>: ` (a review `requires` command missing on PATH among them),
@@ -851,10 +853,11 @@ drop them:
    is written into that round's `scope.md`; a later round that reports any of them again records it with
    the same flag and reason (after a restart, `<state_dir>/review.md` marks them `not gating: gate: …` and
    `deferred: gate: …`). Its verdict now `clean` (the text took every gating finding away) →
-   `mt set stop_reason=clean` and no fixer. With gating findings left: `mt checkpoint begin review.fix.<n>`,
+   `mt set stop_reason=clean` and no fixer. With gating findings left: `mt changes take` (The user's
+   Changes reviews), `mt checkpoint begin review.fix.<n>`,
    one fixer subagent (description "Fix review round <n>") with the resolved `prompts/fixer.md`
    (placeholders substituted, `FINDINGS_LIST` = the full JSON of the gating findings, as the gate left
-   them, harness and fixer addenda appended); it verifies, fixes, commits with a pathspec and logs to the
+   them, plus every open user finding, harness and fixer addenda appended); it verifies, fixes, commits with a pathspec and logs to the
    progress file. `mt checkpoint end review.fix.<n>`, then round `<n+1>`.
 
 **Re-running a round** (degraded, exit 2, crashed): a round name cannot be reused, so open a new round
@@ -870,15 +873,34 @@ with its own anchored pattern and the report at the round's `report` path, and r
 `done` → step 5; `running` → continue with `mt review wait --round <n>` (step 4); `failed` → re-run the
 round as above. Never `pgrep` from this session: the Bash call's own shell carries the pattern.
 
+### The user's Changes reviews
+
+The dashboard's Changes button opens a plannotator review of `<review_base>` against the tree; each
+decision the user sends lands in `<state_dir>/changes/reviews/`. `mt changes take` hands over the ones
+not taken yet, oldest first, as `{"reviews": [{"file", "decision", "message", "reason", "finished"}]}`, and
+records them as taken. Run it before every fixer (Each round step 8, the leftovers fix), before the
+leftovers question, and at Completion step 4.
+
+- Each `annotated` review with a non-empty `message` is one user finding:
+  `{"id": "user-<file without .json>", "source": "user (plannotator)", "severity": "major", "title": "user annotations (plannotator)", "body": "<message>"}`.
+  `approved`, `dismissed` and `ended` reviews are no finding.
+- A user finding is open until a fixer gets it in its `FINDINGS_LIST`. Keep each open one's `file`; its
+  text stays in `<state_dir>/changes/reviews/<file>`.
+- A clean stop (zero gating findings, or the gate took them all) runs no fixer: open user findings go to
+  the leftovers question.
+- User findings taken after the leftovers fix, or in a run whose review was skipped, reach no fixer: the
+  final report lists them.
+
 ## The end of the run
 
 ### Leftovers question
 
-After the loop, if anything is open, ask one question (Questions). Its text: the stop reason and what is
-open — unresolved gating findings, deferred (prose-only) majors, minors, open questions — with their counts
-and short titles; each finding with file:line and its mechanism is in the Review view.
+After the loop, `mt changes take` (The user's Changes reviews), then, if anything is open, ask one
+question (Questions). Its text: the stop reason and what is open — unresolved gating findings, deferred
+(prose-only) majors, open user findings, minors, open questions — with their counts and short titles; each
+review finding with file:line and its mechanism is in the Review view.
 
-- Gating or deferred findings open → options `fix` "Fix the remaining majors (Recommended)" (one fixer
+- Gating, deferred or user findings open → options `fix` "Fix the remaining majors (Recommended)" (one fixer
   round and one confirming round) and `leave` "Leave them and finalize" (the run ends `not clean`); typed
   text allowed.
 - Only minors or open questions → options `fix` "Fix the listed minors" / `leave` "Leave them"; typed text
@@ -889,11 +911,13 @@ whatever is open, gating or deferred findings as well as minors: the answer is `
 or `leave`), recorded with
 `mt assume "leftovers: <defaults.leftovers>" --why "profile <profile_name>: defaults.leftovers, not asked"`.
 `fix` then takes the whole list the question would have offered; open questions stay unanswered and go to
-the final report.
+the final report. Open user findings always go to the leftovers fix, also with `defaults.leftovers`
+`leave`: the fix then gets only them (`mt assume "leftovers: fix the user findings" --why "the user annotated them in Changes"`).
 
-The fix answer runs one fixer subagent between `mt checkpoint begin review.fix.leftovers` and
-`mt checkpoint end review.fix.leftovers` (`FINDINGS_LIST` = the open gating and deferred findings, or the
-listed minors, narrowed by the free text) and one confirming round with revmux profile
+The fix answer runs `mt changes take`, then one fixer subagent between
+`mt checkpoint begin review.fix.leftovers` and `mt checkpoint end review.fix.leftovers` (`FINDINGS_LIST` =
+the open gating, deferred and user findings, or the listed minors plus the open user findings, narrowed by
+the free text) and one confirming round with revmux profile
 `<review_confirming>` (its `goal.md` is the merge gate; neither the profile's `## review` section nor the
 review companion's copy picks another), recorded with
 `mt review result <state_dir>/revmux/round-<n>.json --round <n> --confirming`: that settles the deferred
@@ -1135,7 +1159,8 @@ here is reported and does not block completion.
    `git apply` changes all or nothing. `revmux_index=conflict` (HEAD's `.revmux/` changed under it, for
    example by the rebase) is not a stop: the working copies were never touched, and the final report names
    `<p>` and the command that stages it again, `git -C <toplevel> apply --cached <p>`.
-4. `mt done --status "<S>" [--note "<one line>"]` with S:
+4. `mt changes take`, `mt changes close`, `mt changes take` (closing a live session writes one more
+   review). Then `mt done --status "<S>" [--note "<one line>"]` with S:
    - `stopped` — the run stopped on an error question;
    - `review skipped` — the review phase was skipped or the user chose to skip it (`stop_reason=skipped`);
    - `review stale` — `verify-final` printed `changed`;
@@ -1164,8 +1189,9 @@ here is reported and does not block completion.
    non-empty), the `info/exclude` edit if one was made, the archive copy of
    step 2 (worktree mode), the stash outcome of
    step 3 (the spare `make-task <run_id>` entry when `entry=` named one), skipped archive housekeeping,
-   the changes table below, the stats, the decisions report, and the outcome of step 5 (the page's path,
-   or what failed).
+   the changes table below, the stats, the decisions report, the outcome of step 5 (the page's path,
+   or what failed), the user findings no fixer got (their messages) and whether step 4's
+   `mt changes close` closed a session (`closed`).
 
    **Changes table: where the lines went.** Run `git -C <toplevel> diff --numstat <base> HEAD`, with
    `<base>` the stored `review_base` while it is still an ancestor of HEAD
@@ -1185,7 +1211,7 @@ here is reported and does not block completion.
 | profile check fails: Start step 0's `mt profile check` prints `ok: false`, or `mt init` exits 1 on the profile (errors, or a template) | none (no run) | — | stop with the errors and how to fix them: `/make-task --update` (the only fix for an older `schema`), or edit `<profile_dir>/profile.md` and the copies; a profile path that is not one plain shell word: set `MT_CONFIG_HOME` to a path without spaces or shell metacharacters (a `phases` path: rename the file or dir and the path); no `mt init` |
 | another `mt profile` command fails at Start step 0 or in `references/profiles.md` | none (no run) | — | stop and report its message; no `mt init`. Except `another make-task command is changing …` (another session held the profile's lock longer than mt waits; nothing changed): run the same command once more first |
 | revmux preflight fails at Start, or init's `warnings` name a review `requires` command missing on PATH | `mt assume "no revmux review" --why …` | asked during brainstorm: `noreview` run without review (recommended) / `stop` | review phase `--skipped`, or `mt done --status stopped` |
-| `revdiff` missing | none (init reports it) | — | Changes button disabled |
+| plannotator missing (init's `plannotator` is null) | none | — | Changes button disabled |
 | task fails after one retry | `mt fail` | `retry` retry the task / `stop` stop and keep the branch | retry → `mt activity` resumes; stop → `mt done --status stopped` |
 | working dir dirty before round 1 | `mt fail` | `commit` commit the listed changes and continue / `stop` | commit them with a literal pathspec (`git --literal-pathspecs add -- <path> ...` and the same `commit`; never a path under `.revmux/`), `mt activity`; or stop as above |
 | revmux exit 2, `mt review wait` prints `failed`, or degraded round | `mt fail` | `rerun` re-run the round / `skip` skip review and finalize (`review skipped`) / `stop` | rerun → `mt activity`, re-run the round; skip → `mt set stop_reason=skipped`, Finalize; stop as above |
@@ -1222,7 +1248,8 @@ restore conflicts" (the stash stays for the user). Every stop, these two include
 Completion step 3 `.revmux/` steps in order (`mt revmux put-back` for the working copies, then the index
 recipe), so the `.revmux/` edits set
 aside at Finalize step 2 are back in the tree and the user's staged `.revmux/` changes are staged again.
-Both print `none` when there is nothing to put back.
+Both print `none` when there is nothing to put back. Every stop also runs `mt changes close` (before
+`mt done --status stopped` when it runs one), and the stop report lists the open user findings.
 
 ## Outside agterm
 
@@ -1230,19 +1257,24 @@ The flow is the same. `mt init` reports `agterm: false`: no dashboard overlay an
 Questions are the same `AskUserQuestion`s (Questions). Artifacts are still rendered under
 `<state_dir>/artifacts/` for opening by hand.
 
-Two other ways to watch a run, inside agterm or not; neither writes anything into the run:
-- **Browser.** `mt serve` is one read-only HTTP server per machine over the state root. `mt init` starts it
+Two other ways to watch a run, inside agterm or not; only the browser's Changes button writes into the
+run:
+- **Browser.** `mt serve` is one HTTP server per machine over the state root, read only except
+  `POST /<run>/changes`. `mt init` starts it
   detached when nothing answers on its port (output in `<state root>/serve.log`) and prints the
   dashboard addresses as `dashboard_urls`; `/` lists every run. It listens on `127.0.0.1` and on the IPv4
   addresses in `<config root>/serve.json`, for example `{"listen": ["10.0.0.2"], "port": 8733}` (all keys
   optional; `"autostart": false` turns the start off). An address that is not up yet (WireGuard off) is
   retried every 30 s. In a browser the dashboard's file buttons open the viewer pages in the same window
-  (Wrapup opens in a new one) and each viewer page links back to the dashboard and to all runs; Changes,
-  Close, Expand and Agent are agterm-only. The dashboard's "All runs" opens the page of all runs, in a
+  (Wrapup opens in a new one) and each viewer page links back to the dashboard and to all runs. Changes
+  starts the run's plannotator session, or reuses the live one, and opens it in a new window (it writes
+  `<state_dir>/changes/`; under `file://` there is no Changes button); in agterm it opens the session as a
+  page companion of the run's session. Close, Expand and Agent are agterm-only. The dashboard's "All runs" opens the page of all runs, in a
   browser and in agterm. In a browser the dashboard, viewer and index pages show a theme toggle (auto,
   light, dark) that every open page follows; agterm keeps its own colors and shows no toggle.
 - **Terminal.** `mt --run <state_dir> watch` draws the run as text in a terminal pane and redraws it when
-  it changes (Ctrl+C stops it); `mt --run <state_dir> watch --once` prints one frame. In Rex (outside
+  it changes (Ctrl+C stops it); `mt --run <state_dir> watch --once` prints one frame, and `--progress`
+  adds the progress log's last lines. In Rex (outside
   agterm) `mt init` opens it in a floating panel along the top of the window (a block split beside the
   agent when the panel fails) and closes the block an earlier run opened from the same block.
 
