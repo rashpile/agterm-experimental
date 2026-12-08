@@ -16,6 +16,7 @@ Usage:
     mt [--run DIR] set KEY=VALUE ...
     mt [--run DIR] head KEY ...
     mt [--run DIR] main-branch --expect BRANCH
+    mt [--run DIR] branch-base
     mt [--run DIR] phase ID [--activity A] [--note N] [--skipped]
     mt [--run DIR] activity A [--wait]
     mt [--run DIR] assume TEXT --why W
@@ -262,6 +263,17 @@ fix, capped), and its events.jsonl folded by fold_events (`dropped`, and the who
 as `live` for the live round). The live round (live_round) is the highest-numbered one
 when it has started, has no result, its milestone is not `failed` and the run is not
 finished. Bodies and fixes never enter state.json.
+
+Branch base: `branch-base` runs once the task's branch exists and before `head review_base`
+(refused once review_base is set, unless base_ref is). It counts how far the local <default>
+is ahead of and behind origin/<default> (state base_ahead, base_behind) and stores base_ref:
+<default> when the local one is ahead and HEAD sits at its tip, else origin/<default>. Only
+in worktree mode (state mode, not worktree_path), with the local <default> ahead and HEAD at
+origin/<default>'s commit, it first moves the branch there with `git reset -q --keep`; a
+failing reset fails the command and leaves HEAD. Without origin, or when origin/<default> or
+<default> does not resolve, base_ref and the counts stay null and every reader keeps the
+origin-first behavior. A rerun with base_ref set prints the stored values and changes nothing.
+It prints {"base_ref", "ahead", "behind", "moved"}.
 
 Review rounds: `review start` (note: its --run is the revmux run name; the global
 --run DIR goes before the command) records the round's `head` (HEAD of cwd's toplevel: what the
@@ -1272,6 +1284,9 @@ def cmd_status(args: argparse.Namespace) -> int:
         "review_stale",
         "verified_sha",
         "final_status",
+        "base_ref",
+        "base_ahead",
+        "base_behind",
     )
     warnings: list[str] = []
     if not any(k in state for k in PROFILE_STATE_KEYS):
@@ -1375,6 +1390,70 @@ def cmd_main_branch(args: argparse.Namespace) -> int:
             f"not {args.expect or 'a detached HEAD'}"
         )
     print(f"main_branch={current}")
+    return 0
+
+
+def resolve_commit(ref: str, cwd: str) -> str | None:
+    """The commit a full ref name points to, or None when it does not resolve."""
+    return git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", cwd=cwd, check=False) or None
+
+
+def print_branch_base(base_ref: str | None, ahead: int | None, behind: int | None, moved: bool) -> None:
+    print(json.dumps({"base_ref": base_ref, "ahead": ahead, "behind": behind, "moved": moved}))
+
+
+def cmd_branch_base(args: argparse.Namespace) -> int:
+    """Record the base the task's branch starts from (base_ref); move a fresh worktree branch onto the local
+    default when that one holds commits origin/<default> lacks."""
+    run = resolve_run(args.run)
+    state = load(run)
+    if state.get("base_ref"):
+        print_branch_base(state["base_ref"], state.get("base_ahead"), state.get("base_behind"), False)
+        return 0
+    if state.get("review_base"):
+        raise MtError("branch-base runs before review_base is recorded")
+    toplevel = cwd_toplevel(state)
+    default = state["default_branch"]
+    origin_ref = f"origin/{default}"
+    origin_sha = resolve_commit(f"refs/remotes/{origin_ref}", toplevel) if state.get("has_origin") else None
+    local_sha = resolve_commit(f"refs/heads/{default}", toplevel)
+    if not origin_sha or not local_sha:
+        missing = "no origin remote" if not state.get("has_origin") else f"{origin_ref} or {default} does not resolve"
+        add_event(state, f"Branch base not compared: {missing}")
+        save(run, state)
+        print_branch_base(None, None, None, False)
+        return 0
+    ahead = int(git("rev-list", "--count", f"{origin_sha}..{local_sha}", cwd=toplevel))
+    behind = int(git("rev-list", "--count", f"{local_sha}..{origin_sha}", cwd=toplevel))
+    head = git("rev-parse", "HEAD", cwd=toplevel)
+    moved = False
+    if state.get("mode") == "worktree" and ahead > 0 and head == origin_sha:
+        r = subprocess.run(
+            ["git", "reset", "-q", "--keep", local_sha], cwd=toplevel, capture_output=True, text=True, check=False
+        )
+        if r.returncode != 0:
+            raise MtError(
+                f"branch-base: git reset -q --keep {local_sha} (onto {default}) failed in {toplevel}; "
+                f"HEAD stays at {origin_ref}: {r.stderr.strip()}"
+            )
+        moved = True
+        head = git("rev-parse", "HEAD", cwd=toplevel)
+    base_ref = default if ahead > 0 and head == local_sha else origin_ref
+    state["base_ref"] = base_ref
+    state["base_ahead"] = ahead
+    state["base_behind"] = behind
+    if moved:
+        tail = f", {behind} behind" if behind else ""
+        add_event(
+            state,
+            f"Worktree branch moved from {origin_ref} to {default}: {default} is {ahead} ahead of {origin_ref}{tail}",
+        )
+    elif base_ref == default:
+        add_event(state, f"Branch starts from {default} ({ahead} ahead of {origin_ref})")
+    else:
+        add_event(state, f"Branch base {origin_ref}")
+    save(run, state)
+    print_branch_base(base_ref, ahead, behind, moved)
     return 0
 
 
@@ -6635,6 +6714,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("main-branch", help="check that the main checkout is still on BRANCH ('' = detached)")
     p.add_argument("--expect", required=True, metavar="BRANCH", help="the branch init reported ('' for detached)")
     p.set_defaults(func=cmd_main_branch)
+
+    p = sub.add_parser(
+        "branch-base",
+        help="record base_ref; move a fresh worktree branch from origin/<default> onto a local <default> ahead of it",
+    )
+    p.set_defaults(func=cmd_branch_base)
 
     p = sub.add_parser("phase", help="finish the running phase and start (or skip) ID")
     p.add_argument("id", metavar="ID", help=f"one of: {', '.join(PHASE_IDS)}")

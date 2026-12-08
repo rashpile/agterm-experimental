@@ -110,29 +110,29 @@
 - Modify: `skills/make-task/scripts/mt`
 - Create: `skills/make-task/tests/test_branch_base.py`
 
-- [ ] add `cmd_branch_base` to `skills/make-task/scripts/mt` per Technical Details (refuse after `review_base`,
+- [x] add `cmd_branch_base` to `skills/make-task/scripts/mt` per Technical Details (refuse after `review_base`,
       no-origin/unresolved refs fallback, ahead/behind counts, guarded `git reset -q --keep` in worktree mode,
       `base_ref` decision, state keys, event, JSON line)
-- [ ] register the `branch-base` subparser and the usage line in the module docstring at the same position
+- [x] register the `branch-base` subparser and the usage line in the module docstring at the same position
       (right after `main-branch` in both: `test_state.py::test_help_lists_commands_in_docstring_usage_order`),
       and a docstring paragraph
       that says what it decides and when it moves; add `base_ref`, `base_ahead`, `base_behind` to the state
       keys `mt status` prints
-- [ ] write tests (worktree mode via `git worktree add` + `mt set worktree_path=`): equal → no move,
+- [x] write tests (worktree mode via `git worktree add` + `mt set worktree_path=`): equal → no move,
       `origin/main`; behind → no move, `origin/main`; ahead at `origin/main` → moved to `main`, untracked plan
       file kept; diverged → moved, `base_ref` `main`; worktree at `main` (baseRef=head) → no move, `main`;
       worktree on the user's own branch → no move, `origin/main`
-- [ ] write tests: in place, new branch from `main` ahead → `main`, HEAD never moved; in place on the user's
+- [x] write tests: in place, new branch from `main` ahead → `main`, HEAD never moved; in place on the user's
       own branch behind `main`'s tip → `origin/main`; own branch / detached HEAD exactly at `main`'s tip, ahead →
       `main`, no move; detached at `origin/main` in place → `origin/main`, no move; in place inside a linked
       worktree (`mt init` from a `git worktree add` tree, `mt set mode=inplace`) on its own branch at
       `origin/main` with `main` ahead → no move, HEAD unchanged; no origin → `base_ref` null, null counts;
       `origin` remote without `origin/main` → `base_ref` null
-- [ ] write tests: refused once `review_base` is set (and `base_ref` unset); with `base_ref` set it prints the
+- [x] write tests: refused once `review_base` is set (and `base_ref` unset); with `base_ref` set it prints the
       stored values and changes nothing, also after local `main` moved between the two calls; a reset that would
       lose a working-tree change fails (exit 1) and leaves HEAD where it was; worktree mode with cwd outside
       `worktree_path` fails
-- [ ] run tests - must pass before next task
+- [x] run tests - must pass before next task
 
 ### Task 2: verify-final and changes use `base_ref`
 
