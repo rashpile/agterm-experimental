@@ -270,10 +270,12 @@ is ahead of and behind origin/<default> (state base_ahead, base_behind) and stor
 <default> when the local one is ahead and HEAD sits at its tip, else origin/<default>. Only
 in worktree mode (state mode, not worktree_path), with the local <default> ahead and HEAD at
 origin/<default>'s commit, it first moves the branch there with `git reset -q --keep`; a
-failing reset fails the command and leaves HEAD. Without origin, or when origin/<default> or
+failing reset fails the command and leaves HEAD. In worktree mode it refuses unless cwd is in
+the stored worktree_path and that is not main_checkout. Without origin, or when origin/<default> or
 <default> does not resolve, base_ref and the counts stay null and every reader keeps the
-origin-first behavior. A rerun with base_ref set prints the stored values and changes nothing.
-It prints {"base_ref", "ahead", "behind", "moved"}.
+origin-first behavior. It prints {"base_ref", "ahead", "behind", "moved"}. A rerun with base_ref
+set prints the stored base_ref and counts with moved false (moved is not stored; the "Worktree
+branch moved" event records a move) and changes nothing.
 
 Review rounds: `review start` (note: its --run is the revmux run name; the global
 --run DIR goes before the command) records the round's `head` (HEAD of cwd's toplevel: what the
@@ -1394,11 +1396,6 @@ def cmd_main_branch(args: argparse.Namespace) -> int:
     return 0
 
 
-def resolve_commit(ref: str, cwd: str) -> str | None:
-    """The commit a full ref name points to, or None when it does not resolve."""
-    return git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", cwd=cwd, check=False) or None
-
-
 def print_branch_base(base_ref: str | None, ahead: int | None, behind: int | None, moved: bool) -> None:
     print(json.dumps({"base_ref": base_ref, "ahead": ahead, "behind": behind, "moved": moved}))
 
@@ -1414,10 +1411,18 @@ def cmd_branch_base(args: argparse.Namespace) -> int:
     if state.get("review_base"):
         raise MtError("branch-base runs before review_base is recorded")
     toplevel = cwd_toplevel(state)
+    if state.get("mode") == "worktree":
+        wt, main = state.get("worktree_path"), state.get("main_checkout")
+        top = os.path.realpath(toplevel)
+        if not wt or top != os.path.realpath(wt) or (main and top == os.path.realpath(main)):
+            raise MtError(
+                f"branch-base: worktree mode runs it inside the task's worktree, after `mt set worktree_path=…`; "
+                f"cwd is in {toplevel}, worktree_path is {wt or 'unset'}"
+            )
     default = state["default_branch"]
     origin_ref = f"origin/{default}"
-    origin_sha = resolve_commit(f"refs/remotes/{origin_ref}", toplevel) if state.get("has_origin") else None
-    local_sha = resolve_commit(f"refs/heads/{default}", toplevel)
+    origin_sha = commit_of(f"refs/remotes/{origin_ref}", toplevel) if state.get("has_origin") else None
+    local_sha = commit_of(f"refs/heads/{default}", toplevel)
     if not origin_sha or not local_sha:
         missing = "no origin remote" if not state.get("has_origin") else f"{origin_ref} or {default} does not resolve"
         add_event(state, f"Branch base not compared: {missing}")

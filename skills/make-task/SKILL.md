@@ -212,7 +212,8 @@ Exec step 1 half done → read
 `git branch --show-current`, `git stash list`, `worktree_path` and `stash_ref` and do only the missing
 part (in place, a current branch other than the `branch` init reported → the branch step ran: keep that
 branch, never pick a second name; the `.revmux/` step is idempotent, run it again; `base_ref` set →
-`mt branch-base` ran (a rerun only prints the stored values, so running it again is harmless);
+`mt branch-base` ran (a rerun only prints the stored `base_ref` and counts, with `moved: false`
+whatever the first run did, so running it again is harmless);
 `review_base` set → skip `mt branch-base` (with `base_ref` unset it refuses); `review_base` unset
 and the plan committed → it is the commit before the plan commit; not committed yet → it is set at that step, after the branch exists; `stash_ref` unset and the `stash_paths` clean → look for this run's stash, never another
 run's: `<run_id>` is the last path component of `run`):
@@ -1232,8 +1233,9 @@ here is reported and does not block completion.
    opens that file as it is, with its directory as the working directory.
 6. Final report: final status, the branch and (worktree mode) `worktree_path`, the base the branch started
    from (`base_ref` from `mt status`, "not recorded" when it is null or unset, and whether Exec step 1's
-   `mt branch-base` moved it: its `moved` field, also the run's "Worktree branch moved" event on the
-   dashboard), which tree was reviewed
+   `mt branch-base` moved it: the run's "Worktree branch moved" event (in the `events` of
+   `<run>/state.json`, `run` from `mt status`; the dashboard shows it); a rerun of `mt branch-base` always prints `moved: false`, so
+   never read it from one), which tree was reviewed
    (`reviewed_sha`) and the final HEAD, the dashboard addresses (`dashboard_urls` in `mt status`, when
    non-empty), the `info/exclude` edit if one was made, the archive copy of
    step 2 (worktree mode), the stash outcome of

@@ -1544,15 +1544,23 @@ def test_verify_with_local_base_changed_after_extra_content_commit(mt, origin_re
 
 def test_verify_with_local_base_unchanged_after_squash(mt, origin_repo, run_state):
     repo, _ = origin_repo
-    run, _ = local_base_run(mt, repo, run_state)
+    run, review_base = local_base_run(mt, repo, run_state)
     feature_edit(repo)
     (repo / "second.txt").write_text("second\n")
     reviewed = commit(repo, "second commit")
     mt("set", f"reviewed_sha={reviewed}")
+    move_local_main(repo)
+    git(repo, "rebase", "-q", "--onto", "main", review_base)
     git(repo, "reset", "-q", "--soft", "main")
     commit(repo, "squashed")
+    assert git(repo, "rev-parse", "HEAD~1") == git(repo, "rev-parse", "main"), "the squash sits on the moved main"
     assert verify(mt, repo).out == "unchanged\n"
-    assert run_state(run)["review_stale"] is False
+    state = run_state(run)
+    assert state["review_stale"] is False
+    # without base_ref the target is origin/main, so main's new commit under the squash reads as changed
+    state.pop("base_ref")
+    (run / "state.json").write_text(json.dumps(state))
+    assert verify(mt, repo).out == "changed\n"
 
 
 def test_verify_back_to_unchanged_clears_stale(mt, origin_repo, run_state):

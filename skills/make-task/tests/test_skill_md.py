@@ -704,6 +704,7 @@ def test_branch_base_runs_after_the_branch_and_before_review_base() -> None:
     recovery = flat(section(TEXT, "## Recovery", "## Start"))
     half = recovery[recovery.index("Exec step 1 half done") :]
     assert "`base_ref` set → `mt branch-base` ran" in half
+    assert "with `moved: false`" in half, "Recovery: a rerun does not repeat the first run's moved"
     assert "`review_base` set → skip `mt branch-base`" in half
     brainstorm = flat(section(TEXT, "## Brainstorm", "## Plan"))
     step4 = brainstorm[brainstorm.index("4. **Last question") : brainstorm.index("5. Write")]
@@ -737,7 +738,10 @@ def test_local_base_addendum_replays_only_the_task_onto_the_local_default() -> N
     assert "With the local-base addendum a rebase onto `origin/<default>` never runs" in finalize
     completion = flat(section(TEXT, "### Completion", "## Errors"))
     assert "merge-base with `base_ref` when it is set, else with `origin/<default_branch>`" in completion
-    assert "the base the branch started from (`base_ref`" in completion and "`moved` field" in completion
+    assert "the base the branch started from (`base_ref`" in completion
+    assert "\"Worktree branch moved\" event" in completion, "a move is read from the event, not from moved"
+    assert "a rerun of `mt branch-base` always prints `moved: false`" in completion
+    assert "`moved` field" not in completion
 
 
 def test_worktree_mode_names_no_git_the_isolation_guard_refuses() -> None:

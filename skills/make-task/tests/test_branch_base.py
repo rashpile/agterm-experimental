@@ -227,6 +227,7 @@ def test_rerun_prints_stored_values_after_main_moved(mt, origin, tmp_path, run_s
     git(origin, "push", "-q", "origin", "main")  # main now equals origin/main: a fresh decision would differ
     assert branch_base(mt, wt) == {**first, "moved": False}
     assert run_state(run) == before
+    assert any(e["text"].startswith("Worktree branch moved") for e in before["events"]), "the event keeps the move"
 
 
 def test_reset_that_would_lose_a_change_fails_and_keeps_head(mt, origin, tmp_path, run_state):
@@ -250,6 +251,25 @@ def test_worktree_mode_refuses_cwd_outside_worktree(mt, origin, tmp_path):
     r = mt("branch-base", cwd=origin)
     assert r.code == 1 and "run mt from inside" in r.err
     assert sha(wt, "HEAD") == sha(origin, "origin/main")
+
+
+@pytest.mark.parametrize("worktree_path", ["unset", "main checkout"])
+def test_worktree_mode_refuses_outside_the_task_worktree(mt, origin, run_state, worktree_path):
+    """mode=worktree with no worktree_path yet, or one naming the main checkout: the user's checkout, detached
+    at origin/main while local main is ahead, would be reset. It refuses and changes nothing."""
+    local_commit(origin)
+    git(origin, "checkout", "-q", "--detach", "origin/main")
+    run = init_run(mt, origin)
+    assert mt("set", "mode=worktree").code == 0
+    if worktree_path == "main checkout":
+        assert mt("set", f"worktree_path={origin.resolve()}").code == 0
+    assert run_state(run).get("worktree_path") == (None if worktree_path == "unset" else str(origin.resolve()))
+    before = run_state(run)
+    head = sha(origin, "HEAD")
+    r = mt("branch-base", cwd=origin)
+    assert r.code == 1 and "inside the task's worktree" in r.err
+    assert sha(origin, "HEAD") == head == sha(origin, "origin/main")
+    assert run_state(run) == before
 
 
 def test_status_prints_base_keys(mt, origin, tmp_path):
