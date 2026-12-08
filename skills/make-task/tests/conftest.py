@@ -184,8 +184,8 @@ def changes_supervisors(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[subpro
     spawned: list[subprocess.Popen[bytes]] = []
     real = MT.changes_spawn
 
-    def tracked(run: Path, port: int) -> subprocess.Popen[bytes]:
-        proc = real(run, port)
+    def tracked(run: Path, port: int, remote: bool = False) -> subprocess.Popen[bytes]:
+        proc = real(run, port, remote)
         spawned.append(proc)
         return proc
 

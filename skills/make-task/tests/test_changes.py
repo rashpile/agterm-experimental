@@ -107,18 +107,78 @@ def test_ensure_starts_a_session_and_a_second_call_reuses_it(mt, git_repo, fake_
         "--title",
         "make-task: Session store",
     ]
+    # no serve.json: local mode, 127.0.0.1 only, also under SSH
     assert call["env"] == {
-        "PLANNOTATOR_REMOTE": "1",
+        "PLANNOTATOR_REMOTE": "0",
         "PLANNOTATOR_BROWSER": "none",
         "PLANNOTATOR_PORT": str(first["port"]),
     }
+    assert first["remote"] is False and sess["remote"] is False
     assert os.path.realpath(call["cwd"]) == os.path.realpath(git_repo)
 
     second = MT.changes_ensure(run)
-    assert second == {"port": first["port"], "pid": first["pid"], "reused": True}
+    assert second == {"port": first["port"], "pid": first["pid"], "reused": True, "remote": False}
     assert len(fake_plannotator.calls()) == 1
     # mt never writes state.json for a session
     assert "changes_taken" not in run_state(run)
+
+
+@pytest.mark.parametrize(
+    ("config", "remote"),
+    [
+        (None, False),
+        ({"port": 8733}, False),
+        ({"listen": ["127.0.0.1"]}, False),
+        ({"listen": ["10.0.0.2"]}, True),
+        ("{not json", False),
+        ({"listen": ["0.0.0.0"]}, False),
+    ],
+)
+def test_remote_mode_only_when_serve_json_lists_another_address(isolate, config, remote):
+    path = isolate.config_home / "serve.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if config is not None:
+        path.write_text(config if isinstance(config, str) else json.dumps(config))
+    assert MT.changes_remote() is remote
+
+
+def test_ensure_runs_remote_mode_on_a_port_free_on_every_interface(
+    mt, git_repo, fake_plannotator, isolate, monkeypatch
+):
+    run = changes_run(mt, git_repo)
+    isolate.config_home.mkdir(parents=True, exist_ok=True)
+    (isolate.config_home / "serve.json").write_text(json.dumps({"listen": ["10.0.0.2"]}))
+    probed: list[bool] = []
+    real = MT.free_port
+
+    def free_port(remote: bool = False) -> int:
+        probed.append(remote)
+        return real(remote)
+
+    monkeypatch.setattr(MT, "free_port", free_port)
+    got = MT.changes_ensure(run)
+    assert got["remote"] is True and probed == [True]
+    assert session(run)["remote"] is True
+    [call] = fake_plannotator.calls()
+    assert call["env"]["PLANNOTATOR_REMOTE"] == "1"
+    # the reused session keeps its mode, whatever serve.json says now
+    (isolate.config_home / "serve.json").unlink()
+    assert MT.changes_ensure(run) == {**got, "reused": True}
+
+
+def test_free_port_probes_the_address_plannotator_binds(monkeypatch):
+    bound: list[tuple[str, int]] = []
+    real = MT.socket.socket
+
+    class Recording(real):  # type: ignore[misc, valid-type]
+        def bind(self, addr: Any) -> None:
+            bound.append(addr)
+            super().bind(addr)
+
+    monkeypatch.setattr(MT.socket, "socket", Recording)
+    MT.free_port()
+    MT.free_port(True)
+    assert bound == [("127.0.0.1", 0), ("0.0.0.0", 0)]
 
 
 def test_concurrent_ensures_start_one_session(mt, git_repo, fake_plannotator):
@@ -218,6 +278,16 @@ def test_ensure_refuses_a_missing_tree(mt, git_repo, isolate):
         MT.changes_ensure(run)
 
 
+def test_ensure_refuses_a_finished_run(mt, git_repo, monkeypatch):
+    run = changes_run(mt, git_repo)
+    r = mt("--run", str(run), "done", "--status", "stopped", cwd=git_repo)
+    assert r.code == 0, r.err
+    monkeypatch.setattr(MT, "changes_spawn", lambda *a: pytest.fail("a finished run started a session"))
+    with pytest.raises(MT.MtError, match="the run has finished"):
+        MT.changes_ensure(run)
+    assert session(run) is None
+
+
 def test_ensure_refuses_a_missing_plannotator(mt, git_repo, monkeypatch):
     run = changes_run(mt, git_repo)
     edit_state(run, plannotator=None)  # init stored the stub's path; this run found none
@@ -236,7 +306,7 @@ def test_start_timeout_names_the_log(mt, git_repo, monkeypatch):
             return None
 
     monkeypatch.setattr(MT, "CHANGES_START_WAIT", 0.3)
-    monkeypatch.setattr(MT, "changes_spawn", lambda run, port: Silent())
+    monkeypatch.setattr(MT, "changes_spawn", lambda run, port, remote=False: Silent())
     with pytest.raises(MT.MtError, match=r"did not answer on port \d+ within 0\.3 s; see .*plannotator\.log"):
         MT.changes_ensure(run)
 
@@ -381,7 +451,7 @@ def test_open_prints_the_url_and_reuses_the_session(mt, git_repo, fake_plannotat
     r = mt("--run", str(run), "changes", "open")
     assert r.code == 0, r.err
     got = r.json()
-    assert list(got) == ["url", "port", "pid", "reused"]
+    assert list(got) == ["url", "port", "pid", "reused", "remote"]
     assert got["url"] == f"http://127.0.0.1:{got['port']}/"
     assert got["reused"] is False and got["pid"] == session(run)["pid"]
     again = mt("--run", str(run), "changes", "open").json()
@@ -542,6 +612,44 @@ def test_take_returns_each_record_once_oldest_first_with_events(mt, git_repo, ru
     assert [x["file"] for x in got] == [third.name, fourth.name]
     texts = [e["text"] for e in run_state(run)["events"]]
     assert texts[-2:] == ["Changes: user approved", "Changes: dismissed"]
+
+
+def test_taken_user_findings_stay_open_in_state_until_a_fixer_checkpoint_ends(mt, git_repo, run_state):
+    run = changes_run(mt, git_repo)
+    annotated = MT.write_changes_review(run, {"decision": "annotated", "message": "rename x", "finished": 1.0})
+    for rec in (
+        {"decision": "annotated", "message": ""},
+        {"decision": "approved", "message": "looks good"},
+        {"decision": "dismissed", "message": ""},
+        {"decision": "ended", "message": "", "reason": "closed by the run"},
+    ):
+        MT.write_changes_review(run, rec)
+    assert mt("--run", str(run), "status").json()["changes_open"] == []
+    assert len(mt("--run", str(run), "changes", "take").json()["reviews"]) == 5
+    assert run_state(run)["changes_open"] == [annotated.name]
+    # a compact loses the agent's memory, not the state: status still names it, a second take does not
+    assert mt("--run", str(run), "status").json()["changes_open"] == [annotated.name]
+    assert mt("--run", str(run), "changes", "take").json() == {"reviews": []}
+    assert run_state(run)["changes_open"] == [annotated.name]
+
+    # another checkpoint, or a fixer begun and not ended, leaves it open
+    for args in (("begin", "exec.task.1"), ("end", "exec.task.1"), ("begin", "review.fix.1")):
+        assert mt("--run", str(run), "checkpoint", *args).code == 0
+    assert run_state(run)["changes_open"] == [annotated.name]
+    later = MT.write_changes_review(run, {"decision": "annotated", "message": "and y", "finished": 2.0})
+    mt("--run", str(run), "changes", "take")
+    assert run_state(run)["changes_open"] == [annotated.name, later.name]
+    assert mt("--run", str(run), "checkpoint", "end", "review.fix.1").code == 0
+    assert mt("--run", str(run), "status").json()["changes_open"] == []
+
+    # ending an already ended fixer key again does not drop a finding taken since
+    third = MT.write_changes_review(run, {"decision": "annotated", "message": "z", "finished": 3.0})
+    mt("--run", str(run), "changes", "take")
+    assert mt("--run", str(run), "checkpoint", "end", "review.fix.1", "--result", "ok").code == 0
+    assert run_state(run)["changes_open"] == [third.name]
+    for args in (("begin", "review.fix.leftovers"), ("end", "review.fix.leftovers")):
+        assert mt("--run", str(run), "checkpoint", *args).code == 0
+    assert "changes_open" not in run_state(run)
 
 
 def test_take_with_no_reviews_prints_an_empty_list(mt, git_repo, run_state):

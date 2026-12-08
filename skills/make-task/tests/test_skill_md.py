@@ -184,7 +184,11 @@ def test_changes_go_through_plannotator_and_reach_the_fixers() -> None:
     assert completion.index("`mt changes close`, `mt changes take`") < completion.index("Then `mt done --status")
     assert "the user findings no fixer got" in completion
     stops = flat(TEXT[TEXT.index("**Every stop gives the stash back**") : TEXT.index("## Outside agterm")])
-    assert "Every stop also runs `mt changes close`" in stops
+    assert "Every stop also runs `mt changes take`, `mt changes close`, `mt changes take`" in stops
+    assert stops.index("`mt changes close`, `mt changes take`") < stops.index("the stop report lists the open user")
+    fixer = flat(TEXT[TEXT.index("MAKE-TASK FIXER RULES") : TEXT.index("### No-origin addendum")])
+    assert 'source "user (plannotator)" is the user\'s own request' in fixer
+    assert "never discard it as a false positive" in fixer
     outside = flat(section(TEXT, "## Outside agterm"))
     assert "neither writes anything into the run" not in outside
     assert "`<state_dir>/changes/`" in outside and "`POST /<run>/changes`" in outside

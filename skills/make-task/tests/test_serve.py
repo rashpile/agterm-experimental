@@ -183,7 +183,13 @@ def test_marker_names_the_bound_addresses(served):
     r = request(srv.port, "/.mt-serve")
     assert r.status == 200 and r.headers["content-type"] == "application/json"
     marker = json.loads(r.body)
-    assert marker == {"mt_serve": 1, "pid": MT.os.getpid(), "listen": ["127.0.0.1"], "port": srv.port}
+    assert marker == {
+        "mt_serve": 1,
+        "pid": MT.os.getpid(),
+        "listen": ["127.0.0.1"],
+        "port": srv.port,
+        "post_changes": True,
+    }
     assert request(srv.port, "/.mt-serve?x=1").status == 200
 
 
@@ -339,6 +345,7 @@ def test_no_browser_headers_pass_for_pages_and_data(served):
         "pid": MT.os.getpid(),
         "listen": ["127.0.0.1"],
         "port": srv.port,
+        "post_changes": True,
     }
 
 
@@ -423,12 +430,13 @@ class FakeChanges:
     port: int = 19555
     error: Exception | None = None
     runs: list[Path] | None = None
+    remote: bool = True
 
     def __call__(self, run: Path) -> dict[str, Any]:
         self.runs = [*(self.runs or []), run]
         if self.error is not None:
             raise self.error
-        return {"port": self.port, "pid": 4242, "reused": len(self.runs) > 1}
+        return {"port": self.port, "pid": 4242, "reused": len(self.runs) > 1, "remote": self.remote}
 
 
 @pytest.fixture
@@ -460,6 +468,20 @@ def test_post_changes_sends_the_browser_to_the_session(served, changes, addr, si
     assert r.headers["content-length"] == "0" and r.body == b""
     assert r.headers["cache-control"] == "no-store"
     assert changes.runs == [root / RUN]
+
+
+@pytest.mark.parametrize(("addr", "status"), [("127.0.0.1", 303), ("localhost", 303), (LISTEN, 409)])
+def test_post_changes_to_a_local_session_from_a_listen_address_is_409(served, changes, addr, status):
+    """A local session listens on 127.0.0.1 only: a redirect to <listen address>:<port> would be dead."""
+    srv, _ = served
+    changes.remote = False
+    r = post(srv.port, host=f"{addr}:{srv.port}")
+    assert r.status == status, r.body
+    if status == 303:
+        assert r.headers["location"] == f"http://{addr}:19555/"
+    else:
+        assert "location" not in r.headers
+        assert b"127.0.0.1 only" in r.body and b"serve.json" in r.body and b"mt changes close" in r.body
 
 
 def test_post_changes_reuse_answers_the_same_port_and_reads_the_body(served, changes):
@@ -739,6 +761,23 @@ def test_autostart_finds_a_running_server(mt, git_repo, isolate, no_launch, serv
     assert no_launch == []
     assert run_state(run)["dashboard_urls"] == info["dashboard_urls"]
     assert request(server.port, f"/{run.name}/dashboard.html").status == 200
+    assert not any("predates" in w for w in info["warnings"]), info["warnings"]
+
+
+def test_autostart_warns_about_a_server_without_the_changes_route(
+    mt, git_repo, isolate, no_launch, server, monkeypatch
+):
+    """A server started before POST /<run>/changes (its marker lacks post_changes) is kept, with a warning."""
+    monkeypatch.delenv("MT_SERVE_AUTOSTART")
+    monkeypatch.setattr(
+        server, "marker", lambda: {"mt_serve": 1, "pid": 4242, "listen": ["127.0.0.1"], "port": server.port}
+    )
+    info = init(mt, git_repo)
+    assert info["serve"] == "running" and no_launch == []
+    assert info["dashboard_urls"] == urls(server.port, Path(info["state_dir"]))
+    assert any("predates the browser Changes button" in w and "pid 4242" in w for w in info["warnings"]), info[
+        "warnings"
+    ]
 
 
 class Hello(http.server.BaseHTTPRequestHandler):

@@ -171,7 +171,7 @@ this file's section for the printed `phase` **before doing anything with side ef
 prints `run`, `phase`, `phase_status`, `activity`, `error`, `warnings`, the stored `values` (`mode` is the
 worktree answer), the checkpoints still `begun` and the `ended` ones with their result, every review round
 (`rounds`: run, round_dir, report, head, verdict, started, finished, confirming), the unresolved and deferred
-counts, and every assumption and decision so far (a gate's or question's answer among the decisions). The
+counts, the open user findings (`changes_open`), and every assumption and decision so far (a gate's or question's answer among the decisions). The
 profile keys (`<profile_dir>`, the entries, `<exec_scripts>`, `<autonomy>`, `<gates>`, `<defaults>`, …) are
 in `values` too: take them from there and never resolve the profile again mid-run. A `warnings` line
 saying the run was started before make-task profiles (its state has no profile keys) → stop: tell the user
@@ -183,6 +183,10 @@ checkpoint by the recipe of its phase:
 | `exec.task.<n>` | Exec step 5 |
 | `review.fix.<n>`, `review.fix.leftovers` | the fixer verifies each finding before it fixes it, so run it again with `mt checkpoint begin <key> --resume`, end the checkpoint, then go on (round `<n+1>`, or the confirming round) |
 | `finalize` | "Finalize" in The end of the run |
+
+`changes_open` lists the user findings taken and not yet given to a fixer: rebuild each from
+`<state_dir>/changes/reviews/<file>` (its `message`) as The user's Changes reviews says, and add them to
+the next `FINDINGS_LIST`, a rerun fixer's too.
 
 A round in `rounds` with `started` and no `finished` (and no later round) → "Reconciling a round" in Review.
 A `finished` round with a `<k> gating` verdict, no `review.fix.<n>` checkpoint and no `stop_reason` →
@@ -462,6 +466,9 @@ MAKE-TASK FIXER RULES - size each fix to its finding's severity first:
   unless the fix cannot work without it. When the finding's `fix` offers options, take the cheapest
   one that removes the mechanism. When only a larger change would, write the limit down where the
   finding points (a comment, or the doc that states the behavior) and log it as a [decision] line.
+- A finding with source "user (plannotator)" is the user's own request, not a defect to verify: carry
+  it out, never discard it as a false positive, and read the places it names from its body (it has no
+  file or line).
 Then, before committing each fix, do these three checks in this order (for a minor, within the
 files the fix touches):
 1. Sweep for the shape, not the site. Name the defect the finding demonstrates as a construct (for
@@ -884,7 +891,8 @@ leftovers question, and at Completion step 4.
 - Each `annotated` review with a non-empty `message` is one user finding:
   `{"id": "user-<file without .json>", "source": "user (plannotator)", "severity": "major", "title": "user annotations (plannotator)", "body": "<message>"}`.
   `approved`, `dismissed` and `ended` reviews are no finding.
-- A user finding is open until a fixer gets it in its `FINDINGS_LIST`. Keep each open one's `file`; its
+- A user finding is open until a fixer gets it in its `FINDINGS_LIST`. `mt` keeps each open one's `file`
+  in state `changes_open` (`mt status` prints it; ending a `review.fix.*` checkpoint empties it); its
   text stays in `<state_dir>/changes/reviews/<file>`.
 - A clean stop (zero gating findings, or the gate took them all) runs no fixer: open user findings go to
   the leftovers question.
@@ -1248,8 +1256,9 @@ restore conflicts" (the stash stays for the user). Every stop, these two include
 Completion step 3 `.revmux/` steps in order (`mt revmux put-back` for the working copies, then the index
 recipe), so the `.revmux/` edits set
 aside at Finalize step 2 are back in the tree and the user's staged `.revmux/` changes are staged again.
-Both print `none` when there is nothing to put back. Every stop also runs `mt changes close` (before
-`mt done --status stopped` when it runs one), and the stop report lists the open user findings.
+Both print `none` when there is nothing to put back. Every stop also runs `mt changes take`,
+`mt changes close`, `mt changes take` (before `mt done --status stopped` when it runs one), and the stop
+report lists the open user findings, those takes included.
 
 ## Outside agterm
 
@@ -1269,7 +1278,10 @@ run:
   (Wrapup opens in a new one) and each viewer page links back to the dashboard and to all runs. Changes
   starts the run's plannotator session, or reuses the live one, and opens it in a new window (it writes
   `<state_dir>/changes/`; under `file://` there is no Changes button); in agterm it opens the session as a
-  page companion of the run's session. Close, Expand and Agent are agterm-only. The dashboard's "All runs" opens the page of all runs, in a
+  page companion of the run's session. The session listens on `127.0.0.1` only, unless `serve.json` lists
+  another `listen` address: then plannotator runs in remote mode, on every interface (`0.0.0.0`) with no
+  authentication, so anyone who reaches the Mac on its port can read the diff and send annotations that
+  become user findings. A Changes request from a listen address to a `127.0.0.1`-only session answers 409. Close, Expand and Agent are agterm-only. The dashboard's "All runs" opens the page of all runs, in a
   browser and in agterm. In a browser the dashboard, viewer and index pages show a theme toggle (auto,
   light, dark) that every open page follows; agterm keeps its own colors and shows no toggle.
 - **Terminal.** `mt --run <state_dir> watch` draws the run as text in a terminal pane and redraws it when
