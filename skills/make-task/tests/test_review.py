@@ -1489,6 +1489,80 @@ def test_verify_without_origin(mt, git_repo, run_state):
     assert run_state(run)["review_stale"] is True
 
 
+def local_base_run(mt, repo: Path, run_state) -> tuple[Path, str]:
+    """Local main one commit ahead of origin/main, `branch-base` stored base_ref=main; return (run, review_base)."""
+    (repo / "local.txt").write_text("unpushed\n")
+    commit(repo, "unpushed on main")
+    run = init_run(mt, repo)
+    r = mt("branch-base", cwd=repo)
+    assert r.code == 0, r.err
+    assert r.json()["base_ref"] == "main"
+    assert run_state(run)["base_ref"] == "main"
+    return run, git(repo, "rev-parse", "HEAD")
+
+
+def move_local_main(repo: Path) -> None:
+    """Commit on local main (never pushed), then back to `feature`."""
+    git(repo, "checkout", "-q", "main")
+    (repo / "main.txt").write_text("main moved\n")
+    commit(repo, "main moves")
+    git(repo, "checkout", "-q", "feature")
+
+
+def test_verify_with_local_base_unchanged_after_rebase_onto_moved_local_main(mt, origin_repo, run_state):
+    repo, _ = origin_repo
+    run, review_base = local_base_run(mt, repo, run_state)
+    reviewed = feature_edit(repo)
+    mt("set", f"reviewed_sha={reviewed}")
+    move_local_main(repo)
+    git(repo, "rebase", "-q", "--onto", "main", review_base)
+    assert git(repo, "rev-parse", "HEAD") != reviewed
+    r = verify(mt, repo)
+    assert (r.code, r.out) == (0, "unchanged\n"), r.err
+    state = run_state(run)
+    assert state["review_stale"] is False
+    assert state["events"][-1]["text"].endswith("replay onto main)")
+    # without base_ref the target is origin/main: both merge-bases are its tip, so main's new commit reads as changed
+    state.pop("base_ref")
+    (run / "state.json").write_text(json.dumps(state))
+    assert verify(mt, repo).out == "changed\n"
+
+
+def test_verify_with_local_base_changed_after_extra_content_commit(mt, origin_repo, run_state):
+    repo, _ = origin_repo
+    run, review_base = local_base_run(mt, repo, run_state)
+    reviewed = feature_edit(repo)
+    mt("set", f"reviewed_sha={reviewed}")
+    move_local_main(repo)
+    git(repo, "rebase", "-q", "--onto", "main", review_base)
+    (repo / "new.txt").write_text("branch file\nmore after review\n")
+    commit(repo, "finalize fix")
+    r = verify(mt, repo)
+    assert (r.code, r.out) == (0, "changed\n")
+    assert run_state(run)["review_stale"] is True
+
+
+def test_verify_with_local_base_unchanged_after_squash(mt, origin_repo, run_state):
+    repo, _ = origin_repo
+    run, review_base = local_base_run(mt, repo, run_state)
+    feature_edit(repo)
+    (repo / "second.txt").write_text("second\n")
+    reviewed = commit(repo, "second commit")
+    mt("set", f"reviewed_sha={reviewed}")
+    move_local_main(repo)
+    git(repo, "rebase", "-q", "--onto", "main", review_base)
+    git(repo, "reset", "-q", "--soft", "main")
+    commit(repo, "squashed")
+    assert git(repo, "rev-parse", "HEAD~1") == git(repo, "rev-parse", "main"), "the squash sits on the moved main"
+    assert verify(mt, repo).out == "unchanged\n"
+    state = run_state(run)
+    assert state["review_stale"] is False
+    # without base_ref the target is origin/main, so main's new commit under the squash reads as changed
+    state.pop("base_ref")
+    (run / "state.json").write_text(json.dumps(state))
+    assert verify(mt, repo).out == "changed\n"
+
+
 def test_verify_back_to_unchanged_clears_stale(mt, origin_repo, run_state):
     repo, _ = origin_repo
     run = init_run(mt, repo)
@@ -1728,6 +1802,17 @@ def test_verify_unknown_reviewed_sha(mt, git_repo):
 def test_default_branch_refs_one_order_for_merge_base_and_rebase_target(has_origin, refs):
     """`artifact changes` (merge_base) and verify-final (rebase_target) try the same refs in the same order."""
     assert MT.default_branch_refs({"default_branch": "trunk", "has_origin": has_origin}) == refs
+    assert MT.default_branch_refs({"default_branch": "trunk", "has_origin": has_origin, "base_ref": None}) == refs
+
+
+@pytest.mark.parametrize(
+    ("base_ref", "refs"),
+    [("trunk", ["trunk", "origin/trunk"]), ("origin/trunk", ["origin/trunk", "trunk"])],
+    ids=["local", "origin"],
+)
+def test_default_branch_refs_put_base_ref_first(base_ref, refs):
+    """A stored base_ref is tried first and not again."""
+    assert MT.default_branch_refs({"default_branch": "trunk", "has_origin": True, "base_ref": base_ref}) == refs
 
 
 def test_verify_without_any_rebase_target_compares_trees(mt, git_repo, run_state):

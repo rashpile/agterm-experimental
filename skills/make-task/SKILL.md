@@ -211,7 +211,10 @@ and `plan_rel` unset → finish the plan review and the `plan` gate (unless it p
 Exec step 1 half done → read
 `git branch --show-current`, `git stash list`, `worktree_path` and `stash_ref` and do only the missing
 part (in place, a current branch other than the `branch` init reported → the branch step ran: keep that
-branch, never pick a second name; the `.revmux/` step is idempotent, run it again; `review_base` unset
+branch, never pick a second name; the `.revmux/` step is idempotent, run it again; `base_ref` set →
+`mt branch-base` ran (a rerun only prints the stored `base_ref` and counts, with `moved: false`
+whatever the first run did, so running it again is harmless);
+`review_base` set → skip `mt branch-base` (with `base_ref` unset it refuses); `review_base` unset
 and the plan committed → it is the commit before the plan commit; not committed yet → it is set at that step, after the branch exists; `stash_ref` unset and the `stash_paths` clean → look for this run's stash, never another
 run's: `<run_id>` is the last path component of `run`):
 
@@ -397,8 +400,8 @@ except the plan reviewer (Plan step 3: `Plan`, without `bypassPermissions`). One
    last line that is exactly ```` ``` ```` (stats has fences inside its prompt; the outer pair is the first
    and the last). The wrapper names `USER_RULES` and `FINDINGS_LIST` itself and must not be passed on.
 2. Append the addenda: task → the profile's `## exec` section (when `<profile_dir>/profile.md` has one),
-   then harness; fixer → harness + fixer; finalizer → harness, plus no-origin when `has_origin` is false.
-   Stats gets none (it is read-only). The harness comes after the profile section, so its rules win.
+   then harness; fixer → harness + fixer; finalizer → harness, plus no-origin when `has_origin` is false,
+   plus local-base when `base_ref` is the local `default_branch` (`mt status`). Stats gets none (it is read-only). The harness comes after the profile section, so its rules win.
 3. Substitute every structural placeholder:
 
    | token | value |
@@ -493,6 +496,22 @@ instructions say origin/DEFAULT_BRANCH, use DEFAULT_BRANCH instead, in every com
 for this reason is not a failure; report it as "rebase skipped (no origin)".
 ```
 
+### Local-base addendum (finalizer, only when `base_ref` is `default_branch` and `has_origin` is true)
+
+Exec step 1's `mt branch-base` stores `base_ref` = `default_branch` only with `origin` and a local default
+ahead of `origin/<default>`, so the condition implies both. Append verbatim, then fill `<review_base>` with
+the stored `review_base`, as in the harness addendum (the Resolving step 4 grep catches an unfilled one):
+
+```text
+THE TASK'S BRANCH STARTS FROM THE LOCAL DEFAULT_BRANCH, WHICH HOLDS COMMITS origin/DEFAULT_BRANCH LACKS.
+A rebase onto origin/DEFAULT_BRANCH would rewrite them: skip every git fetch, and in place of the rebase
+above run: git rebase --onto DEFAULT_BRANCH <review_base>
+It replays only this task's commits and does nothing when DEFAULT_BRANCH has not moved. Wherever the
+instructions say origin/DEFAULT_BRANCH, use DEFAULT_BRANCH instead: where the commits are listed for
+squashing, the task's commits are DEFAULT_BRANCH..HEAD, and an interactive rebase for the squash starts at
+DEFAULT_BRANCH. Report the rebase as "onto local DEFAULT_BRANCH".
+```
+
 ## Brainstorm
 
 Inputs: the user's task text (the invocation without `--profile` and `--update`) and the repository at
@@ -514,14 +533,19 @@ Inputs: the user's task text (the invocation without `--profile` and `--update`)
    `mt assume "mode <defaults.mode>" --why "profile <profile_name>: defaults.mode, not asked"` (on a dirty tree name in
    `--why` which paths stay behind in worktree mode, or are stashed in place; in worktree mode with
    `branch` set and not `default_branch`, say in `--why` that the worktree starts where
-   `worktree.baseRef` puts it, so `<branch>`'s own commits may be absent from it). Otherwise the question:
+   `worktree.baseRef` puts it, moved onto the local `<default_branch>` when that start is
+   `origin/<default_branch>` and the local one holds commits origin lacks, so `<branch>`'s own commits may
+   be absent from it). Otherwise the question:
    - question "Run the task in a worktree or in place?"; options "Worktree (Recommended)" and "In place";
    - clean tree: worktree = a new branch under `.claude/worktrees/`, this checkout stays as it is;
      in place = the feature branch is created in this checkout;
    - `branch` is not `default_branch` (the user started on a branch of their own): say so in the question.
      In place make-task keeps a non-default branch, so the task's commits land on `<branch>` itself.
      A worktree starts where `EnterWorktree` puts it: the `worktree.baseRef` setting decides
-     (`fresh`, the default, branches from `origin/<default_branch>`; `head` from this checkout's HEAD), so `<branch>`'s own commits may be absent from it. Either way the review covers only the
+     (`fresh`, the default, branches from `origin/<default_branch>`; `head` from this checkout's HEAD).
+     A start at `origin/<default_branch>`, whichever setting put it there, is moved onto the local
+     `<default_branch>` at Exec step 1 when the local one holds commits origin lacks. `<branch>`'s
+     own commits may still be absent from it. Either way the review covers only the
      commits after the plan commit's parent (`review_base`, set at Exec step 1);
    - dirty tree (`dirty_paths` without `.revmux/` and the paths under it is non-empty): list those paths
      in the question and explain both options in their descriptions: **worktree** — those edits stay in
@@ -591,7 +615,9 @@ file: this section is the playbook.
 `mt phase exec --activity "Exec · branch and plan commit"`.
 
 1. **Branch and plan commit**. `review_base` is recorded last, right before the plan commit (below): in
-   worktree mode the branch HEAD is only known after `EnterWorktree` (`worktree.baseRef` decides it).
+   worktree mode the branch HEAD is only known after `EnterWorktree` (`worktree.baseRef` decides it) and,
+   when the local `<default_branch>` holds commits `origin/<default_branch>` lacks, after `mt branch-base`
+   moved it onto the local one.
    - **Branch name**, for every branch this step creates: worktree mode, and in place when `branch` is
      null (detached HEAD) or `default_branch`. In place on any other branch there is no new branch: the
      commits land on `<branch>`; skip this recipe. Pick a name no branch and no worktree has yet. The
@@ -714,8 +740,17 @@ file: this section is the playbook.
         - `push=0` and `after` empty → nothing was stashed; set nothing.
         - anything else → Errors row "stash push fails".
    - then, in both modes and in the tree the commits go to (`<toplevel>` is the worktree in worktree
-     mode), record where the task's work starts and commit the plan (only that path):
-     `mt head review_base` (the review, the Changes view and the
+     mode), settle the branch's base, record where the task's work starts and commit the plan (only that
+     path), each command in its own Bash call (Worktree isolation): first `mt branch-base`. It compares the
+     local `<default_branch>` with `origin/<default_branch>` and prints one JSON line
+     `{"base_ref": …, "ahead": …, "behind": …, "moved": …}`. `moved` true → this was a worktree whose branch
+     sat at `origin/<default_branch>` while the local one is ahead: `mt` reset it onto the local
+     `<default_branch>` (`git reset --keep`, so the untracked plan file stays). `base_ref` is the base the
+     branch starts from: `<default_branch>` when it starts at the local tip that holds commits origin lacks
+     (the finalizer then rebases onto the local branch, Finalize step 2), `origin/<default_branch>`
+     otherwise, null when there is no `origin/<default_branch>` to compare with (every later step then
+     keeps its no-`base_ref` behavior). A non-zero exit is a failing
+     workflow-state `mt` command (Errors). Then `mt head review_base` (the review, the Changes view and the
      finalizer's squash limit all start there; the next `mt plan` turns the Changes button on, so the
      user can follow the task's work while it runs), then
      `git -C <toplevel> --literal-pathspecs add -- <plan>`, then in its own call
@@ -943,7 +978,7 @@ Whatever that round reports is final: no further loop; new gating findings or a 
    confirming round has not run → run that round first (Recovery), then set it. Any other cause → set it
    anyway; `mt done` then refuses `clean` and names why.
 2. **In place only, set the `.revmux/` edits aside first.** The finalizer rebases onto `origin/<default>`
-   and squashes with `git rebase -i`, and `git rebase` refuses to start while a tracked file has unstaged
+   (onto the local `<default>` with the local-base addendum) and squashes with `git rebase -i`, and `git rebase` refuses to start while a tracked file has unstaged
    changes. In place, `.revmux/` is the only dirt left in the tree, and an edited tracked profile (or a
    staged edit, unstaged at Exec step 1) would fail every rebase. The review is over, so save those edits
    as raw copies and put HEAD's version back for the finalizer, in one Bash call (idempotent: a rerun keeps
@@ -981,14 +1016,18 @@ Whatever that round reports is final: no further loop; new gating findings or a 
    Completion step 3, and every stop, puts the edits back.
 
    Then `mt checkpoint begin finalize`; resolve `prompts/finalizer.md`, append the harness addendum (plus the
-   no-origin addendum when `has_origin` is false), substitute every placeholder; one subagent (description
+   no-origin addendum when `has_origin` is false, plus the local-base addendum when `base_ref` is the local
+   `default_branch`), substitute every placeholder; one subagent (description
    "Finalize"); `mt checkpoint end finalize --result <ok|rebase failed|tests failed>` (`ok` also for a
-   rebase skipped for lack of `origin`; `mt done` accepts `clean` only after `ok`).
+   rebase skipped for lack of `origin`; `mt done` accepts `clean` only after `ok`). With the local-base
+   addendum a rebase onto `origin/<default>` never runs: the finalizer replays only the task's commits onto
+   the local `<default>` (`git rebase --onto <default> <review_base>`), so no commit before `review_base`
+   is rewritten.
 3. `mt review verify-final` → prints `unchanged` or `changed` (`changed` sets `review_stale`). It also
    stamps the checked `reviewed_sha`; `clean` needs that stamp. HEAD must hold exactly the reviewed
    content replayed onto its new base (whitespace, binary files and line positions count; a replay that
-   conflicts is `changed`). A missing `origin/<default>` falls back to the local `<default>`; with
-   neither it compares the trees as they are. Neither is an error. Uncommitted changes are `changed`
+   conflicts is `changed`). It compares against `base_ref` first when Exec step 1 stored one; a missing
+   `origin/<default>` falls back to the local `<default>`; with neither it compares the trees as they are. Neither is an error. Uncommitted changes are `changed`
    too (the finalizer tested a tree HEAD does not hold): anything `git status` lists outside `.revmux/`,
    whose untracked files and set-aside edits are the user's. The user's own paths are still in the stash
    here (or, when nothing was stashed, clean in the tree) until Completion step 3 sets `stash_restored`,
@@ -1192,7 +1231,11 @@ here is reported and does not block completion.
    final status nor anything before it. When it leaves an HTML page about the task, register that page:
    `mt artifact wrapup <absolute path of the page>`. The dashboard's Wrapup button, disabled until then,
    opens that file as it is, with its directory as the working directory.
-6. Final report: final status, the branch and (worktree mode) `worktree_path`, which tree was reviewed
+6. Final report: final status, the branch and (worktree mode) `worktree_path`, the base the branch started
+   from (`base_ref` from `mt status`, "not recorded" when it is null or unset, and whether Exec step 1's
+   `mt branch-base` moved it: the run's "Worktree branch moved" event (in the `events` of
+   `<run>/state.json`, `run` from `mt status`; the dashboard shows it); a rerun of `mt branch-base` always prints `moved: false`, so
+   never read it from one), which tree was reviewed
    (`reviewed_sha`) and the final HEAD, the dashboard addresses (`dashboard_urls` in `mt status`, when
    non-empty), the `info/exclude` edit if one was made, the archive copy of
    step 2 (worktree mode), the stash outcome of
@@ -1204,8 +1247,8 @@ here is reported and does not block completion.
    **Changes table: where the lines went.** Run `git -C <toplevel> diff --numstat <base> HEAD`, with
    `<base>` the stored `review_base` while it is still an ancestor of HEAD
    (`git -C <toplevel> merge-base --is-ancestor <review_base> HEAD`), else HEAD's merge-base with
-   `origin/<default_branch>` (`<default_branch>` without `origin`); say which base was used when it is not
-   `review_base`. Group the files by purpose, not by directory: the plan, tests, docs, one group for each
+   `base_ref` when it is set, else with `origin/<default_branch>`, else with `<default_branch>`; say which
+   base was used when it is not `review_base`. Group the files by purpose, not by directory: the plan, tests, docs, one group for each
    part of the change (a new component, a manager, a hook, a refactor that moved code), and code removed.
    One row per group: the group, its added and removed lines, its main files with their counts. Under the
    table: the totals, and the net lines of code outside tests, docs and the plan. Then one line on the
