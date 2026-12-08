@@ -211,7 +211,9 @@ and `plan_rel` unset → finish the plan review and the `plan` gate (unless it p
 Exec step 1 half done → read
 `git branch --show-current`, `git stash list`, `worktree_path` and `stash_ref` and do only the missing
 part (in place, a current branch other than the `branch` init reported → the branch step ran: keep that
-branch, never pick a second name; the `.revmux/` step is idempotent, run it again; `review_base` unset
+branch, never pick a second name; the `.revmux/` step is idempotent, run it again; `base_ref` set →
+`mt branch-base` ran (a rerun only prints the stored values, so running it again is harmless);
+`review_base` set → skip `mt branch-base` (with `base_ref` unset it refuses); `review_base` unset
 and the plan committed → it is the commit before the plan commit; not committed yet → it is set at that step, after the branch exists; `stash_ref` unset and the `stash_paths` clean → look for this run's stash, never another
 run's: `<run_id>` is the last path component of `run`):
 
@@ -514,14 +516,19 @@ Inputs: the user's task text (the invocation without `--profile` and `--update`)
    `mt assume "mode <defaults.mode>" --why "profile <profile_name>: defaults.mode, not asked"` (on a dirty tree name in
    `--why` which paths stay behind in worktree mode, or are stashed in place; in worktree mode with
    `branch` set and not `default_branch`, say in `--why` that the worktree starts where
-   `worktree.baseRef` puts it, so `<branch>`'s own commits may be absent from it). Otherwise the question:
+   `worktree.baseRef` puts it, moved onto the local `<default_branch>` when that start is
+   `origin/<default_branch>` and the local one holds commits origin lacks, so `<branch>`'s own commits may
+   be absent from it). Otherwise the question:
    - question "Run the task in a worktree or in place?"; options "Worktree (Recommended)" and "In place";
    - clean tree: worktree = a new branch under `.claude/worktrees/`, this checkout stays as it is;
      in place = the feature branch is created in this checkout;
    - `branch` is not `default_branch` (the user started on a branch of their own): say so in the question.
      In place make-task keeps a non-default branch, so the task's commits land on `<branch>` itself.
      A worktree starts where `EnterWorktree` puts it: the `worktree.baseRef` setting decides
-     (`fresh`, the default, branches from `origin/<default_branch>`; `head` from this checkout's HEAD), so `<branch>`'s own commits may be absent from it. Either way the review covers only the
+     (`fresh`, the default, branches from `origin/<default_branch>`; `head` from this checkout's HEAD).
+     A start at `origin/<default_branch>`, whichever setting put it there, is moved onto the local
+     `<default_branch>` at Exec step 1 when the local one holds commits origin lacks. `<branch>`'s
+     own commits may still be absent from it. Either way the review covers only the
      commits after the plan commit's parent (`review_base`, set at Exec step 1);
    - dirty tree (`dirty_paths` without `.revmux/` and the paths under it is non-empty): list those paths
      in the question and explain both options in their descriptions: **worktree** — those edits stay in
@@ -591,7 +598,9 @@ file: this section is the playbook.
 `mt phase exec --activity "Exec · branch and plan commit"`.
 
 1. **Branch and plan commit**. `review_base` is recorded last, right before the plan commit (below): in
-   worktree mode the branch HEAD is only known after `EnterWorktree` (`worktree.baseRef` decides it).
+   worktree mode the branch HEAD is only known after `EnterWorktree` (`worktree.baseRef` decides it) and,
+   when the local `<default_branch>` holds commits `origin/<default_branch>` lacks, after `mt branch-base`
+   moved it onto the local one.
    - **Branch name**, for every branch this step creates: worktree mode, and in place when `branch` is
      null (detached HEAD) or `default_branch`. In place on any other branch there is no new branch: the
      commits land on `<branch>`; skip this recipe. Pick a name no branch and no worktree has yet. The
@@ -714,8 +723,17 @@ file: this section is the playbook.
         - `push=0` and `after` empty → nothing was stashed; set nothing.
         - anything else → Errors row "stash push fails".
    - then, in both modes and in the tree the commits go to (`<toplevel>` is the worktree in worktree
-     mode), record where the task's work starts and commit the plan (only that path):
-     `mt head review_base` (the review, the Changes view and the
+     mode), settle the branch's base, record where the task's work starts and commit the plan (only that
+     path), each command in its own Bash call (Worktree isolation): first `mt branch-base`. It compares the
+     local `<default_branch>` with `origin/<default_branch>` and prints one JSON line
+     `{"base_ref": …, "ahead": …, "behind": …, "moved": …}`. `moved` true → this was a worktree whose branch
+     sat at `origin/<default_branch>` while the local one is ahead: `mt` reset it onto the local
+     `<default_branch>` (`git reset --keep`, so the untracked plan file stays). `base_ref` is the base the
+     branch starts from: `<default_branch>` when it starts at the local tip that holds commits origin lacks
+     (the finalizer then rebases onto the local branch, Finalize step 2), `origin/<default_branch>`
+     otherwise, null when there is no `origin/<default_branch>` to compare with (every later step then
+     keeps its no-`base_ref` behavior). A non-zero exit is a failing
+     workflow-state `mt` command (Errors). Then `mt head review_base` (the review, the Changes view and the
      finalizer's squash limit all start there; the next `mt plan` turns the Changes button on, so the
      user can follow the task's work while it runs), then
      `git -C <toplevel> --literal-pathspecs add -- <plan>`, then in its own call
@@ -987,8 +1005,8 @@ Whatever that round reports is final: no further loop; new gating findings or a 
 3. `mt review verify-final` → prints `unchanged` or `changed` (`changed` sets `review_stale`). It also
    stamps the checked `reviewed_sha`; `clean` needs that stamp. HEAD must hold exactly the reviewed
    content replayed onto its new base (whitespace, binary files and line positions count; a replay that
-   conflicts is `changed`). A missing `origin/<default>` falls back to the local `<default>`; with
-   neither it compares the trees as they are. Neither is an error. Uncommitted changes are `changed`
+   conflicts is `changed`). It compares against `base_ref` first when Exec step 1 stored one; a missing
+   `origin/<default>` falls back to the local `<default>`; with neither it compares the trees as they are. Neither is an error. Uncommitted changes are `changed`
    too (the finalizer tested a tree HEAD does not hold): anything `git status` lists outside `.revmux/`,
    whose untracked files and set-aside edits are the user's. The user's own paths are still in the stash
    here (or, when nothing was stashed, clean in the tree) until Completion step 3 sets `stash_restored`,

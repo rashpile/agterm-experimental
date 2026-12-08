@@ -156,22 +156,22 @@
 - Modify: `skills/make-task/SKILL.md`
 - Modify: `skills/make-task/tests/test_skill_md.py`
 
-- [ ] Exec step 1 "then, in both modes": run `mt branch-base` first, then `mt head review_base`; say what its
+- [x] Exec step 1 "then, in both modes": run `mt branch-base` first, then `mt head review_base`; say what its
       JSON line means (`moved`, `base_ref`) and that a non-zero exit is a workflow-state failure; keep every
       command one plain call (Worktree isolation)
-- [ ] Exec step 1 intro line about `worktree.baseRef`: the branch HEAD is known after `EnterWorktree` and, when
+- [x] Exec step 1 intro line about `worktree.baseRef`: the branch HEAD is known after `EnterWorktree` and, when
       the local default is ahead, after `mt branch-base` moved it
-- [ ] Finalize step 3 sentence "A missing `origin/<default>` falls back to the local `<default>`": verify-final
+- [x] Finalize step 3 sentence "A missing `origin/<default>` falls back to the local `<default>`": verify-final
       compares against `base_ref` first when it is set
-- [ ] Brainstorm step 4: the worktree bullet and the unasked-`mode` `--why` say that a worktree whose
+- [x] Brainstorm step 4: the worktree bullet and the unasked-`mode` `--why` say that a worktree whose
       `EnterWorktree` start is `origin/<default_branch>` is moved onto the local default when the local one
       holds commits origin lacks; `<branch>`'s own commits may still be absent. Do not promise that
       `baseRef=head` always keeps the checkout's HEAD (a checkout HEAD equal to `origin/<default>` is moved too)
-- [ ] Recovery "Exec step 1 half done": `base_ref` set → `branch-base` ran (a rerun only prints the stored
+- [x] Recovery "Exec step 1 half done": `base_ref` set → `branch-base` ran (a rerun only prints the stored
       values); `review_base` set → skip it
-- [ ] write tests in `test_skill_md.py`: `mt branch-base` appears once in Exec step 1, after the branch steps of
+- [x] write tests in `test_skill_md.py`: `mt branch-base` appears once in Exec step 1, after the branch steps of
       both modes and before `mt head review_base`; Recovery names `base_ref`; Brainstorm step 4 mentions the move
-- [ ] run tests - must pass before next task
+- [x] run tests - must pass before next task
 
 ### Task 4: SKILL.md — local-base addendum, Finalize, changes table
 

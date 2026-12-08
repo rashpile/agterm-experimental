@@ -686,6 +686,35 @@ def test_review_base_is_taken_after_the_branch_exists_and_before_the_plan_commit
     assert "forks from it" not in TEXT, "EnterWorktree does not fork the user's branch under worktree.baseRef=fresh"
 
 
+def test_branch_base_runs_after_the_branch_and_before_review_base() -> None:
+    """mt branch-base may move a fresh worktree branch, so it runs once, after the branch steps of both modes
+    and before review_base is read (it refuses after); Recovery and Brainstorm step 4 know about it."""
+    step1 = exec_step1()
+    intro = step1[: step1.index("   - **Branch name**")]
+    assert "after `mt branch-base` moved it" in flat(intro),"the intro says the branch HEAD can move once more"
+    assert step1.count("`mt branch-base`") - intro.count("`mt branch-base`") == 1, "one run in the steps"
+    run = step1.index("`mt branch-base`", len(intro))
+    assert step1.index("   - then, in both modes") < run
+    assert step1.index("the `EnterWorktree`") < run
+    assert step1.index("`git -C <toplevel> checkout -b <name>`") < run
+    assert run < step1.index("`mt head review_base`")
+    both = flat(step1[step1.index("   - then, in both modes") :])
+    assert "`moved`" in both and "`base_ref`" in both
+    assert "workflow-state `mt` command" in both and "its own Bash call" in both
+    recovery = flat(section(TEXT, "## Recovery", "## Start"))
+    half = recovery[recovery.index("Exec step 1 half done") :]
+    assert "`base_ref` set → `mt branch-base` ran" in half
+    assert "`review_base` set → skip `mt branch-base`" in half
+    brainstorm = flat(section(TEXT, "## Brainstorm", "## Plan"))
+    step4 = brainstorm[brainstorm.index("4. **Last question") : brainstorm.index("5. Write")]
+    auto = step4[: step4.index("Otherwise the question:")]
+    asked = step4[step4.index("Otherwise the question:") :]
+    for part in (auto, asked):
+        assert "moved onto the local `<default_branch>`" in part
+    finalize = flat(section(TEXT, "### Finalize", "### Stats (best-effort)"))
+    assert "against `base_ref` first" in finalize
+
+
 def test_worktree_mode_names_no_git_the_isolation_guard_refuses() -> None:
     """After EnterWorktree Claude Code refuses `git -C <main_checkout>`, git inside `$(...)`, a `cd` into the main
     checkout next to git, and Write/Edit into the main checkout; those reads go through mt."""
