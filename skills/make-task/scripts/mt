@@ -117,9 +117,11 @@ Without window.agterm (a plain browser) the page starts the file buttons row wit
 the current tab, draws the file buttons, the plan link and "Open live review" as links to
 viewer-<tab>.html in the same window, Wrapup as a link to wrapup/<name> in the same window over
 http(s) (serve puts a way back into it) and to its file:// path in a new one otherwise, and leaves
-out Close, Expand and Agent. Over http(s) Changes is a form that POSTs to <run>/changes in a new window
-(`mt serve` starts or reuses the session and redirects to it); under file:// it is not drawn. The
-viewer's tabs row then starts with a "Dashboard" link to dashboard.html, and its header links to all runs.
+out Close, Expand and Agent. Over http(s) Changes is a form that POSTs to <run>/changes?to=dashboard in the
+same window (`mt serve` starts or reuses the session and redirects back to the dashboard); while <run>/changes.js
+names a live session reachable from the page's host it is "Open review ↗" instead, a link to the session with
+target="_blank" (another origin: a home-screen web app opens it in a window of its own); under file:// it is
+not drawn. The viewer's tabs row then starts with a "Dashboard" link to dashboard.html, and its header links to all runs.
 "← All runs", a button beside the theme toggle, opens the page of all runs: in a browser a link to / over http(s) and to
 ../index.html under file://; in agterm an overlay of the state root's index.html (--js), whose
 run rows load <id>/dashboard.html#all-runs, a dashboard that acts on no session. init sets
@@ -160,7 +162,9 @@ listen address, older browsers), an Origin or Referer naming another host, excep
 this host (the other page can drop both). The pages load their scripts same-origin, which
 sends that Referer; other files (mt's probe of /.mt-serve) need no header. Routes (query string
 dropped): /.mt-serve, the marker {"mt_serve": 1, "pid", "listen": [bound addresses],
-"port", "post_changes": true}; / → index.html; /<run>/wrapup/<rel> → a file in the directory of the page
+"port", "post_changes": true, "changes_js": true}; /<run>/changes.js, `window.mtChanges(<{"port", "remote"} or null>);`, the
+run's Changes session while session.json names a live pid whose port answers (changes_live); / → index.html;
+/<run>/wrapup/<rel> → a file in the directory of the page
 `artifact wrapup` registered, an HTML one with "← Dashboard" (/<run>/dashboard.html) and "← All runs" (/)
 put after its <body> tag (wrapup_way_back; the file stays as it is); anything else a file under the root. A dot segment, `..`, a
 directory, a missing file or a real path outside its base is 404. Content-Type comes from
@@ -168,11 +172,14 @@ SERVE_TYPES (.js, .mjs, .json, .html, .htm, .css, .png), else the mimetypes gues
 application/octet-stream. Responses carry
 Cache-Control: no-store and X-Content-Type-Options: nosniff; only non-2xx/304 answers and
 bind events are logged. POST /<run>/changes (the dashboard's Changes form) runs
-changes_ensure for the run and answers 303 with Location http://<Host without port>:<session
-port>/, or 409 with the MtError text, and 409 too when the Host is not 127.0.0.1 or localhost
+changes_ensure for the run and answers 303 with Location /<run>/dashboard.html when the query is
+to=dashboard (the form since changes.js), else http://<Host without port>:<session port>/ (an older
+dashboard's form), or 409 with the MtError text, and 409 too when the Host is not 127.0.0.1 or localhost
 and the session is local (it listens on 127.0.0.1 only; the message says to add the address to
-serve.json's listen and close the session); its checks, in order: the Host (421); the path shape
-/<x>/changes, query dropped (any other POST is 405 with Allow: GET, HEAD); an Origin whose host
+serve.json's listen and close the session). Every refusal after the path shape is an HTML page
+(changes_refusal_page: the run's theme.css/theme.js, else the root's; "← Dashboard" when the run is known,
+"← All runs"; the reason); its checks, in order: the Host (421); the path shape
+/<x>/changes, query aside (any other POST is 405 with Allow: GET, HEAD); an Origin whose host
 is the Host (missing or other → 403); Sec-Fetch-Site, when sent, same-origin (else 403, the
 navigation exemption does not apply); <x> a direct child dir of the root holding state.json,
 no dot segment (404); a body up to SERVE_POST_MAX bytes, read and discarded (larger → 413, a
@@ -188,15 +195,20 @@ without "post_changes" (a server started before POST /<run>/changes) is `running
 warning to stop it.
 
 Changes session: changes_ensure starts the run's `plannotator review <toplevel> --base
-<review_base>` session, or reuses the live one, under an flock on <run>/changes/lock. Live:
-<run>/changes/session.json ({"pid" (plannotator's), "port", "remote", "started", "base",
-"toplevel"}) names a live pid and 127.0.0.1:<port> answers a TCP connect; a live pid on a silent port is
+<review_base>` session, or reuses the live one, under an flock on <run>/changes/lock. A finished run
+(state `finished`; its tree may be gone) gets a read-only session instead: finished_patch writes `git diff
+<review_base> <verified_sha, else reviewed_sha>` from main_checkout to <run>/changes/finished.diff and the
+supervisor runs `plannotator review --patch-file <it>` (`supervise --patch`, cwd <run>/changes); it refuses no
+reviewed commit, a main checkout or commit that is gone, or an empty diff. Its decision is a log line only,
+never a reviews/ record: the agent has finished. Live: <run>/changes/session.json ({"pid" (plannotator's),
+"port", "remote", "started", "base", and "toplevel", or "patch" for a finished run}) names a live pid of the
+run's mode and 127.0.0.1:<port> answers a TCP connect; a live pid on a silent port or of the other mode is
 ended (SIGTERM, SIGKILL after CHANGES_KILL_WAIT s, only while `ps -o command=` runs a file
 named plannotator) and a dead one removed, and so is a `closing` marker, before a new start:
-a free port, a detached `changes supervise --port P [--remote]` (own session, cwd <run>/changes, output
+a free port, a detached `changes supervise --port P [--remote] [--patch FILE]` (own session, cwd <run>/changes, output
 appended to plannotator.log), up to CHANGES_START_WAIT s for session.json and the port. It
-refuses (MtError) a run with no review_base or toplevel, a tree that is gone, a finished run
-(state `finished`), a missing plannotator (state `plannotator` when it is an executable file, else PATH), an early exit or a
+refuses (MtError) a run with no review_base or toplevel, a running run whose tree is gone, a missing
+plannotator (state `plannotator` when it is an executable file, else PATH), an early exit or a
 timeout (both name plannotator.log). A new session is remote (changes_remote) only when
 serve.json lists a listen address besides 127.0.0.1 (an unreadable serve.json counts as none):
 plannotator's remote mode listens on 0.0.0.0, every interface, with no authentication, so
@@ -5257,6 +5269,11 @@ def changes_log_path(run: Path) -> Path:
     return changes_dir(run) / "plannotator.log"
 
 
+def changes_patch_path(run: Path) -> Path:
+    """The finished run's diff, the file its read-only session shows."""
+    return changes_dir(run) / "finished.diff"
+
+
 def changes_note(run: Path, text: str) -> None:
     """Append one stamped line to <run>/changes/plannotator.log; a failure is ignored."""
     try:
@@ -5383,14 +5400,15 @@ def end_plannotator(pid: int, wait: float) -> None:
             os.kill(pid, signal.SIGKILL)
 
 
-def changes_spawn(run: Path, port: int, remote: bool = False) -> Any:
-    """Start `mt changes supervise --port PORT [--remote]` detached (its own session), with this interpreter and
-    mt, stdin /dev/null, output appended to plannotator.log, cwd <run>/changes (never the tree). Returns the Popen
-    (its poll() tells changes_ensure the supervisor ended). Raises OSError."""
+def changes_spawn(run: Path, port: int, remote: bool = False, patch: Path | None = None) -> Any:
+    """Start `mt changes supervise --port PORT [--remote] [--patch FILE]` detached (its own session), with this
+    interpreter and mt, stdin /dev/null, output appended to plannotator.log, cwd <run>/changes (never the tree).
+    Returns the Popen (its poll() tells changes_ensure the supervisor ended). Raises OSError."""
     argv = [sys.executable, str(Path(__file__).resolve()), "--run", str(run), "changes", "supervise"]
+    argv += ["--port", str(port), *(["--remote"] if remote else []), *(["--patch", str(patch)] if patch else [])]
     with open(changes_log_path(run), "ab") as log:
         return subprocess.Popen(
-            [*argv, "--port", str(port), *(["--remote"] if remote else [])],
+            argv,
             cwd=changes_dir(run),
             start_new_session=True,
             stdin=subprocess.DEVNULL,
@@ -5407,20 +5425,61 @@ def stop_spawned(handle: Any) -> None:
             os.killpg(pid, signal.SIGTERM)
 
 
+def finished_patch(run: Path, state: dict[str, Any]) -> Path:
+    """Write a finished run's diff, `git diff review_base <verified_sha, else reviewed_sha>` in the main checkout
+    (the run's tree may be gone; the worktree's commits are in its object store), to changes_patch_path; return
+    that path. reviewed_sha is the commit the review passed, before finalize rebased or squashed it: once no
+    branch holds it, git gc prunes it in time.
+    Raises MtError when there is no reviewed commit, the main checkout or a commit is gone, or the diff is
+    empty."""
+    base = state.get("review_base")
+    head = state.get("verified_sha") or state.get("reviewed_sha")
+    main = state.get("main_checkout")
+    if not head:
+        raise MtError("the run finished without a reviewed commit: there is no diff of it to show")
+    if not main:
+        raise MtError("the run recorded no main checkout: there is no history to take its diff from")
+    if not os.path.isdir(main):
+        raise MtError(f"the run's main checkout is gone: {main}")
+    gone = [sha for sha in (base, head) if commit_of(sha, main) is None]
+    if gone:
+        raise MtError(
+            f"the run's commits are gone from {main}: {', '.join(sha[:12] for sha in gone)} (the reviewed commit "
+            "is the one before finalize; once no branch holds it, git gc removes it)"
+        )
+    r = subprocess.run(
+        ["git", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "diff", "--no-color",
+         "--no-ext-diff", "--no-textconv", base, head],
+        cwd=main,
+        capture_output=True,
+        check=False,
+    )
+    if r.returncode != 0:
+        raise MtError(f"git diff {base[:12]} {head[:12]} failed in {main}: {r.stderr.decode(errors='replace').strip()}")
+    if not r.stdout.strip():
+        raise MtError(f"the run's diff is empty: {base[:12]} and {head[:12]} hold the same tree")
+    path = changes_patch_path(run)
+    atomic_write(path, r.stdout)
+    return path
+
+
 def changes_ensure(run: Path) -> dict[str, Any]:
     """Start the run's plannotator review session, or reuse the live one; {"port", "pid", "reused", "remote"}.
 
-    Live: session.json's pid alive and its port answers. A live pid on a silent port is ended (only when it is
-    a plannotator process) and replaced; a dead pid is stale and removed. All of it under <run>/changes/lock."""
+    A running run's session reviews its tree and its decision goes to the agent (reviews/, `changes take`). A
+    finished run's (state `finished`) shows its diff from the main checkout's history (finished_patch), read
+    only: its decision reaches no one.
+
+    Live: session.json's pid alive, of this mode (a `patch` key for a finished run), and its port answers. A live
+    pid on a silent port or of the other mode is ended (only when it is a plannotator process) and replaced; a
+    dead pid is stale and removed. All of it under <run>/changes/lock."""
     state = load(run)
     base, top = state.get("review_base"), state.get("toplevel")
-    if not base or not top:
+    finished = bool(state.get("finished"))
+    if not base or not (top or finished):
         raise MtError("no changes yet: the run has no review_base")
-    if not os.path.isdir(top):
+    if not finished and not os.path.isdir(top):
         raise MtError(f"the run's tree is gone: {top}")
-    if state.get("finished"):
-        # `mt done` already ran the last `changes close` and `take`: nothing would close or read this session
-        raise MtError("the run has finished: its Changes reviews are closed")
     if plannotator_bin(state) is None:
         raise MtError("plannotator is not installed (not on PATH, and the run stored no path to it)")
     log = changes_log_path(run)
@@ -5429,17 +5488,22 @@ def changes_ensure(run: Path) -> dict[str, Any]:
         if sess is not None:
             pid = sess["pid"]
             if pid_alive(pid):
-                if port_answers(sess["port"]):
+                if ("patch" in sess) != finished:
+                    changes_note(run, f"pid {pid} reviews the {'tree' if finished else 'finished diff'}; ending it")
+                    end_plannotator(pid, CHANGES_KILL_WAIT)
+                elif port_answers(sess["port"]):
                     return {"port": sess["port"], "pid": pid, "reused": True, "remote": sess.get("remote") is True}
-                changes_note(run, f"pid {pid} does not answer on port {sess['port']}; ending it")
-                end_plannotator(pid, CHANGES_KILL_WAIT)
+                else:
+                    changes_note(run, f"pid {pid} does not answer on port {sess['port']}; ending it")
+                    end_plannotator(pid, CHANGES_KILL_WAIT)
             remove_changes_session(run, pid)
         # no live session now: a closing marker names none
         with contextlib.suppress(OSError):
             changes_closing_path(run).unlink()
+        patch = finished_patch(run, state) if finished else None
         remote = changes_remote()
         port = free_port(remote)
-        handle = changes_spawn(run, port, remote)
+        handle = changes_spawn(run, port, remote, patch)
         deadline = time.monotonic() + CHANGES_START_WAIT
         while True:
             sess = read_changes_session(run)
@@ -5481,7 +5545,7 @@ def write_changes_review(run: Path, record: dict[str, Any]) -> Path:
     return path
 
 
-def changes_supervise(run: Path, port: int, remote: bool = False) -> int:
+def changes_supervise(run: Path, port: int, remote: bool = False, patch: Path | None = None) -> int:
     """`changes supervise`: run plannotator on PORT, record how it ended, remove session.json.
 
     `remote` runs plannotator in remote mode (0.0.0.0, every interface, no authentication); otherwise in local
@@ -5489,15 +5553,23 @@ def changes_supervise(run: Path, port: int, remote: bool = False) -> int:
 
     A decision on its stdout → reviews/<time>.json; the tree gone → plannotator ended (SIGTERM, SIGKILL after
     CHANGES_KILL_WAIT) and an `ended`/`worktree removed` record; the `closing` marker naming its pid → an
-    `ended`/`closed by the run` record (the marker is deleted); any other ending is a log line only."""
+    `ended`/`closed by the run` record (the marker is deleted); any other ending is a log line only.
+
+    With `patch` (a finished run) plannotator shows that diff file, in <run>/changes, and every ending, a
+    decision included, is a log line only: the agent has finished, nothing hands a decision to it."""
     state = load(run)
     changes_dir(run).mkdir(parents=True, exist_ok=True)
     base, top = state.get("review_base"), state.get("toplevel")
     binary = plannotator_bin(state)
+    title = state.get("title") or Path(run).name
+    if patch is not None:
+        if not base or binary is None or not patch.is_file():
+            changes_note(run, "supervise: no review_base, diff file or plannotator; nothing started")
+            return 1
+        return changes_supervise_patch(run, port, remote, patch, binary, title, base)
     if not base or not top or binary is None or not os.path.isdir(top):
         changes_note(run, "supervise: no review_base, tree or plannotator; nothing started")
         return 1
-    title = state.get("title") or Path(run).name
     env = {
         **os.environ,
         "PLANNOTATOR_REMOTE": "1" if remote else "0",
@@ -5591,8 +5663,88 @@ def changes_supervise(run: Path, port: int, remote: bool = False) -> int:
     return 0
 
 
+def changes_supervise_patch(run: Path, port: int, remote: bool, patch: Path, binary: str, title: str, base: str) -> int:
+    """changes_supervise for a finished run: plannotator shows `patch`, cwd <run>/changes; session.json carries
+    "patch"; however it ends (a decision, SIGTERM, a crash) is one log line, never a reviews/ record."""
+    env = {
+        **os.environ,
+        "PLANNOTATOR_REMOTE": "1" if remote else "0",
+        "PLANNOTATOR_BROWSER": "none",
+        "PLANNOTATOR_PORT": str(port),
+    }
+    argv = [binary, "review", "--patch-file", str(patch), "--no-git-remote-check", "--json"]
+    argv += ["--title", f"make-task: {title} (finished)"]
+    try:
+        with open(changes_log_path(run), "ab") as log:
+            proc = subprocess.Popen(
+                argv, cwd=changes_dir(run), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log
+            )
+    except OSError as e:
+        changes_note(run, f"supervise: cannot start {binary}: {e}")
+        return 1
+    pid = proc.pid
+    stop_handler = threading.current_thread() is threading.main_thread()
+    if stop_handler:
+
+        def on_term(signum: int, frame: Any) -> None:
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            raise ChangesStop
+
+        signal.signal(signal.SIGTERM, on_term)
+    out: list[bytes] = []
+    reader = threading.Thread(target=lambda: out.append(proc.stdout.read() if proc.stdout else b""), daemon=True)
+    reader.start()
+    stopped = False
+    try:
+        atomic_write(
+            changes_session_path(run),
+            json.dumps(
+                {
+                    "pid": pid,
+                    "port": port,
+                    "remote": remote,
+                    "started": now(),
+                    "base": base,
+                    "patch": str(patch),
+                }
+            )
+            + "\n",
+        )
+        changes_note(run, f"plannotator pid {pid} on port {port}, the finished run's diff (read only)")
+        proc.wait()
+    except ChangesStop:
+        stopped = True
+    except OSError as e:  # session.json not written: nobody can reach this session, end it
+        changes_note(run, f"supervise: cannot write {changes_session_path(run)}: {e}")
+    if stop_handler:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # the cleanup below runs to its end
+    try:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=CHANGES_KILL_WAIT)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        reader.join(timeout=CHANGES_KILL_WAIT)
+        with contextlib.suppress(OSError):
+            if changes_closing_path(run).read_text(encoding="utf-8").strip() == str(pid):
+                changes_closing_path(run).unlink()
+        decision = parse_decision(out[0] if out else b"")
+        if decision is not None:
+            why = f"{decision['decision']}, not handed to the agent (the run has finished)"
+        else:
+            why = "supervisor stopped" if stopped else f"exited {proc.returncode} without a decision"
+        changes_note(run, f"plannotator pid {pid} (finished run): {why}")
+    finally:
+        with changes_lock(run, wait=CHANGES_END_LOCK_WAIT):
+            remove_changes_session(run, pid)
+    return 0
+
+
 def cmd_changes_supervise(args: argparse.Namespace) -> int:
-    return changes_supervise(resolve_run(args.run), args.port, args.remote)
+    patch = Path(args.patch) if args.patch else None
+    return changes_supervise(resolve_run(args.run), args.port, args.remote, patch)
 
 
 def changes_open_agterm(run: Path, url: str) -> None:
@@ -5852,6 +6004,77 @@ def wrapup_way_back(data: bytes, run_id: str) -> bytes:
     return data[: m.end()] + snippet + data[m.end() :] if m else data + snippet
 
 
+# the page `mt serve` answers a refused POST /<run>/changes with: the run's theme (theme.js marks a home-screen
+# web app, theme.css then starts the page below iPadOS's window controls), a way back in the same window, the
+# reason
+CHANGES_REFUSAL_PAGE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="make-task">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#16181d">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="stylesheet" href="{theme}theme.css">
+<script src="{theme}theme.js"></script>
+<title>Changes · make-task</title>
+<style>
+main {{ max-width: 46rem; margin: 0 auto; padding: 16px; }}
+nav {{ display: flex; gap: 8px; flex-wrap: wrap; }}
+nav .runs {{ margin-left: auto; }}
+h1 {{ font-size: 16px; margin: 22px 0 8px; }}
+.why {{ font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }}
+.code {{ color: var(--dim); font-size: 12px; }}
+</style>
+</head>
+<body>
+<main>
+<nav>{back}<a class="pagebtn runs" href="/">← All runs</a></nav>
+<h1>Changes cannot open</h1>
+<p class="why">{reason}</p>
+<p class="code">{code} {phrase}</p>
+</main>
+</body>
+</html>
+"""
+
+
+def changes_live(run: Path) -> dict[str, Any] | None:
+    """The run's Changes session as the dashboard needs it, {"port", "remote"}, while session.json names a live
+    pid of the run's mode (changes_ensure's) whose port answers; else None."""
+    sess = read_changes_session(run)
+    if sess is None or not pid_alive(sess["pid"]) or not port_answers(sess["port"]):
+        return None
+    try:
+        finished = bool(load(run).get("finished"))
+    except MtError:
+        return None
+    if ("patch" in sess) != finished:
+        # a tree session that outlived the run: its decision would reach no one; the form's POST replaces it
+        return None
+    return {"port": sess["port"], "remote": sess.get("remote") is True}
+
+
+def changes_refusal_page(code: int, reason: str, run: Path | None) -> bytes:
+    """CHANGES_REFUSAL_PAGE for a refused POST /<run>/changes: "← Dashboard" when the run is known, the run's
+    theme files when it has them (a run started before has none), else the state root's."""
+    rid = urllib.parse.quote(run.name) if run is not None else ""
+    own = run is not None and (run / "theme.css").is_file() and (run / "theme.js").is_file()
+    back = f'<a class="pagebtn" href="/{html_escape(rid)}/dashboard.html">← Dashboard</a>' if run is not None else ""
+    page = CHANGES_REFUSAL_PAGE.format(
+        theme=f"/{html_escape(rid)}/" if own else "/",
+        back=back,
+        reason=html_escape(reason.strip()),
+        code=code,
+        phrase=html_escape(http.HTTPStatus(code).phrase),
+    )
+    return page.encode()
+
+
 def contained_file(base: str | Path, parts: list[str]) -> str | None:
     """The real path of base/parts when it is a regular file whose real path stays under base's; else None."""
     real_base = os.path.realpath(base)
@@ -5901,27 +6124,30 @@ class ServeHandler(http.server.BaseHTTPRequestHandler):
         self.answer()
 
     def do_POST(self) -> None:
-        """POST /<run>/changes: run changes_ensure (MtServe.changes) for the run and send the browser to the
-        session, 303 to http://<Host without port>:<session port>/; its MtError is a 409 with the message, and
+        """POST /<run>/changes: run changes_ensure (MtServe.changes) for the run and send the browser back to the
+        dashboard with ?to=dashboard (303 to /<run>/dashboard.html), else to the session, 303 to
+        http://<Host without port>:<session port>/; its MtError is a 409 with the message, and
         so is a Host other than 127.0.0.1/localhost when the session is local (it listens on 127.0.0.1 only).
-        Checks in order: Host (421), path shape (405), same-origin (403), the run (404), the body (413)."""
+        Checks in order: Host (421), path shape (405), same-origin (403), the run (404), the body (413). Every
+        refusal after the path shape is an HTML page (changes_refusal_page) with a way back."""
         mt = self.server.mt
         host = (self.headers.get("Host") or "").strip().lower()
         if host not in mt.allowed_hosts():
             self.fail(421)
             return
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         parts = self.path.split("?", 1)[0].split("#", 1)[0].split("/")
         if len(parts) != 3 or parts[0] != "" or parts[2] != "changes":
             self.refuse_method()
             return
         if not self.same_origin_post(host):
-            self.fail(403)
+            self.refuse_changes(403, "the request did not come from a page of this server", None)
             return
         run = mt.run_dir(parts[1])
         if run is None:
-            self.fail(404)
+            self.refuse_changes(404, "there is no such run here", None)
             return
-        if not self.discard_body():
+        if not self.discard_body(run):
             return
         name = host.rsplit(":", 1)[0]
         try:
@@ -5935,14 +6161,19 @@ class ServeHandler(http.server.BaseHTTPRequestHandler):
                     "the Mac"
                 )
         except MtError as e:
-            self.fail(409, text=f"{e}\n")
+            self.refuse_changes(409, str(e), run)
             return
         except Exception as e:  # noqa: BLE001 - answered and logged, the server keeps running
             mt.log(f"mt serve: changes for {run.name} failed: {e!r}")
-            self.fail(500)
+            self.refuse_changes(500, "mt serve failed to start the Changes session; see serve.log", run)
             return
         self.send_response(303)
-        self.send_header("Location", f"http://{name}:{port}/")
+        if query.get("to") == ["dashboard"]:
+            # the dashboard, now told by changes.js the session is live, links it with target=_blank: another
+            # origin, which a home-screen web app opens in a window of its own
+            self.send_header("Location", f"/{urllib.parse.quote(run.name)}/dashboard.html")
+        else:
+            self.send_header("Location", f"http://{name}:{port}/")
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -5962,12 +6193,21 @@ class ServeHandler(http.server.BaseHTTPRequestHandler):
         site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
         return site in ("", "same-origin")
 
-    def discard_body(self) -> bool:
+    def refuse_changes(self, code: int, reason: str, run: Path | None) -> None:
+        """Answer a refused POST /<run>/changes with changes_refusal_page."""
+        body = changes_refusal_page(code, reason, run)
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def discard_body(self, run: Path) -> bool:
         """Read and drop a POST body of up to SERVE_POST_MAX bytes; False after answering a body that cannot be
         read that way (chunked 411, a bad length 400, too large 413), the connection then closed unread."""
         if self.headers.get("Transfer-Encoding"):
             self.close_connection = True
-            self.fail(411)
+            self.refuse_changes(411, "a chunked request body is not read", run)
             return False
         raw = (self.headers.get("Content-Length") or "0").strip()
         try:
@@ -5976,11 +6216,11 @@ class ServeHandler(http.server.BaseHTTPRequestHandler):
             length = -1
         if length < 0:
             self.close_connection = True
-            self.fail(400)
+            self.refuse_changes(400, "the request has a bad Content-Length", run)
             return False
         if length > SERVE_POST_MAX:
             self.close_connection = True
-            self.fail(413)
+            self.refuse_changes(413, f"the request body is over {SERVE_POST_MAX} bytes", run)
             return False
         while length > 0:
             chunk = self.rfile.read(min(length, 16384))
@@ -6069,6 +6309,20 @@ class ServeHandler(http.server.BaseHTTPRequestHandler):
             body = (json.dumps(mt.marker()) + "\n").encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+            return
+        parts = raw.split("/")
+        if len(parts) == 3 and parts[0] == "" and parts[2] == "changes.js":
+            run = mt.run_dir(parts[1])
+            if run is None:
+                self.fail(404)
+                return
+            body = f"window.mtChanges({script_json(changes_live(run))});\n".encode()
+            self.send_response(200)
+            self.send_header("Content-Type", SERVE_TYPES[".js"])
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             if self.command != "HEAD":
@@ -6191,7 +6445,7 @@ class MtServe:
     def marker(self) -> dict[str, Any]:
         with self.lock:
             bound = list(self.bound)
-        return {"mt_serve": 1, "pid": os.getpid(), "listen": bound, "port": self.port, "post_changes": True}
+        return {"mt_serve": 1, "pid": os.getpid(), "listen": bound, "port": self.port, "post_changes": True, "changes_js": True}
 
     def allowed_hosts(self) -> set[str]:
         with self.lock:
@@ -6376,6 +6630,13 @@ def ensure_server(run: Path, state: dict[str, Any]) -> None:
             state["warnings"].append(
                 f"serve: the running mt serve (pid {probe.marker.get('pid')}) predates the browser Changes button "
                 "(it answers 405); stop it, and the next mt init starts a current one"
+            )
+        elif probe.marker.get("changes_js") is not True:
+            # started before changes.js: the dashboard's Changes form would land on plannotator in the same window
+            state["warnings"].append(
+                f"serve: the running mt serve (pid {probe.marker.get('pid')}) predates the Changes link (no "
+                "changes.js; a home-screen web app gets plannotator in its own window); stop it, and the next mt "
+                "init starts a current one"
             )
     else:
         root = state_root()
@@ -6923,6 +7184,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     a.add_argument("--port", type=int, required=True, metavar="P")
     a.add_argument("--remote", action="store_true", help="plannotator's remote mode: 0.0.0.0, no authentication")
+    a.add_argument("--patch", metavar="FILE", help="a finished run: show this diff file read only, record no decision")
     a.set_defaults(func=cmd_changes_supervise)
     a = ch.add_parser("open", help='start or reuse the session; print {"url", "port", "pid", "reused", "remote"}')
     a.add_argument(

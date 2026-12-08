@@ -61,9 +61,13 @@ and has its home paths scrubbed.
   menu: with the theme toggle it forms the `.ctl` group at the right end of the `.where` line. The
   dashboard opens viewer pages with no `target`, and Wrapup too over http(s): `mt serve` puts
   "← Dashboard" and "← All runs" (buttons) into the HTML pages of the `/<run>/wrapup/` route
-  (`wrapup_way_back`; the file stays as it is). Only Wrapup under `file://` and the Changes form get `target="_blank"`; index
-  rows carry no `target`. In agterm only the dashboard's "← All runs" button of this is drawn (it opens the
-  index in an overlay).
+  (`wrapup_way_back`; the file stays as it is). Only Wrapup under `file://` and the dashboard's
+  "Open review ↗" link get `target="_blank"`; index rows carry no `target`. In agterm only the dashboard's
+  "← All runs" button of this is drawn (it opens the index in an overlay).
+- Changes in a browser: the form posts in the same window and `mt serve` sends it back to the dashboard
+  (`?to=dashboard`); while `<run>/changes.js` names a live session, the form gives way to "Open review ↗", a
+  link to plannotator's origin, which a home-screen web app opens in a window of its own (a 303 to that origin
+  stays inside the app, with no way back). A refused POST is an HTML page with a way back.
 - Colors come from the shared `assets/theme.css` and `assets/theme.js` (`mt init` writes them into the run
   dir and the state root, plus `icon.png` into the root). A page never declares the palette: it links
   `theme.css` and loads `theme.js` in `<head>` (doc pages through `../`) and uses `--bg`, `--fg`, `--run`,
@@ -88,8 +92,9 @@ and has its home paths scrubbed.
   (agterm injects them; the pages only read them), no `fetch(`, and no `src=` other than the local
   `theme.js` (`../theme.js` in doc pages, whose only script it is).
 - The pages write nothing, with one exception: over http(s) the dashboard's Changes button is a
-  `<form method="post" action="changes">`, and `mt serve`'s `POST /<run>/changes` is the one route outside
-  its read-only GET/HEAD. Keep both the only ones; no page sends a request from script (no `fetch(`).
+  `<form method="post" action="changes?to=dashboard">`, and `mt serve`'s
+  `POST /<run>/changes` is the one route outside its read-only GET/HEAD (`/<run>/changes.js` is a GET it
+  computes, read only). Keep both the only ones; no page sends a request from script (no `fetch(`).
 - Every string from the state or a payload is escaped; only renderer output (the `html` fields, markdown-it
   with raw HTML off) goes in as HTML.
 - Expanded items, scroll positions, the Progress filter and the picked review round live in the page's

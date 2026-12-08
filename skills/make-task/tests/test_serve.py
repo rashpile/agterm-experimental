@@ -7,6 +7,7 @@ from __future__ import annotations
 import http.client
 import http.server
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -189,6 +190,7 @@ def test_marker_names_the_bound_addresses(served):
         "listen": ["127.0.0.1"],
         "port": srv.port,
         "post_changes": True,
+        "changes_js": True,
     }
     assert request(srv.port, "/.mt-serve?x=1").status == 200
 
@@ -346,6 +348,7 @@ def test_no_browser_headers_pass_for_pages_and_data(served):
         "listen": ["127.0.0.1"],
         "port": srv.port,
         "post_changes": True,
+        "changes_js": True,
     }
 
 
@@ -540,6 +543,49 @@ def test_post_changes_sends_the_browser_to_the_session(served, changes, addr, si
     assert changes.runs == [root / RUN]
 
 
+@pytest.mark.parametrize("addr", ["127.0.0.1", LISTEN])
+def test_post_changes_to_dashboard_sends_the_window_back_to_the_dashboard(served, changes, addr):
+    """The dashboard's form asks for this: the session then shows as a link the page opens in a window of its
+    own, which a 303 to plannotator's origin would not give a home-screen web app."""
+    srv, root = served
+    r = post(srv.port, f"/{RUN}/changes?to=dashboard", host=f"{addr}:{srv.port}")
+    assert r.status == 303, r.body
+    assert r.headers["location"] == f"/{RUN}/dashboard.html"
+    assert changes.runs == [root / RUN]
+
+
+def changes_js(port: int, run: str = RUN, **headers: str) -> Reply:
+    return request(port, f"/{run}/changes.js?1", headers={**own(port), **headers})
+
+
+def test_changes_js_names_the_live_session_only(served):
+    srv, root = served
+    run = root / RUN
+    r = changes_js(srv.port)
+    assert r.status == 200 and r.body == b"window.mtChanges(null);\n"
+    assert r.headers["content-type"] == "text/javascript; charset=utf-8"
+    assert r.headers["cache-control"] == "no-store"
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        sock.listen(1)
+        port = sock.getsockname()[1]
+        MT.changes_dir(run).mkdir(parents=True, exist_ok=True)
+        MT.changes_session_path(run).write_text(json.dumps({"pid": os.getpid(), "port": port, "remote": True}))
+        r = changes_js(srv.port)
+        assert r.body == f'window.mtChanges({{"port": {port}, "remote": true}});\n'.encode()
+        # a tree session that outlived its run reaches no one: not linked
+        (run / "state.json").write_text(json.dumps({"finished": 1}))
+        assert changes_js(srv.port).body == b"window.mtChanges(null);\n"
+    # the port went silent: no live session
+    assert changes_js(srv.port).body == b"window.mtChanges(null);\n"
+    assert changes_js(srv.port, "no-such-run").status == 404
+    # another site's page cannot run it
+    assert changes_js(srv.port, Referer="http://evil.example/").status == 403
+    assert request(srv.port, f"/{RUN}/changes.js").status == 403, "a script with no Origin or Referer"
+    head = request(srv.port, f"/{RUN}/changes.js", "HEAD", headers=own(srv.port))
+    assert head.status == 200 and head.body == b"" and head.headers["content-length"] == str(len(b"window.mtChanges(null);\n"))
+
+
 @pytest.mark.parametrize(("addr", "status"), [("127.0.0.1", 303), ("localhost", 303), (LISTEN, 409)])
 def test_post_changes_to_a_local_session_from_a_listen_address_is_409(served, changes, addr, status):
     """A local session listens on 127.0.0.1 only: a redirect to <listen address>:<port> would be dead."""
@@ -662,13 +708,40 @@ def test_post_changes_refuses_a_body_it_will_not_read(served, changes, header, s
     assert changes.runs is None
 
 
-def test_post_changes_answers_409_with_the_mterror(served, changes):
-    srv, _ = served
-    changes.error = MT.MtError("the run's tree is gone: /x")
+def test_post_changes_answers_409_with_the_mterror_as_a_page(served, changes):
+    """A refusal is a page like the run's others: its theme (theme.js marks a home-screen app, theme.css then
+    starts the page below iPadOS's window controls), a way back in the same window, the reason escaped."""
+    srv, root = served
+    (root / RUN / "theme.css").write_text("")
+    (root / RUN / "theme.js").write_text("")
+    changes.error = MT.MtError("the run's tree is gone: /x <y>")
     r = post(srv.port)
     assert r.status == 409
-    assert r.body == b"the run's tree is gone: /x\n"
-    assert r.headers["content-type"] == "text/plain; charset=utf-8"
+    assert r.headers["content-type"] == "text/html; charset=utf-8"
+    page = r.body.decode()
+    assert page.startswith("<!doctype html>")
+    assert "the run&#x27;s tree is gone: /x &lt;y&gt;" in page
+    assert f'<link rel="stylesheet" href="/{RUN}/theme.css">' in page
+    assert f'<script src="/{RUN}/theme.js"></script>' in page
+    assert f'<a class="pagebtn" href="/{RUN}/dashboard.html">← Dashboard</a>' in page
+    assert '<a class="pagebtn runs" href="/">← All runs</a>' in page
+    assert "target=" not in page
+    assert '<meta name="apple-mobile-web-app-capable" content="yes">' in page
+    assert '<link rel="apple-touch-icon" href="/icon.png">' in page
+
+
+def test_a_refusal_page_of_a_run_without_theme_files_uses_the_roots(served, changes):
+    srv, _ = served
+    changes.error = MT.MtError("no")
+    page = post(srv.port).body.decode()
+    assert '<link rel="stylesheet" href="/theme.css">' in page and '<script src="/theme.js"></script>' in page
+
+
+def test_a_refusal_page_for_no_run_has_no_dashboard_link(served, changes):
+    srv, _ = served
+    r = post(srv.port, "/no-such-run/changes")
+    assert r.status == 404 and r.headers["content-type"] == "text/html; charset=utf-8"
+    assert b"Dashboard" not in r.body and b'href="/">' in r.body
 
 
 def test_post_changes_answers_500_on_another_error_and_logs_it(tmp_path):
@@ -692,7 +765,7 @@ def test_post_changes_runs_changes_ensure_by_default(served):
     assert srv.changes is MT.changes_ensure
     r = post(srv.port)
     assert r.status == 409
-    assert r.body.startswith(b"no changes yet")
+    assert b"no changes yet" in r.body
 
 
 def test_post_changes_starts_and_reuses_a_plannotator_session(mt, git_repo, fake_plannotator, isolate):
@@ -930,6 +1003,16 @@ def test_autostart_warns_about_a_server_without_the_changes_route(
     assert any("predates the browser Changes button" in w and "pid 4242" in w for w in info["warnings"]), info[
         "warnings"
     ]
+
+
+def test_autostart_warns_about_a_server_without_changes_js(mt, git_repo, isolate, no_launch, server, monkeypatch):
+    """A server started before changes.js 303s the dashboard's form to plannotator in the same window."""
+    monkeypatch.delenv("MT_SERVE_AUTOSTART")
+    marker = {"mt_serve": 1, "pid": 4242, "listen": ["127.0.0.1"], "port": server.port, "post_changes": True}
+    monkeypatch.setattr(server, "marker", lambda: marker)
+    info = init(mt, git_repo)
+    assert info["serve"] == "running"
+    assert any("predates the Changes link" in w and "pid 4242" in w for w in info["warnings"]), info["warnings"]
 
 
 class Hello(http.server.BaseHTTPRequestHandler):

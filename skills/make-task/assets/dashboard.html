@@ -38,10 +38,13 @@
   over http(s) wrapup/<name> in the same window (mt serve puts a way back into that page), under file://
   its file:// URL in a new one (target="_blank": that page has no way back). Close, Expand and Agent are
   not drawn. Over http(s) Changes
-  is a <form method="post" action="changes" target="_blank"> around a button styled like the others (mt
-  serve's POST /<run>/changes starts or reuses the plannotator session and redirects the new window to
-  it), the page's one write; disabled with its hint while the artifact has no command. Under file://
-  Changes is not drawn.
+  is a <form method="post" action="changes?to=dashboard"> around a button styled like the others (mt
+  serve's POST /<run>/changes starts or reuses the plannotator session and redirects this window back to
+  the dashboard), the page's one write; disabled with its hint while the artifact has no command. The page
+  loads mt serve's changes.js with state.js (window.mtChanges({port, remote}) while the session is live, else
+  null): while it is live and reachable from this host (remote, or the page on 127.0.0.1/localhost) the form
+  gives way to "Open review ↗", a link to http://<this host>:<port>/ with target="_blank" (another origin, so a
+  home-screen web app opens it in a window of its own). Under file:// Changes is not drawn.
   The header's "← All runs" button opens the page of all runs: over http(s) a link to `/`; under file:// a link to
   `../index.html` (the state root's index.html, beside the run dirs); in agterm a click opens that
   <root>/index.html with {html, cwd: <root>, javascript: true, sizePercent: 85, follow: true}, a refusal
@@ -358,6 +361,15 @@
   // sit over this run's pane, so in agterm it acts on no session: no Close, Expand, Agent or "All runs"
   const fromIndex = () => inAgterm() && !!window.location && window.location.hash === '#all-runs';
   const overHttp = () => { const p = window.location && window.location.protocol; return p === 'http:' || p === 'https:'; };
+  // the live Changes session changes.js reported, and its address on this page's host: a local session listens on
+  // 127.0.0.1 only, so another host gets none (the form then posts and mt serve's page says why)
+  let review = null, reviewText = 'null';
+  function reviewHref() {
+    if (!review || !Number.isInteger(review.port)) return '';
+    const host = String((window.location && window.location.hostname) || '');
+    if (!host || (review.remote !== true && host !== '127.0.0.1' && host !== 'localhost')) return '';
+    return `http://${host}:${review.port}/`;
+  }
   const pathUrl = p => String(p).split('/').map(encodeURIComponent).join('/');
   function fileHref(id, a) {
     if (!PAGE.includes(id)) return `viewer-${encodeURIComponent(id)}.html`;
@@ -382,10 +394,16 @@
       : !a || !num(a.updated) ? ''  // Review before review.md has a page
       : state && state.finished ? `<span class="ago">${esc(stamp(a.updated))}</span>`
       : `<span class="ago" data-ago="${num(a.updated)}">${ago(a.updated)}</span>`;
-    // a browser over http(s): the one POST, to mt serve's <run>/changes, answered with a redirect to the
-    // plannotator session in the new window
+    // a browser over http(s): while the run's session is live (changes.js) a link to it in a window of its own
+    // (another origin: a home-screen web app opens it in one with Done); else the one POST, to mt serve's
+    // <run>/changes?to=dashboard, which starts the session and sends this window back here
     if (!inAgterm() && id === 'changes') {
-      return `<form class="post" method="post" action="changes" target="_blank">` +
+      const href = reviewHref();
+      if (href) {
+        return `<a class="file" href="${esc(href)}" target="_blank" rel="noopener" title="${esc(hint)}">` +
+          `Open review ↗${when}</a>`;
+      }
+      return `<form class="post" method="post" action="changes?to=dashboard">` +
         `<button type="submit" class="file" title="${esc(hint)}">${esc(label)}${when}</button></form>`;
     }
     if (!inAgterm()) {
@@ -613,6 +631,20 @@
     document.title = 'make-task · ' + String((next && next.title) || '');
     pollSession();
   };
+  // over http(s) mt serve's changes.js tells whether the run's Changes session is live:
+  // window.mtChanges({port, remote}) or window.mtChanges(null); a failed load (an older mt serve) counts as none
+  window.mtChanges = function (next) {
+    const txt = JSON.stringify(next || null);
+    if (txt !== reviewText) { reviewText = txt; review = next || null; render(); }
+  };
+  function pollChanges() {
+    if (inAgterm() || !overHttp()) return;
+    const el = document.createElement('script');
+    el.src = 'changes.js?' + Date.now();
+    el.onload = () => el.remove();
+    el.onerror = () => { el.remove(); window.mtChanges(null); };
+    document.head.appendChild(el);
+  }
   function poll() {
     const el = document.createElement('script');
     el.src = 'state.js?' + Date.now();
@@ -622,6 +654,7 @@
       if (mode !== 'state.js not loading') { mode = 'state.js not loading'; render(); }
     };
     document.head.appendChild(el);
+    pollChanges();
   }
 
   poll(); setInterval(poll, 1500); setInterval(tick, 1000);

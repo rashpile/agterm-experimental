@@ -672,11 +672,11 @@ globalThis.window = globalThis;
 // `tree` (the session poll for the Agent and Expand buttons, sent with every state) is counted apart and
 // answered with `tree`. The clicks run once that reply is handled.
 // opts.agterm false: a browser, no window.agterm; opts.protocol: the page's location.protocol (file: by default);
-// opts.hash: its location.hash ('' by default; '#all-runs' when the index opened it)
+// opts.hash: its location.hash ('' by default; '#all-runs' when the index opened it); opts.hostname: its host
 if (opts.agterm !== false) globalThis.agterm = { request(cmd, opts) {
   if (cmd === 'tree') trees++; else requests.push([cmd, opts]);
   return reject ? Promise.reject(new Error(reject)) : Promise.resolve(cmd === 'tree' ? tree : {}); } };
-globalThis.location = { protocol: opts.protocol || 'file:', hash: opts.hash || '' };
+globalThis.location = { protocol: opts.protocol || 'file:', hash: opts.hash || '', hostname: opts.hostname || '127.0.0.1' };
 // opts.theme: the path of theme.js, evaluated before the page as its <head> loads it; opts.stored: the stored
 // choice it reads. The root's data-theme and the stored choice are reported.
 const rootAttrs = {}, store = {};
@@ -718,6 +718,7 @@ def run_page(
     hash: str = "",
     theme: bool = False,
     stored: str = "",
+    hostname: str = "127.0.0.1",
 ) -> dict[str, Any]:
     """Run the dashboard's script on `state_js`, then `clicks` ([selector, dataset] each). theme: evaluate
     assets/theme.js first, as the page's <head> does, with `stored` as the stored choice."""
@@ -732,7 +733,7 @@ def run_page(
         [
             node, str(harness), str(script), str(inp), json.dumps(clicks or []), reject, json.dumps(tree or {}),
             json.dumps({
-                "agterm": agterm, "protocol": protocol, "hash": hash, "stored": stored,
+                "agterm": agterm, "protocol": protocol, "hash": hash, "stored": stored, "hostname": hostname,
                 "theme": str(DASHBOARD.parent / "theme.js") if theme else "",
             }),
         ],  # fmt: skip
@@ -1342,7 +1343,7 @@ def test_browser_file_buttons_are_links_to_the_viewer(tmp_path):
 
 
 CHANGES_FORM = re.compile(
-    r'<form class="post" method="post" action="changes" target="_blank">'
+    r'<form class="post" method="post" action="changes\?to=dashboard">'
     r'<button type="submit" class="file" title="([^"]*)">Changes</button></form>'
 )
 
@@ -1352,6 +1353,44 @@ def test_browser_changes_is_a_post_form_over_http(tmp_path):
         out = browser(tmp_path, base_state(), protocol, clicks=[["[data-open]", {"open": "changes"}]])
         assert CHANGES_FORM.findall(out["html"]) == ["plannotator review abc"], protocol
         assert out["requests"] == [], "the browser posts the form itself; nothing goes to agterm"
+        assert any(str(src).startswith("changes.js?") for src in out["appended"]), "it asks mt serve for the session"
+
+
+def review_link(port: int, host: str) -> str:
+    return (
+        f'<a class="file" href="http://{host}:{port}/" target="_blank" rel="noopener" '
+        'title="plannotator review abc">Open review ↗</a>'
+    )
+
+
+@pytest.mark.parametrize(
+    ("live", "host", "link"),
+    [
+        ({"port": 19432, "remote": False}, "127.0.0.1", True),
+        ({"port": 19432, "remote": False}, "localhost", True),
+        ({"port": 19432, "remote": True}, "10.0.0.2", True),
+        # a local session listens on 127.0.0.1 only: from another host the form posts and mt serve says why
+        ({"port": 19432, "remote": False}, "10.0.0.2", False),
+        (None, "10.0.0.2", False),
+    ],
+)
+def test_browser_changes_links_a_live_session_in_a_window_of_its_own(tmp_path, live, host, link):
+    out = run_page(
+        tmp_path, js(base_state()) + f"window.mtChanges({json.dumps(live)});\n", agterm=False, protocol="http:",
+        hostname=host,
+    )  # fmt: skip
+    html = out["html"]
+    if link:
+        assert review_link(19432, host) in html
+        assert "<form" not in html
+    else:
+        assert CHANGES_FORM.findall(html) == ["plannotator review abc"]
+        assert "Open review" not in html
+
+
+def test_changes_js_is_loaded_only_in_a_browser_over_http(tmp_path):
+    for out in (browser(tmp_path, base_state(), "file:"), run_page(tmp_path, js(base_state()))):
+        assert not any(str(src).startswith("changes.js") for src in out["appended"])
 
 
 def test_browser_changes_disabled_without_a_command(tmp_path):

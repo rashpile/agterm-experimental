@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import MT, git, init_run
+from conftest import MT, commit, git, init_run
 
 
 def wait_for(cond: Callable[[], Any], timeout: float = 10.0) -> Any:
@@ -278,14 +278,102 @@ def test_ensure_refuses_a_missing_tree(mt, git_repo, isolate):
         MT.changes_ensure(run)
 
 
-def test_ensure_refuses_a_finished_run(mt, git_repo, monkeypatch):
-    run = changes_run(mt, git_repo)
-    r = mt("--run", str(run), "done", "--status", "stopped", cwd=git_repo)
+def finished_run(mt: Callable[..., Any], repo: Path, **kw: Any) -> tuple[Path, str]:
+    """A run on repo that committed new.txt after review_base, stamped reviewed/verified and finished; its tree
+    is gone (toplevel names a removed worktree; the main checkout is repo). Returns (run, the reviewed sha)."""
+    run = changes_run(mt, repo)
+    (repo / "new.txt").write_text("hello from the run\n")
+    head = commit(repo, "the run's change")
+    r = mt("--run", str(run), "done", "--status", "stopped", cwd=repo)
     assert r.code == 0, r.err
-    monkeypatch.setattr(MT, "changes_spawn", lambda *a: pytest.fail("a finished run started a session"))
-    with pytest.raises(MT.MtError, match="the run has finished"):
+    edit_state(run, **{"reviewed_sha": head, "verified_sha": head, "toplevel": str(repo.parent / "gone"), **kw})
+    return run, head
+
+
+def test_a_finished_run_shows_its_diff_read_only_from_the_main_checkout(mt, git_repo, fake_plannotator):
+    run, head = finished_run(mt, git_repo)
+    base = MT.load(run)["review_base"]
+    first = MT.changes_ensure(run)
+    assert first["reused"] is False
+    patch = MT.changes_patch_path(run)
+    text = patch.read_text()
+    assert text == git(git_repo, "diff", base, head) + "\n"
+    assert "+hello from the run" in text
+    sess = session(run)
+    assert sess is not None and sess["pid"] == first["pid"] and sess["patch"] == str(patch)
+    [call] = fake_plannotator.calls()
+    assert call["argv"] == [
+        str(fake_plannotator.path),
+        "review",
+        "--patch-file",
+        str(patch),
+        "--no-git-remote-check",
+        "--json",
+        "--title",
+        "make-task: Session store (finished)",
+    ]
+    assert os.path.realpath(call["cwd"]) == os.path.realpath(MT.changes_dir(run))
+    assert MT.changes_ensure(run) == {**first, "reused": True}
+    assert len(fake_plannotator.calls()) == 1
+
+    # the decision reaches no agent: a log line, never a reviews/ record `changes take` would hand over
+    fake_plannotator.decide(first["pid"], json.dumps({"decision": "annotated", "message": "fix it"}))
+    assert wait_for(lambda: session(run) is None), log_text(run)
+    assert wait_for(lambda: "not handed to the agent" in log_text(run)), log_text(run)
+    assert reviews(run) == []
+
+
+def test_closing_a_finished_runs_session_records_nothing(mt, git_repo, fake_plannotator):
+    run, _ = finished_run(mt, git_repo)
+    MT.changes_ensure(run)
+    r = mt("--run", str(run), "changes", "close", cwd=git_repo)
+    assert r.code == 0, r.err
+    assert json.loads(r.out) == {"closed": True}
+    assert wait_for(lambda: "(finished run): exited" in log_text(run)), log_text(run)
+    assert reviews(run) == []
+    assert not MT.changes_closing_path(run).exists()
+
+
+def test_a_finished_run_falls_back_to_reviewed_sha(mt, git_repo, fake_plannotator):
+    run, _ = finished_run(mt, git_repo, verified_sha=None)
+    MT.changes_ensure(run)
+    assert "+hello from the run" in MT.changes_patch_path(run).read_text()
+
+
+def test_a_live_session_of_a_finished_run_is_replaced_by_a_read_only_one(mt, git_repo, fake_plannotator):
+    run = changes_run(mt, git_repo)
+    live = MT.changes_ensure(run)
+    (git_repo / "new.txt").write_text("x\n")
+    head = commit(git_repo, "change")
+    edit_state(run, finished=time.time(), reviewed_sha=head)
+    again = MT.changes_ensure(run)
+    assert again["reused"] is False and again["pid"] != live["pid"]
+    assert session(run)["patch"] == str(MT.changes_patch_path(run))
+
+
+@pytest.mark.parametrize(
+    ("kw", "match"),
+    [
+        ({"verified_sha": None, "reviewed_sha": None}, "finished without a reviewed commit"),
+        ({"verified_sha": "0" * 40}, "commits are gone"),
+        ({"review_base": "f" * 40}, "commits are gone"),
+        ({"main_checkout": "/nonexistent/checkout"}, "main checkout is gone"),
+    ],
+)
+def test_a_finished_run_without_its_commits_is_refused(mt, git_repo, monkeypatch, kw, match):
+    run, _ = finished_run(mt, git_repo, **kw)
+    monkeypatch.setattr(MT, "changes_spawn", lambda *a, **k: pytest.fail("started a session"))
+    with pytest.raises(MT.MtError, match=match):
         MT.changes_ensure(run)
     assert session(run) is None
+
+
+def test_a_finished_run_that_changed_nothing_is_refused(mt, git_repo, monkeypatch):
+    run, _ = finished_run(mt, git_repo)
+    edit_state(run, verified_sha=MT.load(run)["review_base"])
+    monkeypatch.setattr(MT, "changes_spawn", lambda *a, **k: pytest.fail("started a session"))
+    with pytest.raises(MT.MtError, match="the run's diff is empty"):
+        MT.changes_ensure(run)
 
 
 def test_ensure_refuses_a_missing_plannotator(mt, git_repo, monkeypatch):
@@ -306,7 +394,7 @@ def test_start_timeout_names_the_log(mt, git_repo, monkeypatch):
             return None
 
     monkeypatch.setattr(MT, "CHANGES_START_WAIT", 0.3)
-    monkeypatch.setattr(MT, "changes_spawn", lambda run, port, remote=False: Silent())
+    monkeypatch.setattr(MT, "changes_spawn", lambda run, port, remote=False, patch=None: Silent())
     with pytest.raises(MT.MtError, match=r"did not answer on port \d+ within 0\.3 s; see .*plannotator\.log"):
         MT.changes_ensure(run)
 
