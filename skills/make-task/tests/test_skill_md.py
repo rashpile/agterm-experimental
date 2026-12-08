@@ -1256,6 +1256,13 @@ def test_scenario_question_ends_brainstorm_step_2() -> None:
     assert 'options "Approve (Recommended)" and "Revise"; typed text is edits by example number' in scenarios
     assert "asked again only when a revision changed the behavior" in scenarios
     assert '`mt decide "Scenarios" "<Approve, Revise or the text>"`' in scenarios
+    # the settling answer carries the approved text, so a resumed brainstorm writes what the user approved
+    assert 'recorded with the examples as approved, `"Approve: 1. … 2. …"`, so a resumed run has their text' in scenarios
+    recovery = flat(section(TEXT, "## Recovery", "## Start"))
+    other = recovery[recovery.index("Other phases: brainstorm running with no `<state_dir>/design.md`") :]
+    assert "a `Scenarios` decision starting `Approve: `) is not asked again" in other
+    assert "step 5 writes the last `Approve: ` decision's examples (or the `scenario <k>:` assumptions) as the Scenarios, never new ones" in other
+    assert "`Scenarios` decisions with no `Approve: ` among them → the question again" in other
     # per autonomy: folded into the design gate, asked, or assumed
     gate = scenarios.index("`<gates>` has `design` → no separate question")
     asked = scenarios.index("under an autonomy that asks class 3 (`default`, `interactive`) → the `Scenarios` question")
@@ -1341,8 +1348,23 @@ def test_proof_recovery_rows() -> None:
     recovery = section(TEXT, "## Recovery", "## Start")
     rows = {m.group(1): m.group(2) for m in re.finditer(r"^\| (`[^|]+) \| (.+) \|$", recovery, re.MULTILINE)}
     begun = rows["`proof`"]
-    assert begun.index("holds a full result for the current HEAD") < begun.index("`mt checkpoint end proof --result <r>`, no rerun")
-    assert "`mt checkpoint begin proof --resume`" in begun and "stops what the earlier attempt left" in begun
+    # a HEAD or tree the prover moved is blocked, checked before a full proof.md is reused or the prover reruns
+    order = [
+        begun.index("`proof_sha` and the first snapshot stay"),
+        begun.index("HEAD is no longer `proof_sha`"),
+        begun.index("differs from it (`cmp`)"),
+        begun.index("`mt checkpoint end proof --result blocked`, no rerun, and the report names what moved"),
+        begun.index("holds a full result for the current HEAD"),
+        begun.index("`mt checkpoint end proof --result <r>`, no rerun"),
+        begun.index("`mt checkpoint begin proof --resume`"),
+    ]
+    assert order == sorted(order)
+    assert "with no `mt head` and the first snapshot" in begun and "stops what the earlier attempt left" in begun
+    assert "new status snapshot" not in begun and "`mt head proof_sha` again" not in begun
+    step3 = flat(completion_step(3))
+    assert "`proof_sha` is written once: when `mt head` refuses it" in step3
+    assert "the result is `blocked` and the report names both commits" in step3
+    assert "only when `<state_dir>/proof-status.before` does not exist yet (a rerun compares with the first one)" in step3
     assert rows["`finalize`, `verified_sha` equal to `reviewed_sha`"] == (
         "Finalize step 4, then Stats, then Completion through the proof step (step 3) when no `proof` checkpoint exists"
     )

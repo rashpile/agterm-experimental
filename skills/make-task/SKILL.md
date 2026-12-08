@@ -185,7 +185,7 @@ checkpoint by the recipe of its phase:
 | `exec.task.<n>` | Exec step 5 |
 | `review.fix.<n>`, `review.fix.leftovers` | the fixer verifies each finding before it fixes it, so run it again with `mt checkpoint begin <key> --resume`, end the checkpoint, then go on (round `<n+1>`, or the confirming round) |
 | `finalize` | "Finalize" in The end of the run |
-| `proof` | `<state_dir>/proof.md` holds a full result for the current HEAD (its `Commit:` is `proof_sha`, HEAD is still `proof_sha`, every scenario has a `Status:`) → Completion step 3's checks and result on it, `mt checkpoint end proof --result <r>`, no rerun; otherwise run the prover again from Completion step 3 (`mt head proof_sha` again when HEAD moved, a new status snapshot) with `mt checkpoint begin proof --resume`: the prover first stops what the earlier attempt left |
+| `proof` | `proof_sha` and the first snapshot stay: HEAD is no longer `proof_sha`, or `<state_dir>/proof-status.before` exists and the snapshot's status command, written to `<state_dir>/proof-status.after`, differs from it (`cmp`) → something moved while the prover ran: `mt checkpoint end proof --result blocked`, no rerun, and the report names what moved (and `<state_dir>/proof/pids`, the processes it may have left); otherwise `<state_dir>/proof.md` holds a full result for the current HEAD (its `Commit:` is `proof_sha`, every scenario has a `Status:`) → Completion step 3's checks and result on it, `mt checkpoint end proof --result <r>`, no rerun; otherwise `mt checkpoint begin proof --resume` and run Completion step 3 again from its prompt (item 2) on, with no `mt head` and the first snapshot (item 3 writes one only when none exists): the prover first stops what the earlier attempt left |
 
 `changes_open` lists the user findings taken and not yet given to a fixer: rebuild each from
 `<state_dir>/changes/reviews/<file>` (its `message`) as The user's Changes reviews says, and add them to
@@ -207,7 +207,9 @@ checkpoints say how far the review got:
 Other phases: brainstorm running with no `<state_dir>/design.md` → resume at Brainstorm step 2, building
 on the assumptions and decisions recorded so far (under `interactive` also on `<state_dir>/design-draft.md`,
 the design sections written so far); a question whose answer is recorded (`mode` set, the preflight
-question's answer in `decisions`) is not asked again. Brainstorm `skipped` with no
+question's answer in `decisions`, a `Scenarios` decision starting `Approve: `) is not asked again, and step 5
+writes the last `Approve: ` decision's examples (or the `scenario <k>:` assumptions) as the Scenarios, never
+new ones; `Scenarios` decisions with no `Approve: ` among them → the question again. Brainstorm `skipped` with no
 `<state_dir>/design.md` → the questions whose answer is not recorded yet, then Brainstorm step 5. Brainstorm
 with `<state_dir>/design.md` present → finish Brainstorm step 5 (`mt artifact design`, then the `design` gate
 when `<gates>` has it and it has not passed), then go to Plan. Plan with a plan file in `docs/plans/`
@@ -550,7 +552,9 @@ Inputs: the user's task text (the invocation without `--profile` and `--update`)
      without text → ask again, its "Revise" description now asking for the edits as typed text. A revision
      rewrites the examples; the question is asked again only when a revision changed the behavior (a
      wording-only edit is recorded and not asked again). Record each answer with
-     `mt decide "Scenarios" "<Approve, Revise or the text>"`.
+     `mt decide "Scenarios" "<Approve, Revise or the text>"`; the answer that settles them ("Approve", or
+     a wording-only edit) is recorded with the examples as approved, `"Approve: 1. … 2. …"`, so a resumed
+     run has their text.
    - `autonomous` without the `design` gate → no question:
      `mt assume "scenario <k>: <text>" --why "autonomous: not asked"` per example.
 3. The preflight question, only when Start step 3's preflight failed (Errors row "revmux preflight fails at
@@ -1103,7 +1107,9 @@ here is reported and does not block completion.
    1. `mt activity "Proof · checking the scenarios"`, then `mt head proof_sha` (HEAD after the plan move).
       When step 2's `move-plan.sh` made a commit, `git -C <toplevel> show --name-only --format= HEAD` must
       list only the plan's old and new paths; any other path makes the result `blocked` at best, and the
-      report names it. Then `mt checkpoint begin proof`.
+      report names it. Then `mt checkpoint begin proof`. `proof_sha` is written once: when `mt head`
+      refuses it (set by an earlier attempt, and HEAD moved since), still `mt checkpoint begin proof`, then
+      no prover: the result is `blocked` and the report names both commits.
    2. The prompt, from this skill's own `assets/prompts/prover.md` (Resolving step 1's resolve-file and
       fence stripping do not apply, and it gets no addendum). Substitute:
 
@@ -1120,7 +1126,8 @@ here is reported and does not block completion.
       must print nothing. A hit → `mt fail "unsubstituted placeholder in prover.md"` and stop (Errors).
       A `design.md` with no Scenarios section (a run started before this step) → no prover: the result is
       `blocked` ("no scenarios").
-   3. Right before the Agent call, the tree's snapshot:
+   3. Right before the Agent call, the tree's snapshot, only when `<state_dir>/proof-status.before` does
+      not exist yet (a rerun compares with the first one):
       `git -C <toplevel> status --porcelain -- . ':(exclude).revmux' > <state_dir>/proof-status.before`.
       Then one Agent: `subagent_type: "general-purpose"`, `mode: "bypassPermissions"`, description
       "Prove scenarios", the prompt file's text as its prompt, nothing else (no plan, no agent reports).

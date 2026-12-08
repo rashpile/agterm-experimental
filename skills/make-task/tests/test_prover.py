@@ -53,6 +53,22 @@ def test_prover_prompt_carries_the_statuses_safety_and_frames() -> None:
     assert "Link frames as `proof/<file>`" in text
 
 
+def test_prover_prompt_records_and_matches_each_pid_by_start_time_and_command() -> None:
+    """A rerun prover has no memory of the earlier attempt: the pids file records each PID's start time and
+    command line, and both the earlier-attempt cleanup (STEP 1) and the final one (STEP 6) stop a PID only when
+    both still match, so a PID the system reused for another process is left alone."""
+    text = " ".join(prover_text().split())
+    step1 = text[text.index("STEP 1 -") : text.index("STEP 2 -")]
+    step3 = text[text.index("STEP 3 -") : text.index("Statuses (")]
+    step6 = text[text.index("STEP 6 -") : text.index("STEP 7 -")]
+    record = "its PID, a tab, its start time as `ps -o lstart= -p <pid>` prints it, a tab, its command line as `ps -o command= -p <pid>` prints it"
+    assert record in step3
+    assert "both `ps -o lstart= -p <pid>` and `ps -o command= -p <pid>` print exactly the start time and command line recorded" in step1
+    assert "A line without both recorded is never stopped" in step1
+    assert "by STEP 1's rule (still running, start time and command line as recorded)" in step6
+    assert "Stop every process" not in text
+
+
 def test_prover_prompt_shape_renders_each_field_as_its_own_paragraph() -> None:
     """The proof.md shape in the prompt, rendered as the Proof view renders it: Status, Command and Observed
     do not run together into one paragraph, and the frame stays an image."""

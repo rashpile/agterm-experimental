@@ -330,7 +330,8 @@ recorded round, its latest round has no result or was degraded, reviewed_sha is 
 has not checked reviewed_sha, the finalize checkpoint did not end `ok`, the proof checkpoint
 is missing or did not end `pass`, or an error is set.
 `set reviewed_sha` is write-once: a second, different value is refused. `head proof_sha` stores
-the HEAD the prover checks; it is not write-once (a recovery rerun after a new HEAD sets it again).
+the HEAD the prover checks; it is write-once too (a HEAD that moved after it was set is a proof
+`blocked`, never a new commit to prove).
 A second call keeps the first finish time.
 
 Proof frames: `proof show PNG` opens one frame (a session has one overlay slot) with
@@ -499,8 +500,8 @@ SET_KEYS = (
 # keys an empty VALUE may clear; for the others an empty value is a failed $(...) and is refused
 CLEARABLE_KEYS = ("stash_ref", "worktree_path")
 # keys set once: a second, different value is refused (reviewed_sha set again after finalize would vouch
-# for the finalizer's own commits)
-WRITE_ONCE_KEYS = ("reviewed_sha",)
+# for the finalizer's own commits; proof_sha set again after the prover ran would prove the prover's own commit)
+WRITE_ONCE_KEYS = ("reviewed_sha", "proof_sha")
 # keys `mt head` fills with the HEAD of the tree the commits go to
 HEAD_KEYS = ("review_base", "loop_start_sha", "reviewed_sha", "proof_sha")
 SET_CHOICES = {

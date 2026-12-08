@@ -817,20 +817,25 @@ def test_head_keeps_reviewed_sha_written_once(mt, git_repo, run_state):
     assert s["reviewed_sha"] == first and s["loop_start_sha"] is None, "a refused head changes nothing"
 
 
-def test_head_proof_sha_is_replaced_by_a_rerun(mt, git_repo, run_state):
-    """proof_sha is not write-once: a recovery rerun after a new HEAD proves that HEAD."""
+def test_head_keeps_proof_sha_written_once(mt, git_repo, run_state):
+    """proof_sha is write-once: a HEAD that moved after it was set (a commit the prover made before a crash) is
+    never taken as the commit to prove, by `head` or by `set`."""
     run = Path(init(mt, git_repo)["state_dir"])
     first = git(git_repo, "rev-parse", "HEAD")
     r = mt("head", "proof_sha")
     assert (r.code, r.out) == (0, f"proof_sha={first}\n"), r.err
     assert run_state(run)["proof_sha"] == first
+    assert mt("head", "proof_sha").code == 0, "the same HEAD again is harmless"
+    assert mt("set", f"proof_sha={first}").code == 0, "the same value through set too"
     (git_repo / "b.txt").write_text("b\n")
     git(git_repo, "add", "b.txt")
     git(git_repo, "commit", "-q", "-m", "b")
     second = git(git_repo, "rev-parse", "HEAD")
-    assert mt("head", "proof_sha").code == 0
-    assert run_state(run)["proof_sha"] == second != first
-    assert mt("set", f"proof_sha={first}").code == 0, "mt set may write it too"
+    r = mt("head", "proof_sha")
+    assert r.code == 1 and "proof_sha is already" in r.err
+    r = mt("set", f"proof_sha={second}")
+    assert r.code == 1 and "proof_sha is already" in r.err
+    assert run_state(run)["proof_sha"] == first != second
     r = mt("status")
     assert json.loads(r.out)["values"]["proof_sha"] == first
 

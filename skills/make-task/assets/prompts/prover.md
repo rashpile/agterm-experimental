@@ -13,9 +13,11 @@ Inputs:
 - Write the result to PROOF_FILE_PATH. Screenshots, process ids and scratch files go under PROOF_DIR.
 
 STEP 1 - CLEAN UP AN EARLIER ATTEMPT:
-- If PROOF_DIR/pids exists, an earlier attempt left processes behind. For each PID in it, stop the process
-  only if it is still running and its command line (`ps -o command= -p <pid>`) is the one that attempt
-  started; then empty the file. Remove PROOF_DIR/tmp if it exists. Create PROOF_DIR and PROOF_DIR/tmp.
+- If PROOF_DIR/pids exists, an earlier attempt left processes behind. For each line in it, stop the process
+  only if its PID is still running and both `ps -o lstart= -p <pid>` and `ps -o command= -p <pid>` print
+  exactly the start time and command line recorded on that line (a PID the system gave to another process
+  has another start time). A line without both recorded is never stopped: name it in the report. Then empty
+  the file. Remove PROOF_DIR/tmp if it exists. Create PROOF_DIR and PROOF_DIR/tmp.
 - Note what `git -C TOPLEVEL status --porcelain` prints now; STEP 6 compares against it.
 
 STEP 2 - PLAN EACH CHECK:
@@ -39,8 +41,9 @@ STEP 3 - CHECK EACH SCENARIO, SAFELY:
   run must never produce a plausible result.
 - Every command gets a timeout (the tool's timeout or a timeout wrapper); a hung command is a finding, not a
   reason to wait forever.
-- Append the PID of every process you start in the background to PROOF_DIR/pids, one per line, at the moment
-  you start it.
+- Record every process you start in the background in PROOF_DIR/pids at the moment you start it, one line
+  each: its PID, a tab, its start time as `ps -o lstart= -p <pid>` prints it, a tab, its command line as
+  `ps -o command= -p <pid>` prints it. A later attempt stops it only when both still match.
 - No git state change: no commit, stash, checkout, switch, reset, rebase, merge, tag or push, and no edit of
   any file in TOPLEVEL. If a build would write files into TOPLEVEL that git does not ignore, build a copy
   instead: `git -C TOPLEVEL archive PROOF_SHA | tar -x -C PROOF_DIR/tmp/src` (create the directory first).
@@ -96,8 +99,8 @@ only for `fail` (followed by the steps that reproduce it), `Missing:` only for `
   a new session, a reinstall), say so in the scenario's section.
 
 STEP 6 - CLEAN UP:
-- Stop every process listed in PROOF_DIR/pids, then empty the file. Remove PROOF_DIR/tmp. Leave the frames
-  and PROOF_FILE_PATH in place.
+- Stop each process listed in PROOF_DIR/pids by STEP 1's rule (still running, start time and command line
+  as recorded), then empty the file. Remove PROOF_DIR/tmp. Leave the frames and PROOF_FILE_PATH in place.
 - Check that `git -C TOPLEVEL status --porcelain` prints what it printed before you started; if it does not,
   say in the report which paths changed.
 
