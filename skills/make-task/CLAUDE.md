@@ -48,8 +48,8 @@ and has its home paths scrubbed.
   `assets/index.html` (the page of all runs; `mt init` copies it into the state root, it re-injects
   `index.js`, `window.mtIndex(<json>)`, which `save()` writes).
 - `dashboard.html` runs in agterm and in a plain browser (`mt serve` or `file://`), told apart by
-  `window.agterm`. Without it, file buttons are links and the agterm-only buttons are left out; in agterm the
-  markup and behaviour stay as they were (`test_agterm.py` covers both). A dashboard loaded with
+  `window.agterm`. Without it, file buttons are links and the agterm-only buttons are left out; a browser-only
+  change leaves agterm's markup and behaviour as they were (`test_agterm.py` covers both). A dashboard loaded with
   `#all-runs` (a row of the index, opened in agterm by "All runs") acts on no session: a new control that
   calls `session.*` or changes focus is left out and does nothing in that mode. Only dashboards copied
   since that mode honor the hash: `mt init` marks them with the state's `all_runs_hash`, and in agterm the
@@ -57,11 +57,13 @@ and has its home paths scrubbed.
 - Browser navigation stays in one window (a home-screen web app has no browser UI to go back with). The
   tabs row is the run's menu on both pages: "Dashboard" first (on the dashboard its current tab, in the
   viewer a link to `dashboard.html`), then the viewer's tabs; the dashboard adds Changes and Wrapup after
-  them. "All runs" (`/` over http(s), `../index.html` under `file://`) sits in the `.where` line, not in
-  the menu. The dashboard opens viewer pages with no `target`, and Wrapup too over http(s): `mt serve`
-  puts "← Dashboard" and "All runs" into the HTML pages of the `/<run>/wrapup/` route (`wrapup_way_back`;
-  the file stays as it is). Only Wrapup under `file://` and the Changes form get `target="_blank"`; index
-  rows carry no `target`. None of this is drawn in agterm.
+  them. "← All runs" (`/` over http(s), `../index.html` under `file://`) is a page button, not in the
+  menu: with the theme toggle it forms the `.ctl` group at the right end of the `.where` line. The
+  dashboard opens viewer pages with no `target`, and Wrapup too over http(s): `mt serve` puts
+  "← Dashboard" and "← All runs" (buttons) into the HTML pages of the `/<run>/wrapup/` route
+  (`wrapup_way_back`; the file stays as it is). Only Wrapup under `file://` and the Changes form get `target="_blank"`; index
+  rows carry no `target`. In agterm only the dashboard's "← All runs" button of this is drawn (it opens the
+  index in an overlay).
 - Colors come from the shared `assets/theme.css` and `assets/theme.js` (`mt init` writes them into the run
   dir and the state root, plus `icon.png` into the root). A page never declares the palette: it links
   `theme.css` and loads `theme.js` in `<head>` (doc pages through `../`) and uses `--bg`, `--fg`, `--run`,

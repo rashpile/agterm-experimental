@@ -399,7 +399,7 @@ def test_wrapup_files_come_from_the_wrapup_page_dir(served, tmp_path):
     assert request(srv.port, "/no-such-run/wrapup/index.html").status == 404
 
 
-WRAPUP_BACK = f'<nav class="mt-back"><a href="/{RUN}/dashboard.html">← Dashboard</a><a href="/">All runs</a></nav>'
+WRAPUP_BACK = f'<nav class="mt-back"><a href="/{RUN}/dashboard.html">← Dashboard</a><a class="mt-runs" href="/">← All runs</a></nav>'
 
 
 def test_wrapup_page_gets_a_way_back_the_file_does_not(served, tmp_path):
@@ -417,6 +417,8 @@ def test_wrapup_page_gets_a_way_back_the_file_does_not(served, tmp_path):
     assert after == MT.WRAPUP_BACK_SCRIPT + "\n<h1>Done</h1></body></html>"
     # an iPad home-screen app does not match `display-mode: standalone`: the script marks the links as theme.js does
     assert ".mt-back.mt-standalone{padding-top:calc(env(safe-area-inset-top" in before, "clears the iPad controls"
+    assert ".mt-back a{" in before and "border:1px solid" in before and "text-decoration:none" in before, "buttons, not links"
+    assert ".mt-back .mt-runs{margin-left:auto}" in before, "All runs on the right, as beside the theme toggle"
     assert "navigator.standalone===true" in after and "display-mode: standalone" in after
     assert (wrap / "index.html").read_text() == page, "the file on disk stays as it is"
     head = request(srv.port, f"/{RUN}/wrapup/index.html", method="HEAD")

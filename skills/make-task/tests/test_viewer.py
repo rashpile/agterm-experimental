@@ -439,7 +439,7 @@ def menu(head: str) -> list[str]:
 
 def all_runs(head: str) -> list[str]:
     """The hrefs of the "All runs" links in the header."""
-    return re.findall(r'<a class="open" href="([^"]*)">All runs</a>', head)
+    return re.findall(r'<a class="pagebtn" href="([^"]*)">← All runs</a>', head)
 
 
 def test_viewer_menu_starts_with_the_dashboard(tmp_path):
@@ -458,7 +458,8 @@ def test_viewer_all_runs_over_http_sits_in_the_where_line(tmp_path):
             head = head["snaps"][0]["head"]
             assert all_runs(head) == ["/"], (protocol, state_dir)
             where = re.search(r'<div class="where">(.*?)</div>', head, re.DOTALL).group(1)
-            assert '<span><a class="open" href="/">All runs</a></span>' in where, "beside the run's place, not a tab"
+            assert '<span class="ctl"><a class="pagebtn" href="/">← All runs</a>' in where, "a page button, not a tab"
+            assert 'class="open"' not in where, "no longer a link in the run's details"
 
 
 def test_viewer_all_runs_under_file_links_the_state_roots_index(tmp_path):
@@ -1499,7 +1500,9 @@ def test_viewer_draws_the_theme_toggle_in_a_browser(tmp_path):
     out = run_viewer(tmp_path, [state_step(base_state()), SNAP, CYCLE, SNAP], theme=True, stored="dark")
     first, after = out["snaps"]
     assert TOGGLE.findall(first["head"]) == ["dark"]
-    assert where_line(first["head"]).rstrip().endswith("</button>"), "at the end of the .where line"
+    assert where_line(first["head"]).rstrip().endswith("</button></span>"), "at the end of the .where line"
+    assert '<a class="pagebtn" href="../index.html">← All runs</a><button type="button" class="theme"' in first["head"], \
+        "All runs, then the toggle, in one group"
     assert first["theme"] == "dark" and first["stored"] == "dark"
     assert after["theme"] is None and after["stored"] == "auto", "a click cycles dark → auto"
 

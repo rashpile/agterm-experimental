@@ -1396,22 +1396,23 @@ RUNS_OPEN = [
 def test_browser_all_runs_link_over_http(tmp_path):
     for protocol in ("http:", "https:"):
         where = where_line(browser(tmp_path, base_state(), protocol)["html"])
-        assert '<span><a class="open" href="/">All runs</a></span>' in where
+        assert '<span class="ctl"><a class="pagebtn" href="/">← All runs</a>' in where, "a page button, beside the theme"
+        assert 'class="open"' not in where, "no longer a link in the run's details"
         assert "data-runs" not in where
     where = where_line(browser(tmp_path, base_state(state_dir=""), "http:")["html"])
-    assert 'href="/">All runs' in where, "over http(s) whatever the state_dir"
+    assert 'href="/">← All runs' in where, "over http(s) whatever the state_dir"
 
 
 def test_browser_all_runs_link_under_file(tmp_path):
     where = where_line(browser(tmp_path, base_state(), "file:")["html"])
-    assert '<span><a class="open" href="../index.html">All runs</a></span>' in where, "the index beside the run dirs"
+    assert '<span class="ctl"><a class="pagebtn" href="../index.html">← All runs</a>' in where, "the index beside the run dirs"
     assert "data-runs" not in where
 
 
 def test_agterm_all_runs_entry(tmp_path):
     for protocol in ("http:", "file:"):
         where = where_line(run_page(tmp_path, js(base_state()), protocol=protocol)["html"])
-        assert '<span><a class="open" data-runs="1">All runs</a></span>' in where, protocol
+        assert '<span class="ctl"><button type="button" class="pagebtn" data-runs="1">← All runs</button></span>' in where, protocol
         assert "href=" not in where
 
 
@@ -1437,7 +1438,7 @@ def test_agterm_all_runs_refused_open_shows_agterm_error(tmp_path):
     assert out["requests"] == [RUNS_OPEN]
     assert out["titles"] == ["overlay already open"]
     where = where_line(out["html"])
-    assert '<a class="open" data-runs="1" title="overlay already open">All runs</a>' in where, "kept through re-render"
+    assert '<button type="button" class="pagebtn" data-runs="1" title="overlay already open">← All runs</button>' in where, "kept through re-render"
 
 
 def test_agterm_dashboard_opened_from_the_index_acts_on_no_session(tmp_path):
@@ -1447,7 +1448,7 @@ def test_agterm_dashboard_opened_from_the_index_acts_on_no_session(tmp_path):
     out = run_page(tmp_path, js(s), clicks, tree=split_tree(False), hash="#all-runs")
     html = out["html"]
     assert out["requests"] == [] and out["trees"] == 0, "no request and no `tree` poll"
-    for gone in ("data-close", "data-expand", "data-agent", "data-runs", 'class="actions"', "All runs"):
+    for gone in ("data-close", "data-expand", "data-agent", "data-runs", 'class="actions"', "All runs", 'class="ctl"'):
         assert gone not in html, gone
     for tab in ("design", "plan", "changes"):
         assert f'data-open="{tab}"' in html, tab
@@ -1545,7 +1546,9 @@ def test_browser_draws_the_theme_toggle_at_the_end_of_the_where_line(tmp_path):
         out = browser(tmp_path, base_state(), protocol, theme=True, stored="dark")
         where = where_line(out["html"])
         assert TOGGLE.findall(out["html"]) == ["dark"], protocol
-        assert TOGGLE.search(where) and where.rstrip().endswith("</button>"), "after All runs"
+        assert TOGGLE.search(where) and where.rstrip().endswith("</button></span>"), "the last page control"
+        assert re.search(r'<span class="ctl"><a class="pagebtn" href="[^"]*">← All runs</a><button type="button" class="theme"', where), \
+            "All runs, then the theme toggle, in one group"
         assert out["theme"] == "dark", "theme.js applied the stored choice"
 
 

@@ -263,8 +263,18 @@ def test_page_declares_none_of_the_palette(page):
 
 
 def test_theme_css_styles_the_toggle():
-    assert css_block(".theme")["cursor"] == "pointer"
+    assert css_block(".theme, .pagebtn")["cursor"] == "pointer"
     assert ".theme:hover" in THEME_CSS.read_text() and ".theme:focus-visible" in THEME_CSS.read_text()
+
+
+def test_theme_css_draws_all_runs_like_the_toggle_beside_it():
+    # "← All runs" is a page button in the toggle's look, the two grouped at the right end of the .where line
+    shared = css_block(".theme, .pagebtn")
+    assert shared["border-radius"] == "6px" and shared["background"] == "var(--wash)"
+    assert css_block("a.pagebtn")["text-decoration"] == "none"
+    assert ".pagebtn:hover" in THEME_CSS.read_text() and ".pagebtn:focus-visible" in THEME_CSS.read_text()
+    assert css_block(".ctl")["margin-left"] == "auto"
+    assert css_block(".ctl .theme")["margin-left"] == "0", "the group, not the toggle, takes the free space"
 
 
 def test_theme_css_clears_the_window_controls_only_on_the_home_screen():

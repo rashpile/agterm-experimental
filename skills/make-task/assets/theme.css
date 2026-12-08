@@ -69,10 +69,15 @@ body {
    agterm and a browser tab are not marked and stay as they are. */
 :root[data-standalone] body { padding-top: calc(env(safe-area-inset-top, 0px) + 32px); }
 :root[data-standalone] body .doc [id] { scroll-margin-top: calc(env(safe-area-inset-top, 0px) + 44px); }
-/* the auto/light/dark toggle theme.js draws (mtTheme.button(), a browser only), in the file buttons' look */
-.theme {
+/* the auto/light/dark toggle theme.js draws (mtTheme.button(), a browser only) and the page buttons beside it
+   ("← All runs"), in the file buttons' look; .ctl groups them at the right end of the header's .where line */
+.theme, .pagebtn {
   font: inherit; font-size: 11.5px; color: var(--dim); background: var(--wash); cursor: pointer;
-  border: 1px solid var(--faint); border-radius: 6px; padding: 0 8px; margin-left: auto;
+  border: 1px solid var(--faint); border-radius: 6px; padding: 0 8px; white-space: nowrap;
 }
-.theme:hover { border-color: var(--run); color: var(--fg); }
-.theme:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
+.theme { margin-left: auto; }
+a.pagebtn { text-decoration: none; display: inline-block; }
+.theme:hover, .pagebtn:hover { border-color: var(--run); color: var(--fg); }
+.theme:focus-visible, .pagebtn:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
+.ctl { margin-left: auto; display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.ctl .theme { margin-left: 0; }

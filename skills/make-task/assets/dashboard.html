@@ -29,7 +29,8 @@
   Colors come from theme.css beside this page (mt init writes it with theme.js): agterm's injected
   --agterm-* variables when they are there, its neutral light/dark palette otherwise; the page declares no
   colours. Without window.agterm (and only when theme.js loaded) the header's `.where` line ends with the
-  theme toggle, mtTheme.button(); its click calls mtTheme.cycle().
+  theme toggle, mtTheme.button(); its click calls mtTheme.cycle(). It and "← All runs" are the page's
+  controls: a `.ctl` group at the right end of that line, drawn in the file buttons' look (theme.css).
   Without window.agterm (a browser, over `mt serve` or file://) the page is read-only: the file buttons
   row is the run's menu, the viewer's tabs row with more after it: it starts with "Dashboard", this page,
   drawn as the current tab; the file buttons, the plan link and "Open live review" are links to
@@ -41,7 +42,7 @@
   serve's POST /<run>/changes starts or reuses the plannotator session and redirects the new window to
   it), the page's one write; disabled with its hint while the artifact has no command. Under file://
   Changes is not drawn.
-  The header's "All runs" opens the page of all runs: over http(s) a link to `/`; under file:// a link to
+  The header's "← All runs" button opens the page of all runs: over http(s) a link to `/`; under file:// a link to
   `../index.html` (the state root's index.html, beside the run dirs); in agterm a click opens that
   <root>/index.html with {html, cwd: <root>, javascript: true, sizePercent: 85, follow: true}, a refusal
   shown as its tooltip like the file buttons. <root> is state_dir without its last component; under
@@ -442,22 +443,24 @@
     // a browser can carry out none of Close, Expand or Agent
     const agt = inAgterm(), detached = fromIndex();
     const actions = agt && !detached ? `<span class="actions"><button type="button" class="close" data-close="1" title="Close the dashboard" aria-label="Close">X</button>${s.dashboard_pane ? expandButton() + agentButton() : ''}</span>` : '';
-    // "All runs": `/` over http(s) (mt serve's index); beside the run dirs under file:// and in agterm
-    const allRuns = !agt && overHttp() ? '<span><a class="open" href="/">All runs</a></span>'
+    // "← All runs", a page button before the theme toggle: `/` over http(s) (mt serve's index); beside the
+    // run dirs under file:// and in agterm
+    const allRuns = !agt && overHttp() ? '<a class="pagebtn" href="/">← All runs</a>'
       : detached || !runsRoot() ? ''
-      : agt ? `<span><a class="open" data-runs="1"${tipAttr('runs')}>All runs</a></span>`
-      : '<span><a class="open" href="../index.html">All runs</a></span>';
+      : agt ? `<button type="button" class="pagebtn" data-runs="1"${tipAttr('runs')}>← All runs</button>`
+      : '<a class="pagebtn" href="../index.html">← All runs</a>';
     // Changes needs mt serve's POST route in a browser: not drawn under file://
     const files = agt || overHttp() ? FILES : FILES.filter(([id]) => id !== 'changes');
     // the theme toggle: a browser only, and only when theme.js loaded (a run started before it has none)
     const theme = !agt && window.mtTheme ? window.mtTheme.button() : '';
+    const ctl = allRuns || theme ? `<span class="ctl">${allRuns}${theme}</span>` : '';
 
     app.innerHTML = `
       <header>
         <div class="top">${actions}
           <h1>${esc(s.title)}</h1></div>
         <div class="where"><span><code>${esc(s.repo)}</code></span><span>branch <code>${esc(s.branch || '—')}</code></span>
-          ${s.worktree ? '<span class="tree">worktree</span>' : '<span>in place</span>'}${profileSpans}${allRuns}${theme}</div>
+          ${s.worktree ? '<span class="tree">worktree</span>' : '<span>in place</span>'}${profileSpans}${ctl}</div>
         <nav class="files">${agt ? '' : DASH_TAB}${files.map(fileButton).join('')}</nav>
       </header>
       <div class="now ${esc(kind)}"><span>${icon}</span>

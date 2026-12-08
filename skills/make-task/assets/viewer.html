@@ -30,11 +30,12 @@
   is escaped. Colors come from theme.css beside this page (mt init writes it with theme.js): agterm's
   injected --agterm-* variables when they are there, its neutral light/dark palette otherwise; the page
   declares no colours. Without window.agterm (and only when theme.js loaded) the header's `.where` line
-  ends with the theme toggle, mtTheme.button(); its click calls mtTheme.cycle().
+  ends with the theme toggle, mtTheme.button(); its click calls mtTheme.cycle(). It and "← All runs" are
+  the page's controls: a `.ctl` group at the right end of that line, in the file buttons' look (theme.css).
   Without window.agterm (a browser, over `mt serve` or file://) the dashboard opens this page in the same
   window, so the tabs row is the run's menu as on the dashboard: it starts with "Dashboard", a link to
-  dashboard.html beside this page (drawn alone while the state has not loaded), and the `.where` line holds
-  "All runs", `/` over http(s), `../index.html` (the state root's) under file://, left out under file://
+  dashboard.html beside this page (drawn alone while the state has not loaded), and the `.where` line's
+  controls start with "← All runs", `/` over http(s), `../index.html` (the state root's) under file://, left out under file://
   while state_dir is empty, as the dashboard does. In agterm the page is an overlay over the dashboard and
   draws neither.
 -->
@@ -58,9 +59,6 @@
   .where { color: var(--dim); font-size: 12.5px; display: flex; gap: 14px; flex-wrap: wrap; }
   .where code { color: var(--fg); }
   .where .tree { color: var(--run); }
-  /* "All runs" in the .where line (a browser only), as in the dashboard */
-  a.open { color: inherit; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
-  a.open:hover { color: var(--fg); text-decoration-color: var(--run); }
 
   /* tabs: the dashboard's file buttons, the current one framed */
   .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 0; padding-bottom: 12px; border-bottom: 1px solid var(--faint); }
@@ -341,8 +339,8 @@
       ` title="${esc(a ? (a.hint || a.source || '') : 'not yet')}">${esc(label)}${badge(id)}</button>`;
   }
 
-  // a browser only: the run's menu starts with the dashboard beside this page, and "All runs" sits in the
-  // .where line as the dashboard draws it (`/` over http(s); the state root's index.html under file://, not
+  // a browser only: the run's menu starts with the dashboard beside this page, and "← All runs" is a page
+  // button before the theme toggle, as the dashboard draws it (`/` over http(s); the state root's index.html under file://, not
   // while state_dir is empty)
   const dashTab = () => (window.agterm ? '' : '<a class="file" href="dashboard.html">Dashboard</a>');
   function allRuns() {
@@ -350,7 +348,7 @@
     const p = window.location && window.location.protocol;
     const root = String((state && state.state_dir) || '').replace(/\/+$/, '').replace(/\/[^/]*$/, '');
     const runs = p === 'http:' || p === 'https:' ? '/' : root ? '../index.html' : '';
-    return runs ? `<span><a class="open" href="${runs}">All runs</a></span>` : '';
+    return runs ? `<a class="pagebtn" href="${runs}">← All runs</a>` : '';
   }
 
   function renderHead() {
@@ -364,9 +362,10 @@
       (s.autonomy ? `<span>autonomy <code>${esc(s.autonomy)}</code></span>` : '');
     // the theme toggle: a browser only, and only when theme.js loaded (a run started before it has none)
     const theme = !window.agterm && window.mtTheme ? window.mtTheme.button() : '';
+    const runs = allRuns(), ctl = runs || theme ? `<span class="ctl">${runs}${theme}</span>` : '';
     head.innerHTML = `<h1>${esc(s.title)}</h1>
       <div class="where"><span><code>${esc(s.repo)}</code></span><span>branch <code>${esc(s.branch || '—')}</code></span>
-        ${s.worktree ? '<span class="tree">worktree</span>' : '<span>in place</span>'}${profileSpans}${allRuns()}${theme}</div>
+        ${s.worktree ? '<span class="tree">worktree</span>' : '<span>in place</span>'}${profileSpans}${ctl}</div>
       <nav class="tabs">${dashTab()}${TABS.map(tabButton).join('')}</nav>`;
   }
 
