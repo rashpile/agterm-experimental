@@ -165,6 +165,48 @@ def test_artifact_renders_markdown(mt, git_repo, run_state, renders):
     assert sorted(p.name for p in (run / "artifacts").iterdir()) == ["design.html", "design.js"]
 
 
+@pytest.mark.parametrize("missing", [("theme.css",), ("theme.js",), ("theme.css", "theme.js")])
+def test_render_writes_missing_theme_files(mt, git_repo, run_state, missing):
+    """A run started before mt init wrote the theme files gets them on its next doc-page render."""
+    run = init_run(mt, git_repo)
+    for name in missing:
+        (run / name).unlink()
+    design = run / "design.md"
+    design.write_text("# D\n")
+    r = mt("artifact", "design", str(design), cwd=git_repo)
+    assert r.code == 0 and r.err == ""
+    for name in MT.RUN_PAGE_FILES:
+        assert (run / name).read_bytes() == (MT.ASSETS / name).read_bytes()
+    assert '<link rel="stylesheet" href="../theme.css">' in Path(artifact(run_state(run), "design")["html"]).read_text()
+
+
+def test_render_keeps_present_theme_files(mt, git_repo, run_state):
+    run = init_run(mt, git_repo)
+    (run / "theme.css").write_text("/* the run's own copy */\n")
+    design = run / "design.md"
+    design.write_text("# D\n")
+    assert mt("artifact", "design", str(design), cwd=git_repo).code == 0
+    assert (run / "theme.css").read_text() == "/* the run's own copy */\n"
+
+
+def test_theme_file_write_failure_warns_and_renders(mt, git_repo, run_state, monkeypatch):
+    run = init_run(mt, git_repo)
+    (run / "theme.css").unlink()
+
+    def fail(*a, **kw):
+        raise OSError("read-only")
+
+    monkeypatch.setattr(MT, "write_page_files", fail)
+    design = run / "design.md"
+    design.write_text("# D\n")
+    r = mt("artifact", "design", str(design), cwd=git_repo)
+    assert r.code == 0
+    assert "mt: warning: artifact design: cannot write the theme files into the run dir: read-only" in r.err
+    art = artifact(run_state(run), "design")
+    assert art["html"] == str(run / "artifacts" / "design.html") and Path(art["html"]).is_file()
+    assert art["mtime"] == design.stat().st_mtime
+
+
 def test_render_once_per_mtime(mt, git_repo, run_state, renders):
     run = init_run(mt, git_repo)
     design = run / "design.md"

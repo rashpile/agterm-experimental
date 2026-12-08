@@ -255,6 +255,12 @@ def test_page_declares_none_of_the_palette(page):
     assert not re.search(r"--(bg|fg|dim|faint|wash|run|ok|warn|bad|you|mono)\s*:", text), "the mapping too"
     assert not [c for c in GRUVBOX if c in text.lower()], "the old fallbacks are gone"
     assert "var(--agterm-" not in text, "agterm's colours are read in theme.css only"
+    assert not re.search(r"\.theme\b", text), "the toggle's look lives in theme.css beside mtTheme.button()"
+
+
+def test_theme_css_styles_the_toggle():
+    assert css_block(".theme")["cursor"] == "pointer"
+    assert ".theme:hover" in THEME_CSS.read_text() and ".theme:focus-visible" in THEME_CSS.read_text()
 
 
 @pytest.mark.parametrize("page", sorted(PAGES))

@@ -176,9 +176,11 @@ window, first closing the block the last init from the same REX_BLOCK opened (it
 <root>/rex-watch-<REX_BLOCK>; never REX_BLOCK itself). It asks `rex whoami --json` for
 window_id (left out when that fails), then runs `rex api call -s <REX_BLOCK>
 session.new_layer <json>` with bounds REX_WATCH_BOUNDS, focus false and a shell block
-labelled make-task running that command. A failing call or no block id in its output is a
-`rex:` warning, then init falls back to `rex split -b <REX_BLOCK> --focus=false --json
---label make-task -- <command>`. The new id (the first of `block_ids`, else `block_id`,
+labelled make-task running that command. A call that fails (exits non-zero or cannot run)
+is a `rex:` warning, then init falls back to `rex split -b <REX_BLOCK> --focus=false --json
+--label make-task -- <command>`. A call that times out, or answers with no block id, is a
+`rex:` warning and nothing more: the layer may be open, and a split would add a second
+mt watch that no later init closes. The new id (the first of `block_ids`, else `block_id`,
 else a block:<hex> in the text) goes to that file and to state `rex_watch_block`.
 Failures are init warnings.
 
@@ -1974,6 +1976,8 @@ def render_artifact(run: Path, state: dict[str, Any], art: dict[str, Any]) -> st
     not markdown renders as a code block (text_as_markdown). A failure leaves html and mtime as they were, so
     the previous page stays and the next call retries. An id in PAGE_IDS is a finished HTML page: its source
     becomes `html` as it is and `cwd` its directory (its relative files resolve there), nothing is written.
+    Before a render it writes the run dir's theme files (RUN_PAGE_FILES) when one is missing, as in a run
+    started before mt init wrote them; a failure there is a warning and the page is still written.
     """
     aid, src = art["id"], Path(art["source"])
     try:
@@ -1993,6 +1997,12 @@ def render_artifact(run: Path, state: dict[str, Any], art: dict[str, Any]) -> st
     ):
         return None
     out = run / "artifacts" / f"{aid}.html"
+    warning = None
+    if not all((run / name).is_file() for name in RUN_PAGE_FILES):
+        try:  # a run started before mt init wrote them: the page links ../theme.css for all its colours
+            write_page_files(run, RUN_PAGE_FILES)
+        except OSError as e:
+            warning = f"artifact {aid}: cannot write the theme files into the run dir: {e}"
     try:
         text = read_source(src)
         doc = document_payload(art, text)
@@ -2005,7 +2015,7 @@ def render_artifact(run: Path, state: dict[str, Any], art: dict[str, Any]) -> st
     except OSError as e:
         return f"artifact {aid}: cannot render {src}: {e}"
     art.update(html=str(out), mtime=mtime, updated=now())
-    return None
+    return warning
 
 
 def render_changed(run: Path, state: dict[str, Any]) -> None:
@@ -5744,9 +5754,11 @@ def rex_window_id() -> str | None:
     return window if isinstance(window, str) and window else None
 
 
-def open_rex_float(anchor: str, command: list[str], state: dict[str, Any]) -> str | None:
-    """Open COMMAND in a new floating Rex layer (REX_WATCH_BOUNDS, unfocused) in this shell's window; the new
-    block's id, or None after a `rex:` warning naming why."""
+def open_rex_float(anchor: str, command: list[str], state: dict[str, Any]) -> tuple[str | None, bool]:
+    """Open COMMAND in a new floating Rex layer (REX_WATCH_BOUNDS, unfocused) in this shell's window:
+    (the new block's id, False), or (None, split) after a `rex:` warning naming why. `split` is True only when
+    the call failed (it ran and exited non-zero, or could not run), so no layer exists; after a timeout, or an
+    answer with no block id, the layer may be open, and a split would add a second, never-closed mt watch."""
     args: dict[str, Any] = {
         "bounds": REX_WATCH_BOUNDS,
         "focus": False,
@@ -5756,20 +5768,27 @@ def open_rex_float(anchor: str, command: list[str], state: dict[str, Any]) -> st
     if window is not None:
         args["window_id"] = window
     r = rex("api", "call", "-s", anchor, "session.new_layer", json.dumps(args))
+    if r.timed_out:
+        state["warnings"].append(
+            f"rex: floating layer timed out after {REX_TIMEOUT:g} s; it may still open, no split and no record of it"
+        )
+        return None, False
     if not r.ok:
         state["warnings"].append(f"rex: floating layer failed: {r.why()}; opening mt watch in a split")
-        return None
+        return None, True
     block = rex_new_block(r.out, anchor)
     if block is None:
         state["warnings"].append(
-            f"rex: no new block id in the session.new_layer output {r.out.strip()[:200]!r}; opening mt watch in a split"
+            f"rex: no new block id in the session.new_layer output {r.out.strip()[:200]!r}; "
+            "the layer may be open, no split and no record of it"
         )
-    return block
+    return block, False
 
 
 def open_rex_watch(run: Path, state: dict[str, Any]) -> None:
     """In Rex (outside agterm): open `mt --run <run> watch` in a floating layer along the top of this block's window,
-    or, when that fails, in a block split off beside this one.
+    or, when that call fails, in a block split off beside this one (not after a timeout or an answer without a
+    block id: the layer may be open then, and is left unrecorded).
 
     The watch block an earlier init opened from this same block is closed first (an error there is ignored; this
     block itself is never closed). The new block's id goes to state["rex_watch_block"] and the rex-watch file.
@@ -5785,8 +5804,10 @@ def open_rex_watch(run: Path, state: dict[str, Any]) -> None:
     if REX_BLOCK_ID.fullmatch(old) and old != anchor:
         rex("block", "close", old)
     command = [sys.executable, str(Path(__file__).resolve()), "--run", str(run), "watch"]
-    block = open_rex_float(anchor, command, state)
+    block, split = open_rex_float(anchor, command, state)
     if block is None:
+        if not split:
+            return
         r = rex("split", "-b", anchor, "--focus=false", "--json", "--label", "make-task", "--", *command)
         if not r.ok:
             state["warnings"].append(f"rex: split failed: {r.why()}; no mt watch block")

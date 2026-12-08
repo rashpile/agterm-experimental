@@ -1,5 +1,5 @@
 /*
-  make-task pages: the shared palette. `mt init` writes this file into each run dir and into the state root;
+  make-task pages: the shared palette and the theme toggle's look. `mt init` writes this file into each run dir and into the state root;
   the dashboard, viewer and index pages link it as theme.css, a doc page as ../theme.css. No page declares
   colours itself.
   --mt-* is the neutral palette: light by default, dark when the system prefers dark and no light choice is
@@ -62,3 +62,10 @@ body {
   background: var(--bg);
   color: var(--fg);
 }
+/* the auto/light/dark toggle theme.js draws (mtTheme.button(), a browser only), in the file buttons' look */
+.theme {
+  font: inherit; font-size: 11.5px; color: var(--dim); background: var(--wash); cursor: pointer;
+  border: 1px solid var(--faint); border-radius: 6px; padding: 0 8px; margin-left: auto;
+}
+.theme:hover { border-color: var(--run); color: var(--fg); }
+.theme:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }

@@ -364,7 +364,8 @@ def test_watch_duration_matches_the_dashboard(seconds):
 # that create one so far, a failed call included (`split` and `api call … session.new_layer`).
 # - `whoami` prints a trimmed `rex whoami --json` with window_id WINDOW; $FAKE_REX_WHOAMI_FAIL makes it exit 1.
 # - `api call -s <block> session.new_layer <json>` answers in the shape `rex api describe session.new_layer` gives
-#   (layer_id, block_ids, revision); $FAKE_REX_LAYER_OUT replaces that answer, $FAKE_REX_LAYER_FAIL makes it exit 1.
+#   (layer_id, block_ids, revision); $FAKE_REX_LAYER_OUT replaces that answer, $FAKE_REX_LAYER_FAIL makes it exit 1,
+#   $FAKE_REX_LAYER_SLEEP sleeps that many seconds first.
 # - `split` answers in the shape the real `rex split --focus=false --json -- true` printed (anchor_id first, then
 #   block_ids, split_ids, revision); $FAKE_REX_SPLIT_OUT replaces that answer, $FAKE_REX_SPLIT_FAIL makes it exit 1.
 # - `block close` exits $FAKE_REX_EXIT (default 0); anything else exits 0.
@@ -392,6 +393,9 @@ if argv[:1] == ["whoami"]:
                       "window_id": "window:01a255bd-6181-7b27-b811-a318eb867748", "block_id": os.environ["REX_BLOCK"]}))
     sys.exit(0)
 if argv[:2] == ["api", "call"] and "session.new_layer" in argv:
+    if os.environ.get("FAKE_REX_LAYER_SLEEP"):
+        import time
+        time.sleep(float(os.environ["FAKE_REX_LAYER_SLEEP"]))
     if os.environ.get("FAKE_REX_LAYER_FAIL"):
         print("rex: unknown method session.new_layer", file=sys.stderr)
         sys.exit(1)
@@ -530,15 +534,32 @@ def test_a_failing_new_layer_falls_back_to_a_split(mt, git_repo, isolate, fake_r
         "",
     ],
 )
-def test_new_layer_without_a_block_id_falls_back_to_a_split(mt, git_repo, isolate, fake_rex, monkeypatch, layer_out):
+def test_new_layer_without_a_block_id_warns_and_does_not_split(
+    mt, git_repo, isolate, fake_rex, monkeypatch, run_state, layer_out
+):
+    """The call succeeded, so a layer may be open: a split would be a second mt watch no later init closes."""
     monkeypatch.setenv("FAKE_REX_LAYER_OUT", layer_out)
     out = init(mt, git_repo)
-    assert [c[0] for c in fake_rex.calls()] == ["whoami", "api", "split"]
+    assert [c[0] for c in fake_rex.calls()] == ["whoami", "api"]
     warnings = rex_warnings(out)
     assert len(warnings) == 1
     assert warnings[0].startswith("rex: no new block id in the session.new_layer output ")
-    assert warnings[0].endswith("; opening mt watch in a split")
-    assert watch_file(isolate).read_text() == new_block(2) + "\n"
+    assert warnings[0].endswith("; the layer may be open, no split and no record of it")
+    assert not run_state(Path(out["state_dir"])).get("rex_watch_block")
+    assert not watch_file(isolate).exists()
+
+
+def test_a_new_layer_timeout_warns_and_does_not_split(mt, git_repo, isolate, fake_rex, monkeypatch, run_state):
+    """rex is killed after REX_TIMEOUT but the server may still open the layer: no split beside it."""
+    monkeypatch.setenv("FAKE_REX_LAYER_SLEEP", "5")
+    monkeypatch.setattr(MT, "REX_TIMEOUT", 0.5)
+    out = init(mt, git_repo)
+    assert [c[0] for c in fake_rex.calls()] == ["whoami", "api"]
+    assert rex_warnings(out) == [
+        "rex: floating layer timed out after 0.5 s; it may still open, no split and no record of it"
+    ]
+    assert not run_state(Path(out["state_dir"])).get("rex_watch_block")
+    assert not watch_file(isolate).exists()
 
 
 def test_a_second_init_in_the_same_block_closes_the_earlier_watch_block(mt, git_repo, isolate, fake_rex, run_state):
