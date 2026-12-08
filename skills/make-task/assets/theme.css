@@ -1,0 +1,64 @@
+/*
+  make-task pages: the shared palette. `mt init` writes this file into each run dir and into the state root;
+  the dashboard, viewer and index pages link it as theme.css, a doc page as ../theme.css. No page declares
+  colours itself.
+  --mt-* is the neutral palette: light by default, dark when the system prefers dark and no light choice is
+  stored, or when dark is chosen (theme.js sets data-theme on <html> from the stored auto/light/dark choice).
+  In agterm the --agterm-* variables it injects win over --mt-*, so agterm looks as before; they are only
+  read here, never declared.
+*/
+:root {
+  --mt-bg: #ffffff;
+  --mt-fg: #1f2328;
+  --mt-run: #0969da;
+  --mt-ok: #1a7f37;
+  --mt-warn: #9a6700;
+  --mt-bad: #cf222e;
+  --mt-you: #8250df;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --mt-bg: #16181d;
+    --mt-fg: #e6e8eb;
+    --mt-run: #58a6ff;
+    --mt-ok: #3fb950;
+    --mt-warn: #d29922;
+    --mt-bad: #f85149;
+    --mt-you: #bc8cff;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --mt-bg: #16181d;
+  --mt-fg: #e6e8eb;
+  --mt-run: #58a6ff;
+  --mt-ok: #3fb950;
+  --mt-warn: #d29922;
+  --mt-bad: #f85149;
+  --mt-you: #bc8cff;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --mt-bg: #ffffff;
+  --mt-fg: #1f2328;
+  --mt-run: #0969da;
+  --mt-ok: #1a7f37;
+  --mt-warn: #9a6700;
+  --mt-bad: #cf222e;
+  --mt-you: #8250df;
+}
+body {
+  --bg: var(--agterm-background, var(--mt-bg));
+  --fg: var(--agterm-foreground, var(--mt-fg));
+  --dim: color-mix(in srgb, var(--fg) 58%, transparent);
+  --faint: color-mix(in srgb, var(--fg) 14%, transparent);
+  --wash: color-mix(in srgb, var(--fg) 5%, transparent);
+  --run: var(--agterm-color-4, var(--mt-run));
+  --ok: var(--agterm-color-2, var(--mt-ok));
+  --warn: var(--agterm-color-3, var(--mt-warn));
+  --bad: var(--agterm-color-1, var(--mt-bad));
+  --you: var(--agterm-color-5, var(--mt-you));
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  background: var(--bg);
+  color: var(--fg);
+}

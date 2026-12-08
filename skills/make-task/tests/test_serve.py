@@ -154,6 +154,25 @@ def test_head_has_headers_and_no_body(served):
     assert r.headers["content-type"] == "text/html; charset=utf-8"
 
 
+def test_serves_the_theme_and_the_icon_with_their_types(served):
+    srv, root = served
+    assert MT.SERVE_TYPES[".css"] == "text/css; charset=utf-8" and MT.SERVE_TYPES[".png"] == "image/png"
+    png = b"\x89PNG\r\n\x1a\n" + bytes(range(256))
+    (root / "theme.css").write_text("body { color: red; }\n")
+    (root / "icon.png").write_bytes(png)
+    (root / RUN / "theme.css").write_text("/* run */\n")
+    for path, body, ctype in (
+        ("/theme.css", b"body { color: red; }\n", "text/css; charset=utf-8"),
+        (f"/{RUN}/theme.css", b"/* run */\n", "text/css; charset=utf-8"),
+        ("/icon.png", png, "image/png"),
+    ):
+        r = request(srv.port, path, headers=own(srv.port))
+        assert r.status == 200 and r.body == body, path
+        assert r.headers["content-type"] == ctype, path
+        assert r.headers["x-content-type-options"] == "nosniff", path
+    assert request(srv.port, "/icon.png").status == 200, "a home screen fetches the icon without a Referer"
+
+
 def test_marker_names_the_bound_addresses(served):
     srv, _ = served
     r = request(srv.port, "/.mt-serve")

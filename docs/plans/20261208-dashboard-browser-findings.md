@@ -100,14 +100,14 @@
 - Create: `skills/make-task/tests/test_theme.py`
 - Modify: `skills/make-task/tests/test_serve.py`
 
-- [ ] write `assets/theme.css` with the `--mt-*` palette (light, dark by media query, dark by attribute, light by attribute) and the `body` mapping described in Solution Overview; no declared `--agterm-*`
-- [ ] write `assets/theme.js`: stored choice read/applied before paint, `storage` event, `window.mtTheme` with `get`/`set`/`cycle`/`button`, every storage access in try/catch, no `fetch(`
-- [ ] draw and commit `assets/icon.png` (180×180 PNG) with a throwaway script outside the repo
-- [ ] `mt init`: write `theme.css`, `theme.js` into the run dir and `theme.css`, `theme.js`, `icon.png` into the state root, failures as init warnings; add `.css` (`text/css; charset=utf-8`) and `.png` (`image/png`) to `SERVE_TYPES`
-- [ ] write tests (`test_theme.py`, skipped without `node` like `test_agterm.py`): theme.js in node with a stub `document.documentElement` (setAttribute/removeAttribute), `document.querySelectorAll`, a theme-color meta, `localStorage` and `window.addEventListener` (default auto, stored light/dark applied, cycle order auto→light→dark→auto and persisted, throwing storage keeps auto and does not throw, `storage` event re-applies and relabels `[data-theme-cycle]`, theme-color follows, `button()` names the current choice); theme.css has the four blocks and no `--agterm-` declaration
-- [ ] write tests: `assets/icon.png` is a valid PNG (signature, IHDR 180×180)
-- [ ] write tests: `mt init` writes the theme files into the run dir and the root, `icon.png` into the root; a failed write only warns; `mt serve` serves `.css` and `.png` with exactly the `SERVE_TYPES` values
-- [ ] run tests - must pass before task 2
+- [x] write `assets/theme.css` with the `--mt-*` palette (light, dark by media query, dark by attribute, light by attribute) and the `body` mapping described in Solution Overview; no declared `--agterm-*`
+- [x] write `assets/theme.js`: stored choice read/applied before paint, `storage` event, `window.mtTheme` with `get`/`set`/`cycle`/`button`, every storage access in try/catch, no `fetch(`
+- [x] draw and commit `assets/icon.png` (180×180 PNG) with a throwaway script outside the repo
+- [x] `mt init`: write `theme.css`, `theme.js` into the run dir and `theme.css`, `theme.js`, `icon.png` into the state root, failures as init warnings; add `.css` (`text/css; charset=utf-8`) and `.png` (`image/png`) to `SERVE_TYPES`
+- [x] write tests (`test_theme.py`, skipped without `node` like `test_agterm.py`): theme.js in node with a stub `document.documentElement` (setAttribute/removeAttribute), `document.querySelectorAll`, a theme-color meta, `localStorage` and `window.addEventListener` (default auto, stored light/dark applied, cycle order auto→light→dark→auto and persisted, throwing storage keeps auto and does not throw, `storage` event re-applies and relabels `[data-theme-cycle]`, theme-color follows, `button()` names the current choice); theme.css has the four blocks and no `--agterm-` declaration
+- [x] write tests: `assets/icon.png` is a valid PNG (signature, IHDR 180×180)
+- [x] write tests: `mt init` writes the theme files into the run dir and the root, `icon.png` into the root; a failed write only warns; `mt serve` serves `.css` and `.png` with exactly the `SERVE_TYPES` values
+- [x] run tests - must pass before task 2
 
 ### Task 2: The four pages use the shared theme and carry web-app metadata
 

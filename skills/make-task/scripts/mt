@@ -396,6 +396,10 @@ PAGE_IDS = ("wrapup",)
 # the viewer's tabs, in order: every artifact but changes, which stays revdiff
 VIEWER_TABS = ("design", "plan", "progress", "review", "stats")
 VIEWER_BODY = re.compile(r'<body data-tab="[^"]*">')
+# assets init writes beside the pages: the shared theme into each run dir, the theme and the home-screen icon
+# into the state root
+RUN_PAGE_FILES = ("theme.css", "theme.js")
+ROOT_PAGE_FILES = ("theme.css", "theme.js", "icon.png")
 ARTIFACT_LABELS = {
     "design": "Design",
     "plan": "Plan",
@@ -465,11 +469,11 @@ def resolve_run(flag: str | None) -> Path:
 # ---------------------------------------------------------------- state io
 
 
-def atomic_write(path: Path, text: str) -> None:
+def atomic_write(path: Path, text: str | bytes) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
+        with os.fdopen(fd, "wb") as f:
+            f.write(text.encode("utf-8") if isinstance(text, str) else text)
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -991,6 +995,13 @@ def write_viewer_pages(run: Path) -> None:
         atomic_write(run / f"viewer-{tab}.html", VIEWER_BODY.sub(f'<body data-tab="{tab}">', template, count=1))
 
 
+def write_page_files(dest: Path, names: tuple[str, ...]) -> None:
+    """Write each named assets/ file into dest, atomically (the state root is shared by runs and served while
+    they write it). Raises OSError."""
+    for name in names:
+        atomic_write(dest / name, (ASSETS / name).read_bytes())
+
+
 # ---------------------------------------------------------------- commands
 
 
@@ -1103,6 +1114,16 @@ def cmd_init(args: argparse.Namespace) -> int:
         atomic_write(root / "index.html", (ASSETS / "index.html").read_text(encoding="utf-8"))
     except OSError as e:
         state["warnings"].append(f"cannot copy index.html: {e}")
+        pages_failed = True
+    try:
+        write_page_files(run, RUN_PAGE_FILES)
+    except OSError as e:
+        state["warnings"].append(f"cannot write the theme files into the run dir: {e}")
+        pages_failed = True
+    try:
+        write_page_files(root, ROOT_PAGE_FILES)
+    except OSError as e:
+        state["warnings"].append(f"cannot write the theme files and icon into the state root: {e}")
         pages_failed = True
     if pages_failed:
         save(run, state)
@@ -4984,6 +5005,8 @@ SERVE_TYPES = {
     ".json": "application/json",
     ".html": "text/html; charset=utf-8",
     ".htm": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".png": "image/png",
 }
 # Content-Type values a browser runs from a script tag; nosniff keeps every other type from running
 SERVE_SCRIPT_TYPES = frozenset(
