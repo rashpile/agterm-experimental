@@ -23,6 +23,9 @@
   <root>/index.html with {html, cwd: <root>, javascript: true, sizePercent: 85, follow: true}, a refusal
   shown as its tooltip like the file buttons. <root> is state_dir without its last component; under
   file:// and in agterm the entry is not drawn while state_dir is empty.
+  The index opens a run's dashboard as <run>/dashboard.html#all-runs, in the index's own overlay. In agterm
+  such a page acts on no session: it draws no Close, Expand, Agent or "All runs", their clicks do nothing
+  and it never polls `tree`; its file buttons stay. In a browser the hash changes nothing.
 -->
 <style>
   .page {
@@ -338,6 +341,9 @@
   // without agterm (a browser) artifacts open as links: the viewer page beside this one, Wrapup's own page
   // through mt serve's wrapup/ route over http(s), or its file:// URL
   const inAgterm = () => !!window.agterm;
+  // a dashboard the index opened in its own overlay (the index's row links carry #all-runs): it does not
+  // sit over this run's pane, so in agterm it acts on no session: no Close, Expand, Agent or "All runs"
+  const fromIndex = () => inAgterm() && !!window.location && window.location.hash === '#all-runs';
   const overHttp = () => { const p = window.location && window.location.protocol; return p === 'http:' || p === 'https:'; };
   const pathUrl = p => String(p).split('/').map(encodeURIComponent).join('/');
   function fileHref(id, a) {
@@ -411,11 +417,11 @@
     const profileSpans = (s.profile_name ? `<span>profile <code>${esc(s.profile_name)}</code></span>` : '') +
       (s.autonomy ? `<span>autonomy <code>${esc(s.autonomy)}</code></span>` : '');
     // a browser can carry out none of Close, Expand, Agent or Changes (revdiff runs in a terminal)
-    const agt = inAgterm();
-    const actions = agt ? `<span class="actions"><button type="button" class="close" data-close="1" title="Close the dashboard" aria-label="Close">X</button>${s.dashboard_pane ? expandButton() + agentButton() : ''}</span>` : '';
+    const agt = inAgterm(), detached = fromIndex();
+    const actions = agt && !detached ? `<span class="actions"><button type="button" class="close" data-close="1" title="Close the dashboard" aria-label="Close">X</button>${s.dashboard_pane ? expandButton() + agentButton() : ''}</span>` : '';
     // "All runs": `/` over http(s) (mt serve's index); beside the run dirs under file:// and in agterm
     const allRuns = !agt && overHttp() ? '<span><a class="open" href="/">All runs</a></span>'
-      : !runsRoot() ? ''
+      : detached || !runsRoot() ? ''
       : agt ? `<span><a class="open" data-runs="1"${tipAttr('runs')}>All runs</a></span>`
       : '<span><a class="open" href="../index.html">All runs</a></span>';
     const files = agt ? FILES : FILES.filter(([id]) => id !== 'changes');
@@ -451,7 +457,7 @@
   // which drops the page on it too; when agterm refuses that, the page still runs and closes its
   // overlay. A split mt did not create is the user's and stays, shown again first when Expand hid it.
   function closeDashboard() {
-    if (!window.agterm) return;
+    if (!window.agterm || fromIndex()) return;
     const closeOverlay = () => agterm.request('session.overlay.close', {}).catch(() => {});
     if (state && state.created_split) { sessionRequest('session.split.close').catch(closeOverlay); return; }
     if (expanded) { sessionRequest('session.split', { mode: 'on' }).then(closeOverlay, closeOverlay); return; }
@@ -472,7 +478,7 @@
       `<svg viewBox="0 0 12 12" aria-hidden="true"><path d="${EXPAND_ICON[label]}"/></svg></button>`;
   }
   function toggleExpand() {
-    if (!window.agterm || !state || !state.dashboard_pane) return;
+    if (!window.agterm || fromIndex() || !state || !state.dashboard_pane) return;
     const was = expanded, undo = () => { expanded = was; render(); };
     expanded = !was;
     render();
@@ -514,7 +520,7 @@
   }
   // the session's agent status and split visibility, for the Agent and Expand buttons
   function pollSession() {
-    if (!window.agterm || !state || !state.dashboard_pane || !state.agterm_session) return;
+    if (!window.agterm || fromIndex() || !state || !state.dashboard_pane || !state.agterm_session) return;
     const sid = state.agterm_session;
     agterm.request('tree').then(r => {
       const node = findSession(r, sid);
@@ -526,7 +532,7 @@
 
   // hand the keyboard to the agent's pane, showing the split again when Expand hid it
   function focusAgent() {
-    if (!window.agterm || !state || !state.dashboard_pane) return;
+    if (!window.agterm || fromIndex() || !state || !state.dashboard_pane) return;
     const focus = () => sessionRequest('session.focus', { pane: agentPane() }).catch(() => {});
     if (!expanded) { focus(); return; }
     expanded = false;
@@ -540,7 +546,7 @@
     if (e.target.closest('[data-expand]')) { toggleExpand(); return; }
     const runs = e.target.closest('[data-runs]');
     if (runs) {
-      if (!window.agterm || !runsRoot()) return;
+      if (!window.agterm || fromIndex() || !runsRoot()) return;
       delete refused.runs;
       agterm.request('session.overlay.open', { args: runsArgs() }).catch(err => {
         refused.runs = runs.title = String((err && err.message) || err);

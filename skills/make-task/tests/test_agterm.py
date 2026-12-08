@@ -665,11 +665,12 @@ globalThis.window = globalThis;
 // with a reject message every request fails as agterm refuses one (e.g. `overlay already open`).
 // `tree` (the session poll for the Agent and Expand buttons, sent with every state) is counted apart and
 // answered with `tree`. The clicks run once that reply is handled.
-// opts.agterm false: a browser, no window.agterm; opts.protocol: the page's location.protocol (file: by default)
+// opts.agterm false: a browser, no window.agterm; opts.protocol: the page's location.protocol (file: by default);
+// opts.hash: its location.hash ('' by default; '#all-runs' when the index opened it)
 if (opts.agterm !== false) globalThis.agterm = { request(cmd, opts) {
   if (cmd === 'tree') trees++; else requests.push([cmd, opts]);
   return reject ? Promise.reject(new Error(reject)) : Promise.resolve(cmd === 'tree' ? tree : {}); } };
-globalThis.location = { protocol: opts.protocol || 'file:' };
+globalThis.location = { protocol: opts.protocol || 'file:', hash: opts.hash || '' };
 globalThis.document = {
   title: '', head: { appendChild(el) { appended.push(el.src); } },
   getElementById: id => (id === 'app' ? app : null), createElement: () => ({ remove() {} }), querySelectorAll: () => [],
@@ -698,6 +699,7 @@ def run_page(
     tree: Any = None,
     agterm: bool = True,
     protocol: str = "file:",
+    hash: str = "",
 ) -> dict[str, Any]:
     node = shutil.which("node")
     if node is None:
@@ -709,7 +711,7 @@ def run_page(
     r = subprocess.run(
         [
             node, str(harness), str(script), str(inp), json.dumps(clicks or []), reject, json.dumps(tree or {}),
-            json.dumps({"agterm": agterm, "protocol": protocol}),
+            json.dumps({"agterm": agterm, "protocol": protocol, "hash": hash}),
         ],  # fmt: skip
         capture_output=True,
         text=True,
@@ -1359,6 +1361,34 @@ def test_agterm_all_runs_refused_open_shows_agterm_error(tmp_path):
     assert out["titles"] == ["overlay already open"]
     where = where_line(out["html"])
     assert '<a class="open" data-runs="1" title="overlay already open">All runs</a>' in where, "kept through re-render"
+
+
+def test_agterm_dashboard_opened_from_the_index_acts_on_no_session(tmp_path):
+    # the index's overlay loaded <run>/dashboard.html#all-runs: X would close the live run's split
+    s = with_pages(base_state(dashboard_pane="right", created_split=True), "design", "plan")
+    clicks = [["[data-close]", {}], ["[data-expand]", {}], ["[data-agent]", {}], ["[data-runs]", {"runs": "1"}]]
+    out = run_page(tmp_path, js(s), clicks, tree=split_tree(False), hash="#all-runs")
+    html = out["html"]
+    assert out["requests"] == [] and out["trees"] == 0, "no request and no `tree` poll"
+    for gone in ("data-close", "data-expand", "data-agent", "data-runs", 'class="actions"', "All runs"):
+        assert gone not in html, gone
+    for tab in ("design", "plan", "changes"):
+        assert f'data-open="{tab}"' in html, tab
+    # its file buttons still open the viewer (agterm refuses them while the index's overlay is open)
+    out = run_page(tmp_path, js(s), [["[data-open]", {"open": "plan"}]], hash="#all-runs")
+    assert out["requests"] == [viewer_open("plan")]
+    # any other hash: the full dashboard
+    html = run_page(tmp_path, js(s), hash="#other")["html"]
+    assert 'data-close="1"' in html and 'data-runs="1"' in html
+
+
+def test_browser_dashboard_opened_from_the_index_draws_as_without_the_hash(tmp_path):
+    s = base_state(dashboard_pane="right")
+    for protocol in ("http:", "file:"):
+        plain = browser(tmp_path, s, protocol)
+        hashed = browser(tmp_path, s, protocol, hash="#all-runs")
+        assert hashed["html"] == plain["html"], protocol
+        assert "All runs" in hashed["html"], protocol
 
 
 WRAPUP_PAGE = '/tasks/p "q"/<x>&y #1/index page.html'

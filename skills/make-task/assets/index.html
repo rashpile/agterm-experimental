@@ -7,7 +7,9 @@
 <!--
   Every make-task run on this machine. mt init copies this file into the state root; mt's save() keeps
   index.json and index.js (`window.mtIndex(<json>);`, run id -> summary) beside it, and the page re-injects
-  index.js every 1.5 s, as dashboard.html does with state.js. Each row links to <run>/dashboard.html.
+  index.js every 1.5 s, as dashboard.html does with state.js. Each row links to <run>/dashboard.html#all-runs:
+  opened from here in agterm (this page's overlay), that dashboard acts on no session (no Close, Expand,
+  Agent or "All runs"); in a browser the hash changes nothing.
   Colors come only from the --agterm-* variables agterm injects (never declared here), with fallbacks.
 -->
 <style>
@@ -107,7 +109,7 @@
   function row(r) {
     const phase = r.phase ? esc(PHASES[r.phase] || r.phase) : '—';
     const tasks = num(r.tasks_total) ? `<span class="tasks">${num(r.tasks_done)}/${num(r.tasks_total)}</span>` : '';
-    const href = `${encodeURIComponent(String(r.id ?? ''))}/dashboard.html`;
+    const href = `${encodeURIComponent(String(r.id ?? ''))}/dashboard.html#all-runs`;
     return `<a class="row" href="${esc(href)}" title="${esc(r.repo)} · ${esc(r.branch || '—')}">` +
       `<span class="project">${esc(base(r.repo))}</span><span class="title">${esc(r.title || r.id)}</span>` +
       `<span class="phase">${phase}${tasks}</span><span class="status">${status(r)}</span>` +

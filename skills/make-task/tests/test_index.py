@@ -257,7 +257,8 @@ def test_page_lists_runs_newest_first_with_links(tmp_path):
     }
     out = run_index_page(tmp_path, MT.index_js(index))
     html = out["html"]
-    assert rows(html) == ["new/dashboard.html", "mid/dashboard.html", "old/dashboard.html"]
+    # #all-runs: a dashboard opened from here in agterm acts on no session
+    assert rows(html) == ["new/dashboard.html#all-runs", "mid/dashboard.html#all-runs", "old/dashboard.html#all-runs"]
     assert out["appended"] and out["appended"][0].startswith("index.js?")
     assert 'Execute<span class="tasks">2/5</span>' in html
     assert '<span class="tag ok">clean</span>' in html and "Finalize" in html
@@ -277,7 +278,7 @@ def test_page_escapes_every_string(tmp_path):
     for raw in ("<img", "<i>repo", '"><u>', "<h1>pwn", "<s>p", '"><b>'):
         assert raw not in html, raw
     assert "&lt;img src=x onerror=alert(1)&gt;" in html
-    assert rows(html) == ["x%22%3E%3Cb%3E/dashboard.html"]
+    assert rows(html) == ["x%22%3E%3Cb%3E/dashboard.html#all-runs"]
 
 
 def test_page_shows_error_and_empty_index(tmp_path):
@@ -291,5 +292,5 @@ def test_page_of_a_real_index(mt, git_repo, isolate, tmp_path):
     run = init_run(mt, git_repo, "Real run")
     assert mt("phase", "brainstorm").code == 0
     html = run_index_page(tmp_path, (isolate.state_home / "index.js").read_text())["html"]
-    assert rows(html) == [f"{run.name}/dashboard.html"]
+    assert rows(html) == [f"{run.name}/dashboard.html#all-runs"]
     assert "Real run" in html and "Brainstorm" in html

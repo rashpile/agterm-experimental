@@ -99,12 +99,12 @@ as the tooltip). In a browser the hash changes nothing.
 - Modify: `skills/make-task/tests/test_agterm.py`
 - Modify: `skills/make-task/tests/test_index.py` (or wherever the index page's row links are tested)
 
-- [ ] `index.html`: each row links to `<id>/dashboard.html#all-runs`; update its header comment
-- [ ] `dashboard.html`: with `location.hash === '#all-runs'` in agterm draw no X, Expand, Agent and no "All runs", and make `closeDashboard`, `toggleExpand`, `focusAgent` and the runs click no-ops; `pollSession` sends no `tree`; update the header comment
-- [ ] extend the node harness's options with a `hash` (default `''`) so a test can load the page with `#all-runs`
-- [ ] test: in agterm with `#all-runs` (state with `dashboard_pane` and `created_split`), clicks on X, Expand, Agent and All runs send no request and none of them is drawn; file buttons are still drawn
-- [ ] test: in a browser with `#all-runs` the page draws as without the hash; test the index row's href carries `#all-runs` (an existing index-page test or a new one)
-- [ ] run tests - must pass before next task
+- [x] `index.html`: each row links to `<id>/dashboard.html#all-runs`; update its header comment
+- [x] `dashboard.html`: with `location.hash === '#all-runs'` in agterm draw no X, Expand, Agent and no "All runs", and make `closeDashboard`, `toggleExpand`, `focusAgent` and the runs click no-ops; `pollSession` sends no `tree`; update the header comment
+- [x] extend the node harness's options with a `hash` (default `''`) so a test can load the page with `#all-runs`
+- [x] test: in agterm with `#all-runs` (state with `dashboard_pane` and `created_split`), clicks on X, Expand, Agent and All runs send no request and none of them is drawn; file buttons are still drawn
+- [x] test: in a browser with `#all-runs` the page draws as without the hash; test the index row's href carries `#all-runs` (an existing index-page test or a new one)
+- [x] run tests - must pass before next task
 
 ### Task 3: Verify acceptance criteria
 - [ ] verify all requirements from Overview are implemented (http(s), `file://`, agterm)
