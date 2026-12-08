@@ -122,14 +122,14 @@
 - Modify: `skills/make-task/tests/test_artifacts.py`
 - Modify: `skills/make-task/tests/test_theme.py`
 
-- [ ] remove each page's own palette block (`--bg … --mono`) and the `body` colour fallbacks; link `theme.css` and load `theme.js` in `<head>` (doc.html via `../`); update each page's header comment ("Colors come …"; doc.html's "No scripts: the page is static" becomes "only the theme script")
-- [ ] add the web-app `<meta>` tags and `apple-touch-icon` link to all four pages
-- [ ] dashboard and viewer: draw `mtTheme.button()` in the header only without `window.agterm` and only when `window.mtTheme` exists; a `[data-theme-cycle]` click in the existing click delegation calls `mtTheme.cycle()`; style the button like the existing header controls
-- [ ] index: it has no header or click listener: draw the toggle beside the `<h1>` (also in the "Loading runs…"/no-index state, so it is there before `index.js` loads) and add an `app` click listener for `[data-theme-cycle]`
-- [ ] rewrite the existing static checks that this task contradicts: `test_agterm.py` (~648–653), `test_viewer.py` (~56–96) and `test_artifacts.py` (~157) — the "reads `var(--agterm-background`/`-foreground`" assertions move to `theme.css`; "no `<script src>`" becomes "no `src=` other than exactly the local `theme.js` (`../theme.js` in doc pages)"; the doc page allows only the theme script; "no declared `--agterm-*`" and "no `fetch(`" stay for every page and for theme.css/theme.js
-- [ ] write tests: every page links the theme files with the right relative path, declares none of the palette (`--mt-` definitions and the gruvbox hex values gone), and has the web-app tags; a run's `artifacts/<id>.html` links `../theme.css`
-- [ ] extend `run_page`, `run_viewer` and `run_index_page` so they can also evaluate `assets/theme.js` first (stub `document.documentElement`, `localStorage`, `window.addEventListener`); then write tests: the toggle is drawn in a browser and absent in agterm (dashboard, viewer, index); a click cycles the choice; without theme.js the pages render with no toggle and no error; agterm markup otherwise unchanged
-- [ ] run tests - must pass before task 3
+- [x] remove each page's own palette block (`--bg … --mono`) and the `body` colour fallbacks; link `theme.css` and load `theme.js` in `<head>` (doc.html via `../`); update each page's header comment ("Colors come …"; doc.html's "No scripts: the page is static" becomes "only the theme script")
+- [x] add the web-app `<meta>` tags and `apple-touch-icon` link to all four pages
+- [x] dashboard and viewer: draw `mtTheme.button()` in the header only without `window.agterm` and only when `window.mtTheme` exists; a `[data-theme-cycle]` click in the existing click delegation calls `mtTheme.cycle()`; style the button like the existing header controls
+- [x] index: it has no header or click listener: draw the toggle beside the `<h1>` (also in the "Loading runs…"/no-index state, so it is there before `index.js` loads) and add an `app` click listener for `[data-theme-cycle]`
+- [x] rewrite the existing static checks that this task contradicts: `test_agterm.py` (~648–653), `test_viewer.py` (~56–96) and `test_artifacts.py` (~157) — the "reads `var(--agterm-background`/`-foreground`" assertions move to `theme.css`; "no `<script src>`" becomes "no `src=` other than exactly the local `theme.js` (`../theme.js` in doc pages)"; the doc page allows only the theme script; "no declared `--agterm-*`" and "no `fetch(`" stay for every page and for theme.css/theme.js
+- [x] write tests: every page links the theme files with the right relative path, declares none of the palette (`--mt-` definitions and the gruvbox hex values gone), and has the web-app tags; a run's `artifacts/<id>.html` links `../theme.css`
+- [x] extend `run_page`, `run_viewer` and `run_index_page` so they can also evaluate `assets/theme.js` first (stub `document.documentElement`, `localStorage`, `window.addEventListener`); then write tests: the toggle is drawn in a browser and absent in agterm (dashboard, viewer, index); a click cycles the choice; without theme.js the pages render with no toggle and no error; agterm markup otherwise unchanged
+- [x] run tests - must pass before task 3
 
 ### Task 3: Browser navigation in the same window
 

@@ -4,6 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>make-task</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="make-task">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#16181d">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="stylesheet" href="theme.css">
+<script src="theme.js"></script>
 <!--
   make-task viewer: the run's artifacts in tabs Design · Plan · Progress · Review · Stats.
   mt init writes one copy per tab into the run directory, viewer-<tab>.html, differing only in
@@ -18,27 +27,15 @@
   positions, expanded items, the filter and the picked round live in this script (never read back from
   the DOM), so a re-render keeps them.
   Document HTML is mt's markdown-it output with raw HTML off and goes in as HTML; every other string
-  is escaped. Colors come only from the --agterm-* variables agterm injects (never declared here).
+  is escaped. Colors come from theme.css beside this page (mt init writes it with theme.js): agterm's
+  injected --agterm-* variables when they are there, its neutral light/dark palette otherwise; the page
+  declares no colours. Without window.agterm (and only when theme.js loaded) the header's `.where` line
+  ends with the theme toggle, mtTheme.button(); its click calls mtTheme.cycle().
 -->
 <style>
-  .page {
-    --bg: var(--agterm-background, #1d2021);
-    --fg: var(--agterm-foreground, #ebdbb2);
-    --dim: color-mix(in srgb, var(--fg) 58%, transparent);
-    --faint: color-mix(in srgb, var(--fg) 14%, transparent);
-    --wash: color-mix(in srgb, var(--fg) 5%, transparent);
-    --run: var(--agterm-color-4, #83a598);
-    --ok: var(--agterm-color-2, #b8bb26);
-    --warn: var(--agterm-color-3, #fabd2f);
-    --bad: var(--agterm-color-1, #fb4934);
-    --you: var(--agterm-color-5, #d3869b);
-    --mono: ui-monospace, "SF Mono", Menlo, monospace;
-  }
   * { box-sizing: border-box; }
   html, body { margin: 0; }
   body {
-    background: var(--agterm-background, #1d2021);
-    color: var(--agterm-foreground, #ebdbb2);
     font: 14px/1.45 -apple-system, "SF Pro Text", system-ui, sans-serif;
     font-variant-numeric: tabular-nums;
     -webkit-font-smoothing: antialiased;
@@ -55,6 +52,13 @@
   .where { color: var(--dim); font-size: 12.5px; display: flex; gap: 14px; flex-wrap: wrap; }
   .where code { color: var(--fg); }
   .where .tree { color: var(--run); }
+  /* the theme toggle (a browser only), at the end of the .where line, in the tab buttons' look */
+  .theme {
+    font: inherit; font-size: 11.5px; color: var(--dim); background: var(--wash); cursor: pointer;
+    border: 1px solid var(--faint); border-radius: 6px; padding: 0 8px; margin-left: auto;
+  }
+  .theme:hover { border-color: var(--run); color: var(--fg); }
+  .theme:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
 
   /* tabs: the dashboard's file buttons, the current one framed */
   .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 0; padding-bottom: 12px; border-bottom: 1px solid var(--faint); }
@@ -339,9 +343,11 @@
     const s = state;
     const profileSpans = (s.profile_name ? `<span>profile <code>${esc(s.profile_name)}</code></span>` : '') +
       (s.autonomy ? `<span>autonomy <code>${esc(s.autonomy)}</code></span>` : '');
+    // the theme toggle: a browser only, and only when theme.js loaded (a run started before it has none)
+    const theme = !window.agterm && window.mtTheme ? window.mtTheme.button() : '';
     head.innerHTML = `<h1>${esc(s.title)}</h1>
       <div class="where"><span><code>${esc(s.repo)}</code></span><span>branch <code>${esc(s.branch || '—')}</code></span>
-        ${s.worktree ? '<span class="tree">worktree</span>' : '<span>in place</span>'}${profileSpans}</div>
+        ${s.worktree ? '<span class="tree">worktree</span>' : '<span>in place</span>'}${profileSpans}${theme}</div>
       <nav class="tabs">${TABS.map(tabButton).join('')}</nav>`;
   }
 
@@ -734,6 +740,7 @@
   }
 
   app.addEventListener('click', e => {
+    if (e.target.closest('[data-theme-cycle]')) { if (window.mtTheme) window.mtTheme.cycle(); return; }
     const tab = e.target.closest('[data-show]');
     if (tab) { show(tab.dataset.show); return; }
     const f = e.target.closest('[data-fold]');

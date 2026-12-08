@@ -4,32 +4,28 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title><!-- mt:title --></title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="make-task">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#16181d">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="stylesheet" href="../theme.css">
+<script src="../theme.js"></script>
 <!--
   make-task artifact page. mt fills the three mt: placeholder comments (the page title, the table of
   contents and the rendered document) and writes the result to <run>/artifacts/<id>.html.
-  The document is mt's markdown-it output with raw HTML off. No scripts: the page is static.
-  Colors come only from the --agterm-* variables agterm injects (never declared here), with the
-  dashboard's fallbacks when the page is opened outside agterm.
+  The document is mt's markdown-it output with raw HTML off. The only script is the theme script: the
+  page is otherwise static.
+  Colors come from the run dir's theme.css (../theme.css; mt init writes it with theme.js): agterm's
+  injected --agterm-* variables when they are there, its neutral light/dark palette otherwise; the page
+  declares no colours. theme.js applies the light/dark choice made in the dashboard or the viewer.
 -->
 <style>
-  .page {
-    --bg: var(--agterm-background, #1d2021);
-    --fg: var(--agterm-foreground, #ebdbb2);
-    --dim: color-mix(in srgb, var(--fg) 58%, transparent);
-    --faint: color-mix(in srgb, var(--fg) 14%, transparent);
-    --wash: color-mix(in srgb, var(--fg) 5%, transparent);
-    --run: var(--agterm-color-4, #83a598);
-    --ok: var(--agterm-color-2, #b8bb26);
-    --warn: var(--agterm-color-3, #fabd2f);
-    --bad: var(--agterm-color-1, #fb4934);
-    --you: var(--agterm-color-5, #d3869b);
-    --mono: ui-monospace, "SF Mono", Menlo, monospace;
-  }
   * { box-sizing: border-box; }
   html, body { margin: 0; }
   body {
-    background: var(--agterm-background, #1d2021);
-    color: var(--agterm-foreground, #ebdbb2);
     font: 14px/1.45 -apple-system, "SF Pro Text", system-ui, sans-serif;
     font-variant-numeric: tabular-nums;
     -webkit-font-smoothing: antialiased;

@@ -4,6 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>make-task runs</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="make-task">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#16181d">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="stylesheet" href="theme.css">
+<script src="theme.js"></script>
 <!--
   Every make-task run on this machine. mt init copies this file into the state root; mt's save() keeps
   index.json and index.js (`window.mtIndex(<json>);`, run id -> summary) beside it, and the page re-injects
@@ -11,33 +20,29 @@
   opened from here in agterm (this page's overlay), that dashboard acts on no session (no Close, Expand,
   Agent or "All runs"); in a browser the hash changes nothing. A run whose summary lacks all_runs_hash
   (started before it; its copied dashboard ignores the hash) is drawn in agterm as a row that opens nothing.
-  Colors come only from the --agterm-* variables agterm injects (never declared here), with fallbacks.
+  Colors come from theme.css beside this page (mt init writes it with theme.js and icon.png): agterm's
+  injected --agterm-* variables when they are there, its neutral light/dark palette otherwise; the page
+  declares no colours. Without window.agterm (and only when theme.js loaded) the theme toggle,
+  mtTheme.button(), sits beside the <h1>, drawn already while index.js loads; its click calls mtTheme.cycle().
 -->
 <style>
-  .page {
-    --bg: var(--agterm-background, #1d2021);
-    --fg: var(--agterm-foreground, #ebdbb2);
-    --dim: color-mix(in srgb, var(--fg) 58%, transparent);
-    --faint: color-mix(in srgb, var(--fg) 14%, transparent);
-    --wash: color-mix(in srgb, var(--fg) 5%, transparent);
-    --run: var(--agterm-color-4, #83a598);
-    --ok: var(--agterm-color-2, #b8bb26);
-    --warn: var(--agterm-color-3, #fabd2f);
-    --bad: var(--agterm-color-1, #fb4934);
-    --you: var(--agterm-color-5, #d3869b);
-    --mono: ui-monospace, "SF Mono", Menlo, monospace;
-  }
   * { box-sizing: border-box; }
   html, body { margin: 0; }
   body {
-    background: var(--agterm-background, #1d2021);
-    color: var(--agterm-foreground, #ebdbb2);
     font: 14px/1.45 -apple-system, "SF Pro Text", system-ui, sans-serif;
     font-variant-numeric: tabular-nums;
     -webkit-font-smoothing: antialiased;
   }
   .page { padding: 22px 24px 18px; max-width: 1100px; }
   h1 { font: 600 21px/1.2 -apple-system, "SF Pro Display", system-ui, sans-serif; letter-spacing: -0.01em; margin: 0 0 14px; }
+  /* the title with the theme toggle beside it (a browser only) */
+  .top { display: flex; align-items: baseline; gap: 12px; }
+  .theme {
+    font: inherit; font-size: 11.5px; color: var(--dim); background: var(--wash); cursor: pointer;
+    border: 1px solid var(--faint); border-radius: 6px; padding: 0 8px; margin-left: auto;
+  }
+  .theme:hover { border-color: var(--run); color: var(--fg); }
+  .theme:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
 
   .runs { display: grid; gap: 2px; }
   .row {
@@ -125,6 +130,11 @@
     return `<a class="row" href="${esc(href)}" title="${where}">${cells}</a>`;
   }
 
+  // the theme toggle: a browser only, and only when theme.js loaded; in agterm the title stays as it was
+  const toggle = () => (!window.agterm && window.mtTheme ? window.mtTheme.button() : '');
+  const heading = () => { const t = toggle();
+    return t ? `<div class="top"><h1>make-task runs</h1>${t}</div>` : '<h1>make-task runs</h1>'; };
+
   function render() {
     if (!runs) return;
     const items = Object.entries(runs).filter(([, r]) => r && typeof r === 'object')
@@ -132,7 +142,7 @@
       .sort((a, b) => num(b.started) - num(a.started) || String(b.id).localeCompare(String(a.id)));
     const head = '<div class="row head"><span>Project</span><span>Task</span><span>Phase</span><span>Status</span>' +
       '<span>Started</span><span class="dur">Took</span></div>';
-    app.innerHTML = '<h1>make-task runs</h1>' +
+    app.innerHTML = heading() +
       (items.length ? `<div class="runs">${head}${items.map(row).join('')}</div>` : '<p class="empty">No runs yet.</p>') +
       `<footer>${esc(mode)}</footer>`;
   }
@@ -160,6 +170,12 @@
     };
     document.head.appendChild(el);
   }
+
+  app.addEventListener('click', e => {
+    if (e.target.closest('[data-theme-cycle]') && window.mtTheme) window.mtTheme.cycle();
+  });
+  // the toggle is there before index.js loads
+  if (toggle()) app.innerHTML = `${heading()}<p class="empty">Loading runs…</p>`;
 
   poll(); setInterval(poll, 1500); setInterval(tick, 1000);
 })();

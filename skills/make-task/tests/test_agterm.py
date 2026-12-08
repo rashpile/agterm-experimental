@@ -645,12 +645,16 @@ def page_script() -> str:
 def test_dashboard_declares_no_agterm_variables_and_loads_state_js():
     text = DASHBOARD.read_text()
     assert not re.search(r"--agterm-[\w-]+\s*:", text), "agterm injects these; the page only reads them"
-    assert "var(--agterm-background" in text and "var(--agterm-foreground" in text
+    theme = (DASHBOARD.parent / "theme.css").read_text()
+    assert "var(--agterm-background" in theme and "var(--agterm-foreground" in theme, "the colours read agterm's"
     assert "'state.js?'" in page_script()
     assert "window.mtState" in page_script()
     assert "session.overlay.close" in text and "session.split.close" in text
     assert not re.search(r"\bfetch\(", page_script()), "a --js page cannot fetch file:// URLs"
-    assert not re.search(r"<script[^>]*\bsrc=", text), "no external scripts; state.js is injected at runtime"
+    assert re.findall(r"<script[^>]*\bsrc=\"([^\"]*)\"", text) == ["theme.js"], (
+        "only the local theme script; state.js is injected at runtime"
+    )
+    assert len(re.findall(r"<script[^>]*\bsrc=", text)) == 1
 
 
 NODE_HARNESS = r"""
@@ -671,11 +675,20 @@ if (opts.agterm !== false) globalThis.agterm = { request(cmd, opts) {
   if (cmd === 'tree') trees++; else requests.push([cmd, opts]);
   return reject ? Promise.reject(new Error(reject)) : Promise.resolve(cmd === 'tree' ? tree : {}); } };
 globalThis.location = { protocol: opts.protocol || 'file:', hash: opts.hash || '' };
+// opts.theme: the path of theme.js, evaluated before the page as its <head> loads it; opts.stored: the stored
+// choice it reads. The root's data-theme and the stored choice are reported.
+const rootAttrs = {}, store = {};
+if (opts.stored) store['mt-theme'] = opts.stored;
 globalThis.document = {
   title: '', head: { appendChild(el) { appended.push(el.src); } },
+  documentElement: { setAttribute(k, v) { rootAttrs[k] = String(v); }, removeAttribute(k) { delete rootAttrs[k]; } },
   getElementById: id => (id === 'app' ? app : null), createElement: () => ({ remove() {} }), querySelectorAll: () => [],
 };
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+  getItem: k => (k in store ? store[k] : null), setItem(k, v) { store[k] = String(v); } } });
+globalThis.addEventListener = () => {};
 globalThis.setInterval = () => 0;
+if (opts.theme) (0, eval)(fs.readFileSync(opts.theme, 'utf8'));
 (0, eval)(script);
 (0, eval)(input);
 setImmediate(() => {
@@ -686,7 +699,8 @@ setImmediate(() => {
   }
   // after the requests' promises settle: a refused open sets its tooltip and re-renders
   setImmediate(() => process.stdout.write(JSON.stringify({
-    html: app.innerHTML, title: document.title, requests, appended, trees, titles: targets.map(t => t.title) })));
+    html: app.innerHTML, title: document.title, requests, appended, trees, titles: targets.map(t => t.title),
+    theme: rootAttrs['data-theme'] || null, stored: store['mt-theme'] || null })));
 });
 """
 
@@ -700,7 +714,11 @@ def run_page(
     agterm: bool = True,
     protocol: str = "file:",
     hash: str = "",
+    theme: bool = False,
+    stored: str = "",
 ) -> dict[str, Any]:
+    """Run the dashboard's script on `state_js`, then `clicks` ([selector, dataset] each). theme: evaluate
+    assets/theme.js first, as the page's <head> does, with `stored` as the stored choice."""
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
@@ -711,7 +729,10 @@ def run_page(
     r = subprocess.run(
         [
             node, str(harness), str(script), str(inp), json.dumps(clicks or []), reject, json.dumps(tree or {}),
-            json.dumps({"agterm": agterm, "protocol": protocol, "hash": hash}),
+            json.dumps({
+                "agterm": agterm, "protocol": protocol, "hash": hash, "stored": stored,
+                "theme": str(DASHBOARD.parent / "theme.js") if theme else "",
+            }),
         ],  # fmt: skip
         capture_output=True,
         text=True,
@@ -1424,3 +1445,40 @@ def test_browser_open_live_review_is_a_link(tmp_path):
     button = r'<a class="file" href="viewer-review.html" target="_blank" title="[^"]*">Review<span class="live">live</span></a>'
     assert re.search(button, html)
     assert out["requests"] == []
+
+
+# ---------------------------------------------------------------- the theme toggle
+
+TOGGLE = re.compile(r'<button type="button" class="theme" data-theme-cycle="1" title="[^"]*">Theme: (\w+)</button>')
+
+
+def test_browser_draws_the_theme_toggle_at_the_end_of_the_where_line(tmp_path):
+    for protocol in ("http:", "file:"):
+        out = browser(tmp_path, base_state(), protocol, theme=True, stored="dark")
+        where = where_line(out["html"])
+        assert TOGGLE.findall(out["html"]) == ["dark"], protocol
+        assert TOGGLE.search(where) and where.rstrip().endswith("</button>"), "after All runs"
+        assert out["theme"] == "dark", "theme.js applied the stored choice"
+
+
+def test_browser_theme_toggle_click_cycles_the_choice(tmp_path):
+    out = browser(tmp_path, base_state(), theme=True, clicks=[["[data-theme-cycle]", {"themeCycle": "1"}]])
+    assert out["stored"] == "light" and out["theme"] == "light", "auto → light, stored"
+    assert out["requests"] == []
+
+
+def test_agterm_draws_no_theme_toggle_and_keeps_its_markup(tmp_path):
+    s = with_pages(base_state(dashboard_pane="right"), "design", "plan")
+    plain = run_page(tmp_path, js(s), tree=split_tree(True))
+    themed = run_page(tmp_path, js(s), tree=split_tree(True), theme=True, stored="dark")
+    assert "data-theme-cycle" not in themed["html"]
+    assert themed["html"] == plain["html"], "agterm's markup is unchanged with theme.js loaded"
+    out = run_page(tmp_path, js(s), [["[data-theme-cycle]", {"themeCycle": "1"}]], theme=True)
+    assert out["requests"] == [], "a stray toggle click sends nothing to agterm"
+
+
+def test_browser_without_theme_js_draws_no_toggle(tmp_path):
+    # a run started before theme.js: its copied page has no <script src="theme.js">, so no window.mtTheme
+    out = browser(tmp_path, base_state(), clicks=[["[data-theme-cycle]", {"themeCycle": "1"}]])
+    assert "data-theme-cycle" not in out["html"] and "Persist sessions" in out["html"]
+    assert out["theme"] is None and out["stored"] is None

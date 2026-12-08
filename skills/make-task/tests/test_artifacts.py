@@ -154,7 +154,9 @@ def test_artifact_renders_markdown(mt, git_repo, run_state, renders):
     assert "<title>Design · design.md</title>" in page
     assert '<h2 id="doc-goal">Goal</h2>' in page and "<p>body</p>" in page
     assert '<a class="l2" href="#doc-goal">Goal</a>' in page
-    assert "var(--agterm-background" in page
+    # the colours come from the run dir's theme files, one level up from artifacts/
+    assert '<link rel="stylesheet" href="../theme.css">' in page and '<script src="../theme.js"></script>' in page
+    assert (run / "theme.css").is_file() and (run / "theme.js").is_file()
     assert art["hint"] == "design.md" and art["source"] == str(design)
     assert art["mtime"] == design.stat().st_mtime and art["updated"] > 0
     assert art["command"] is None and art["cwd"] is None

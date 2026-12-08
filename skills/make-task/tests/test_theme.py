@@ -214,6 +214,71 @@ def test_theme_css_declares_no_agterm_variable():
     assert not re.search(r"--agterm-[\w-]+\s*:", THEME_CSS.read_text()), "agterm injects these; only read here"
 
 
+# ---------------------------------------------------------------- the pages
+
+# each page and where it sits: the run dir (dashboard, viewer), the state root (index), <run>/artifacts (doc)
+PAGES = {"dashboard.html": "", "viewer.html": "", "index.html": "", "doc.html": "../"}
+GRUVBOX = ("#1d2021", "#ebdbb2", "#83a598", "#b8bb26", "#fabd2f", "#fb4934", "#d3869b")
+WEB_APP_TAGS = (
+    '<meta name="apple-mobile-web-app-capable" content="yes">',
+    '<meta name="mobile-web-app-capable" content="yes">',
+    '<meta name="apple-mobile-web-app-title" content="make-task">',
+    '<meta name="apple-mobile-web-app-status-bar-style" content="default">',
+    f'<meta name="theme-color" media="(prefers-color-scheme: light)" content="{LIGHT_BG}">',
+    f'<meta name="theme-color" media="(prefers-color-scheme: dark)" content="{DARK_BG}">',
+    '<link rel="apple-touch-icon" href="/icon.png">',
+)
+
+
+def head(page: str) -> str:
+    m = re.search(r"<head>(.*?)</head>", (ASSETS / page).read_text(), re.DOTALL)
+    assert m, page
+    return m.group(1)
+
+
+@pytest.mark.parametrize("page", sorted(PAGES))
+def test_page_links_the_theme_files(page):
+    up = PAGES[page]
+    h = head(page)
+    assert re.findall(r'<link rel="stylesheet" href="([^"]*)">', h) == [f"{up}theme.css"]
+    assert re.findall(r'<script src="([^"]*)"></script>', h) == [f"{up}theme.js"]
+    # theme.js runs before paint and finds the theme-color metas already in the document; theme.css comes
+    # before the page's own <style>
+    assert h.index('name="theme-color"') < h.index(f'<script src="{up}theme.js">')
+    assert h.index(f'href="{up}theme.css"') < h.index("<style>")
+
+
+@pytest.mark.parametrize("page", sorted(PAGES))
+def test_page_declares_none_of_the_palette(page):
+    text = (ASSETS / page).read_text()
+    assert not re.search(r"--mt-[\w-]+\s*:", text), "the palette lives in theme.css"
+    assert not re.search(r"--(bg|fg|dim|faint|wash|run|ok|warn|bad|you|mono)\s*:", text), "the mapping too"
+    assert not [c for c in GRUVBOX if c in text.lower()], "the old fallbacks are gone"
+    assert "var(--agterm-" not in text, "agterm's colours are read in theme.css only"
+
+
+@pytest.mark.parametrize("page", sorted(PAGES))
+def test_page_carries_the_web_app_tags(page):
+    h = head(page)
+    for tag in WEB_APP_TAGS:
+        assert h.count(tag) == 1, tag
+
+
+def test_theme_color_metas_carry_the_palette_backgrounds():
+    light = mt_vars(css_block(":root"))["bg"]
+    dark = mt_vars(css_block(':root[data-theme="dark"]'))["bg"]
+    assert (light, dark) == (LIGHT_BG, DARK_BG)
+    assert f"light: '{LIGHT_BG}', dark: '{DARK_BG}'" in THEME_JS.read_text(), "theme.js sets the same colours"
+
+
+def test_viewer_entry_pages_keep_the_theme_links(mt, git_repo):
+    run = Path(init(mt, git_repo)["state_dir"])
+    for tab in MT.VIEWER_TABS:
+        text = (run / f"viewer-{tab}.html").read_text()
+        assert '<link rel="stylesheet" href="theme.css">' in text and '<script src="theme.js"></script>' in text
+    assert (run / "theme.css").is_file() and (run / "theme.js").is_file(), "the files they link sit beside them"
+
+
 # ---------------------------------------------------------------- icon.png
 
 

@@ -53,15 +53,28 @@ def viewer_script() -> str:
     return m.group(1)
 
 
+THEME_CSS = TESTS.parent / "assets" / "theme.css"
+THEME_JS = TESTS.parent / "assets" / "theme.js"
+
+
+def script_srcs(text: str) -> list[str]:
+    """Every <script src> of a page; a src that is not a plain double-quoted value shows as None."""
+    return [m.group(1) for m in re.finditer(r"<script[^>]*\bsrc=(?:\"([^\"]*)\")?", text)]
+
+
+def test_theme_css_reads_agterm_colours():
+    text = THEME_CSS.read_text()
+    assert "var(--agterm-background" in text and "var(--agterm-foreground" in text
+
+
 def test_viewer_declares_no_agterm_variables_and_loads_scripts_only():
     text = VIEWER.read_text()
     assert not re.search(r"--agterm-[\w-]+\s*:", text), "agterm injects these; the page only reads them"
-    assert "var(--agterm-background" in text and "var(--agterm-foreground" in text
     script = viewer_script()
     assert "load('state.js'" in script and "`artifacts/${id}.js`" in script
     assert "window.mtState" in script and "window.mtArtifact" in script
     assert not re.search(r"\bfetch\(", script), "a javascript page cannot fetch file:// URLs"
-    assert not re.search(r"<script[^>]*\bsrc=", text), "no external scripts; the data scripts are injected at runtime"
+    assert script_srcs(text) == ["theme.js"], "only the local theme script; the data scripts are injected at runtime"
     assert len(MT.VIEWER_BODY.findall(text)) == 1 and '<body data-tab="design">' in text
     assert "'changes'" not in script and "revdiff" not in text, "Changes stays revdiff, outside the viewer"
 
@@ -72,12 +85,11 @@ INDEX = TESTS.parent / "assets" / "index.html"
 def test_index_page_declares_no_agterm_variables_and_loads_index_js_only():
     text = INDEX.read_text()
     assert not re.search(r"--agterm-[\w-]+\s*:", text), "agterm injects these; the page only reads them"
-    assert "var(--agterm-background" in text and "var(--agterm-foreground" in text
     m = re.search(r"<script>(.*?)</script>", text, re.DOTALL)
     assert m
     assert "'index.js?'" in m.group(1) and "window.mtIndex" in m.group(1)
     assert not re.search(r"\bfetch\(", m.group(1)), "a page opened from file:// cannot fetch"
-    assert not re.search(r"<script[^>]*\bsrc=", text), "no external scripts; index.js is injected at runtime"
+    assert script_srcs(text) == ["theme.js"], "only the local theme script; index.js is injected at runtime"
 
 
 @pytest.mark.parametrize("page", sorted(p.name for p in (TESTS.parent / "assets").glob("*.html")))
@@ -86,14 +98,23 @@ def test_every_page_declares_no_agterm_variables_and_fetches_nothing(page):
     assert not re.search(r"--agterm-[\w-]+\s*:", text), "agterm injects these; the page only reads them"
     scripts = "".join(re.findall(r"<script>(.*?)</script>", text, re.DOTALL))
     assert not re.search(r"\bfetch\(", scripts)
-    assert not re.search(r"<script[^>]*\bsrc=", text)
+    theme = "../theme.js" if page == "doc.html" else "theme.js"
+    assert script_srcs(text) == [theme], "no src but the local theme script"
 
 
-def test_doc_page_declares_no_agterm_variables_and_runs_no_script():
+@pytest.mark.parametrize("path", [THEME_CSS, THEME_JS], ids=lambda p: p.name)
+def test_theme_files_declare_no_agterm_variables_and_fetch_nothing(path):
+    text = path.read_text()
+    assert not re.search(r"--agterm-[\w-]+\s*:", text), "agterm injects these; the theme only reads them"
+    assert not re.search(r"\bfetch\(", text)
+
+
+def test_doc_page_declares_no_agterm_variables_and_runs_only_the_theme_script():
     text = DOC.read_text()
     assert not re.search(r"--agterm-[\w-]+\s*:", text)
-    assert "var(--agterm-background" in text and "var(--agterm-foreground" in text
-    assert "<script" not in text and not re.search(r"\bfetch\(", text), "the static page runs nothing"
+    assert not re.search(r"\bfetch\(", text)
+    assert text.count("<script") == 1 and script_srcs(text) == ["../theme.js"], "the static page runs only the theme"
+    assert re.search(r'<script src="\.\./theme\.js"></script>', text), "an empty element: no inline code"
 
 
 # ---------------------------------------------------------------- the node harness
@@ -103,6 +124,9 @@ const fs = require('fs');
 const script = fs.readFileSync(process.argv[2], 'utf8');
 const steps = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
 const tab = process.argv[4];
+// opts.theme: the path of theme.js, evaluated before the page as its <head> loads it; opts.stored: the stored
+// choice it reads; opts.agterm: a window.agterm is there (the page in agterm)
+const opts = JSON.parse(process.argv[5] || '{}');
 function element(id) {
   let html = '';
   return {
@@ -119,19 +143,27 @@ let prevented = 0;
 globalThis.window = globalThis;
 globalThis.scrollY = 0;
 globalThis.scrollTo = (x, y) => { scrolls.push(y); globalThis.scrollY = y; };
+const rootAttrs = {}, store = {};
+if (opts.stored) store['mt-theme'] = opts.stored;
 globalThis.document = {
   title: '',
   body: { dataset: { tab } },
   head: { appendChild(el) { appended.push(el); } },
+  documentElement: { setAttribute(k, v) { rootAttrs[k] = String(v); }, removeAttribute(k) { delete rootAttrs[k]; } },
   getElementById: id => els[id] || (id.startsWith('doc-') ? { scrollIntoView() { intoView.push(id); } } : null),
   createElement: () => ({ remove() {} }),
   querySelectorAll: () => [],
 };
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+  getItem: k => (k in store ? store[k] : null), setItem(k, v) { store[k] = String(v); } } });
+globalThis.addEventListener = () => {};
+if (opts.agterm) globalThis.agterm = { request: () => Promise.resolve({}) };
 const timers = [];
 globalThis.setInterval = f => { timers.push(f); return timers.length; };
 let clock = null;
 const realNow = Date.now.bind(Date);
 Date.now = () => (clock == null ? realNow() : clock * 1000);
+if (opts.theme) (0, eval)(fs.readFileSync(opts.theme, 'utf8'));
 (0, eval)(script);
 const snaps = [];
 for (const step of steps) {
@@ -146,7 +178,8 @@ for (const step of steps) {
     els.app.listeners.click({ target, preventDefault() { prevented++; } });
   } else if ('snap' in step) {
     snaps.push({ head: els.head.innerHTML, pane: els.pane.innerHTML, paneWrites: els.pane.writes,
-                 scrollY: globalThis.scrollY, title: document.title });
+                 scrollY: globalThis.scrollY, title: document.title,
+                 theme: rootAttrs['data-theme'] || null, stored: store['mt-theme'] || null });
   }
 }
 process.stdout.write(JSON.stringify({ snaps, appended: appended.map(e => e.src), scrolls, intoView, prevented }));
@@ -155,11 +188,20 @@ process.stdout.write(JSON.stringify({ snaps, appended: appended.map(e => e.src),
 SNAP: dict[str, Any] = {"snap": True}
 
 
-def run_viewer(tmp_path: Path, steps: list[dict[str, Any]], tab: str = "design") -> dict[str, Any]:
+def run_viewer(
+    tmp_path: Path,
+    steps: list[dict[str, Any]],
+    tab: str = "design",
+    theme: bool = False,
+    stored: str = "",
+    agterm: bool = False,
+) -> dict[str, Any]:
     """Run the viewer's script for the entry page of `tab`, then each step: {"eval": js} (a state.js or
     artifacts/<id>.js text), {"click": selector, "data": dataset, "attrs": attributes}, {"scroll": y},
     {"fail": src} (the last injected script with that src fails to load), {"now": epoch seconds} (what
-    Date.now says from then on), {"timers": true} (every setInterval callback runs once) or {"snap": true}."""
+    Date.now says from then on), {"timers": true} (every setInterval callback runs once) or {"snap": true}
+    (also the root's data-theme and the stored choice). theme: evaluate assets/theme.js first, as the page's
+    <head> does, with `stored` as the stored choice; agterm: a window.agterm is there."""
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
@@ -167,8 +209,13 @@ def run_viewer(tmp_path: Path, steps: list[dict[str, Any]], tab: str = "design")
     harness.write_text(NODE_HARNESS)
     script.write_text(viewer_script())
     inp.write_text(json.dumps(steps))
+    opts = {"theme": str(THEME_JS) if theme else "", "stored": stored, "agterm": agterm}
     r = subprocess.run(
-        [node, str(harness), str(script), str(inp), tab], capture_output=True, text=True, check=False, timeout=30
+        [node, str(harness), str(script), str(inp), tab, json.dumps(opts)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
     )
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout)
@@ -1371,3 +1418,40 @@ def test_viewer_renders_the_plan_and_progress_mt_writes(mt, git_repo, tmp_path):
         assert n and f"</b>{n}</button>" in chip(pane, key) and pane.count(f'class="mark {kind}"') == n
     assert f"<b>All</b>{len(lines)}</button>" in chip(pane, "all")
     assert "&lt;pasted_content&gt;" in pane and "<pasted_content>" not in pane
+
+
+# ---------------------------------------------------------------- the theme toggle
+
+TOGGLE = re.compile(r'<button type="button" class="theme" data-theme-cycle="1" title="[^"]*">Theme: (\w+)</button>')
+CYCLE: dict[str, Any] = {"click": "[data-theme-cycle]", "data": {"themeCycle": "1"}}
+
+
+def where_line(head: str) -> str:
+    m = re.search(r'<div class="where">(.*?)</div>', head, re.DOTALL)
+    assert m, head
+    return m.group(1)
+
+
+def test_viewer_draws_the_theme_toggle_in_a_browser(tmp_path):
+    out = run_viewer(tmp_path, [state_step(base_state()), SNAP, CYCLE, SNAP], theme=True, stored="dark")
+    first, after = out["snaps"]
+    assert TOGGLE.findall(first["head"]) == ["dark"]
+    assert where_line(first["head"]).rstrip().endswith("</button>"), "at the end of the .where line"
+    assert first["theme"] == "dark" and first["stored"] == "dark"
+    assert after["theme"] is None and after["stored"] == "auto", "a click cycles dark → auto"
+
+
+def test_viewer_in_agterm_draws_no_toggle_and_keeps_its_markup(tmp_path):
+    steps = [state_step(base_state()), artifact_step("design", doc_payload(DESIGN_MD)), SNAP]
+    plain = run_viewer(tmp_path, steps, agterm=True)["snaps"][0]
+    themed = run_viewer(tmp_path, steps, agterm=True, theme=True, stored="light")["snaps"][0]
+    assert "data-theme-cycle" not in themed["head"]
+    assert (themed["head"], themed["pane"]) == (plain["head"], plain["pane"])
+
+
+def test_viewer_without_theme_js_draws_no_toggle(tmp_path):
+    # a run started before theme.js: its copied viewer pages have no <script src="theme.js">
+    out = run_viewer(tmp_path, [state_step(base_state()), CYCLE, SNAP])
+    snap = out["snaps"][0]
+    assert "data-theme-cycle" not in snap["head"] and "<h1>Persist sessions</h1>" in snap["head"]
+    assert snap["theme"] is None and snap["stored"] is None

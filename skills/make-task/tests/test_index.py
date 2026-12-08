@@ -223,18 +223,34 @@ def test_init_without_the_dashboard_copy_leaves_all_runs_hash_unset(mt, git_repo
 NODE_HARNESS = r"""
 const fs = require('fs');
 const [script, input] = [fs.readFileSync(process.argv[2], 'utf8'), fs.readFileSync(process.argv[3], 'utf8')];
-const app = { innerHTML: '' };
-const appended = [];
+// opts.agterm: a window.agterm is there; opts.theme: the path of theme.js, evaluated before the page as its
+// <head> loads it; opts.stored: the stored choice it reads; opts.clicks: selectors clicked after input.
+// loading: the page's markup before the input runs.
+const opts = JSON.parse(process.argv[4] || '{}');
+const app = { innerHTML: '', listeners: {}, addEventListener(t, f) { this.listeners[t] = f; } };
+const appended = [], rootAttrs = {}, store = {};
+if (opts.stored) store['mt-theme'] = opts.stored;
 globalThis.window = globalThis;
 globalThis.document = {
   title: '', head: { appendChild(el) { appended.push(el.src); } },
+  documentElement: { setAttribute(k, v) { rootAttrs[k] = String(v); }, removeAttribute(k) { delete rootAttrs[k]; } },
   getElementById: id => (id === 'app' ? app : null), createElement: () => ({ remove() {} }), querySelectorAll: () => [],
 };
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+  getItem: k => (k in store ? store[k] : null), setItem(k, v) { store[k] = String(v); } } });
+globalThis.addEventListener = () => {};
 globalThis.setInterval = () => 0;
-if (process.argv[4] === 'agterm') globalThis.agterm = { request: () => Promise.resolve({}) };
+if (opts.agterm) globalThis.agterm = { request: () => Promise.resolve({}) };
+if (opts.theme) (0, eval)(fs.readFileSync(opts.theme, 'utf8'));
 (0, eval)(script);
+const loading = app.innerHTML;
 (0, eval)(input);
-process.stdout.write(JSON.stringify({ html: app.innerHTML, appended }));
+for (const sel of opts.clicks || []) {
+  const el = { dataset: {} };
+  if (app.listeners.click) app.listeners.click({ target: { closest: s => (s === sel ? el : null) } });
+}
+process.stdout.write(JSON.stringify({ html: app.innerHTML, appended, loading,
+  theme: rootAttrs['data-theme'] || null, stored: store['mt-theme'] || null }));
 """
 
 
@@ -244,7 +260,17 @@ def page_script() -> str:
     return m.group(1)
 
 
-def run_index_page(tmp_path: Path, index_js: str, agterm: bool = False) -> dict[str, Any]:
+def run_index_page(
+    tmp_path: Path,
+    index_js: str,
+    agterm: bool = False,
+    theme: bool = False,
+    stored: str = "",
+    clicks: list[str] | None = None,
+) -> dict[str, Any]:
+    """Run the index page's script, then `index_js`, then each selector in `clicks`. theme: evaluate
+    assets/theme.js first, as the page's <head> does, with `stored` as the stored choice. The result's
+    `loading` is the page's markup before `index_js` ran."""
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
@@ -252,8 +278,14 @@ def run_index_page(tmp_path: Path, index_js: str, agterm: bool = False) -> dict[
     harness.write_text(NODE_HARNESS)
     script.write_text(page_script())
     inp.write_text(index_js)
+    opts = {
+        "agterm": agterm,
+        "theme": str(INDEX_PAGE.parent / "theme.js") if theme else "",
+        "stored": stored,
+        "clicks": clicks or [],
+    }
     r = subprocess.run(
-        [node, str(harness), str(script), str(inp), *(["agterm"] if agterm else [])],
+        [node, str(harness), str(script), str(inp), json.dumps(opts)],
         capture_output=True,
         text=True,
         check=False,
@@ -370,3 +402,42 @@ def test_page_in_agterm_of_a_real_index(mt, git_repo, isolate, tmp_path):
     html = run_index_page(tmp_path, (isolate.state_home / "index.js").read_text(), agterm=True)["html"]
     assert rows(html) == [f"{run.name}/dashboard.html#all-runs"]
     assert stale(html) == ["Old run"]
+
+
+# ---------------------------------------------------------------- the theme toggle
+
+TOGGLE = re.compile(r'<button type="button" class="theme" data-theme-cycle="1" title="[^"]*">Theme: (\w+)</button>')
+HEADING = re.compile(r'<div class="top"><h1>make-task runs</h1><button [^>]*data-theme-cycle="1"')
+
+
+def test_page_draws_the_theme_toggle_beside_the_title_in_a_browser(tmp_path):
+    out = run_index_page(tmp_path, MT.index_js({"r": summary("r")}), theme=True, stored="light")
+    assert HEADING.search(out["html"]) and TOGGLE.findall(out["html"]) == ["light"]
+    assert out["theme"] == "light"
+    # before index.js loads, and when it does not load at all
+    assert HEADING.search(out["loading"]) and "Loading runs…" in out["loading"]
+    failed = run_index_page(tmp_path, "", theme=True)
+    assert TOGGLE.findall(failed["loading"]) == ["auto"]
+
+
+def test_page_theme_toggle_click_cycles_the_choice(tmp_path):
+    out = run_index_page(tmp_path, MT.index_js({}), theme=True, clicks=["[data-theme-cycle]"])
+    assert out["stored"] == "light" and out["theme"] == "light"
+    out = run_index_page(tmp_path, MT.index_js({}), clicks=["[data-theme-cycle]"])
+    assert out["stored"] is None, "without theme.js a click does nothing and throws nothing"
+
+
+def test_page_in_agterm_draws_no_toggle_and_keeps_its_markup(tmp_path):
+    index = MT.index_js({"r": summary("r"), "old": summary("old", all_runs_hash=False)})
+    plain = run_index_page(tmp_path, index, agterm=True)
+    themed = run_index_page(tmp_path, index, agterm=True, theme=True, stored="dark")
+    assert "data-theme-cycle" not in themed["html"] and "data-theme-cycle" not in themed["loading"]
+    assert themed["html"] == plain["html"] and themed["html"].startswith("<h1>make-task runs</h1>")
+    assert themed["loading"] == plain["loading"] == "", "the static Loading markup stays as it was"
+
+
+def test_page_without_theme_js_draws_no_toggle(tmp_path):
+    # an index.html copied before theme.js has no <script src="theme.js">
+    out = run_index_page(tmp_path, MT.index_js({"r": summary("r")}))
+    assert "data-theme-cycle" not in out["html"] and out["html"].startswith("<h1>make-task runs</h1>")
+    assert rows(out["html"]) == ["r/dashboard.html#all-runs"]
