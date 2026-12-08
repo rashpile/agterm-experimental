@@ -12,7 +12,10 @@ nothing.
 
 ## Tests
 
-Run: `uv run --with pytest --with markdown-it-py --with mdit-py-plugins --with pyyaml pytest skills/make-task/tests -q`
+Run: `uv run --with pytest --with pytest-xdist --with markdown-it-py --with mdit-py-plugins --with pyyaml pytest skills/make-task/tests -q -n auto`
+
+The suite runs in parallel (`-n auto`), so a test never shares a path, a port or a process with another:
+state under `tmp_path`, a free port per server, its own fakes on `PATH`. To debug one test, drop `-n auto`.
 
 Tests often run inside agterm, so they must never reach the live terminal. An autouse fixture in
 `tests/conftest.py` removes every `AGTERM_*` variable, puts a fake `agtermctl` (`tests/fake_agtermctl.py`)
