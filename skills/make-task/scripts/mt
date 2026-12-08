@@ -5661,6 +5661,11 @@ def cmd_watch(args: argparse.Namespace) -> int:
 
 # seconds one `rex` call may take
 REX_TIMEOUT = 10.0
+# where init floats the `mt watch` layer: [x, y, w, h] fractions of the Rex window, a strip along the top, clear of
+# the agent's prompt at the bottom
+REX_WATCH_BOUNDS = [0.03, 0.0, 0.94, 0.24]
+# the Rex block flavor of a terminal shell
+REX_SHELL_FLAVOR = "com.superlogical.terminal.shell"
 # a Rex block id as `rex split --json` prints it and `rex block close` takes it
 REX_BLOCK_ID = re.compile(r"block:[0-9a-f]+(?:-[0-9a-f]+)*")
 
@@ -5688,7 +5693,8 @@ def rex(*args: str) -> AgCall:
 
 
 def rex_new_block(out: str, anchor: str) -> str | None:
-    """The new block's id in `rex split --json` output: the first of `block_ids` (or a `block_id` string), else
+    """The new block's id in `rex split --json` or `session.new_layer` output: the first of `block_ids` (or a
+    `block_id` string), else
     the first `block:<hex>` in the text; never the anchor's id. None when there is none."""
     candidates: list[Any] = []
     try:
@@ -5708,8 +5714,45 @@ def rex_watch_file(block: str) -> Path:
     return state_root() / ("rex-watch-" + re.sub(r"[^A-Za-z0-9_-]", "-", block))
 
 
+def rex_window_id() -> str | None:
+    """This shell's Rex window id from `rex whoami --json`, or None when the call fails or names none."""
+    r = rex("whoami", "--json")
+    if not r.ok:
+        return None
+    try:
+        data = json.loads(r.out)
+    except ValueError:
+        return None
+    window = data.get("window_id") if isinstance(data, dict) else None
+    return window if isinstance(window, str) and window else None
+
+
+def open_rex_float(anchor: str, command: list[str], state: dict[str, Any]) -> str | None:
+    """Open COMMAND in a new floating Rex layer (REX_WATCH_BOUNDS, unfocused) in this shell's window; the new
+    block's id, or None after a `rex:` warning naming why."""
+    args: dict[str, Any] = {
+        "bounds": REX_WATCH_BOUNDS,
+        "focus": False,
+        "layout": {"block": {"flavor": REX_SHELL_FLAVOR, "label": "make-task", "options": {"command": command}}},
+    }
+    window = rex_window_id()
+    if window is not None:
+        args["window_id"] = window
+    r = rex("api", "call", "-s", anchor, "session.new_layer", json.dumps(args))
+    if not r.ok:
+        state["warnings"].append(f"rex: floating layer failed: {r.why()}; opening mt watch in a split")
+        return None
+    block = rex_new_block(r.out, anchor)
+    if block is None:
+        state["warnings"].append(
+            f"rex: no new block id in the session.new_layer output {r.out.strip()[:200]!r}; opening mt watch in a split"
+        )
+    return block
+
+
 def open_rex_watch(run: Path, state: dict[str, Any]) -> None:
-    """In Rex (outside agterm): open `mt --run <run> watch` in a block beside this one.
+    """In Rex (outside agterm): open `mt --run <run> watch` in a floating layer along the top of this block's window,
+    or, when that fails, in a block split off beside this one.
 
     The watch block an earlier init opened from this same block is closed first (an error there is ignored; this
     block itself is never closed). The new block's id goes to state["rex_watch_block"] and the rex-watch file.
@@ -5724,17 +5767,17 @@ def open_rex_watch(run: Path, state: dict[str, Any]) -> None:
         old = ""
     if REX_BLOCK_ID.fullmatch(old) and old != anchor:
         rex("block", "close", old)
-    r = rex(
-        "split", "-b", anchor, "--focus=false", "--json", "--label", "make-task",
-        "--", sys.executable, str(Path(__file__).resolve()), "--run", str(run), "watch",
-    )  # fmt: skip
-    if not r.ok:
-        state["warnings"].append(f"rex: split failed: {r.why()}; no mt watch block")
-        return
-    block = rex_new_block(r.out, anchor)
+    command = [sys.executable, str(Path(__file__).resolve()), "--run", str(run), "watch"]
+    block = open_rex_float(anchor, command, state)
     if block is None:
-        state["warnings"].append(f"rex: no new block id in the rex split output {r.out.strip()[:200]!r}")
-        return
+        r = rex("split", "-b", anchor, "--focus=false", "--json", "--label", "make-task", "--", *command)
+        if not r.ok:
+            state["warnings"].append(f"rex: split failed: {r.why()}; no mt watch block")
+            return
+        block = rex_new_block(r.out, anchor)
+        if block is None:
+            state["warnings"].append(f"rex: no new block id in the rex split output {r.out.strip()[:200]!r}")
+            return
     state["rex_watch_block"] = block
     add_event(state, f"Opened mt watch in Rex block {block}")
     try:

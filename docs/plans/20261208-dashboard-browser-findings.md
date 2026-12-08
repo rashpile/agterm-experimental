@@ -152,11 +152,11 @@
 - Modify: `skills/make-task/scripts/mt`
 - Modify: `skills/make-task/tests/test_watch.py`
 
-- [ ] `open_rex_watch`: `rex whoami --json` for `window_id`, then `rex api call -s <anchor> session.new_layer <json>` as in Solution Overview; on failure or no block id a `rex:` warning naming why, then the existing `rex split` call; the earlier block close and the state/file writes unchanged
-- [ ] extend the fake `rex` in `test_watch.py` to answer `whoami` and `api call … session.new_layer` (canned JSON) with a separate failure switch per subcommand; narrow today's `FAKE_REX_EXIT` to `block close` so `test_a_failed_close_of_the_earlier_block_still_opens_the_new_one` fails only the close; the split-path tests (`test_a_failing_rex_split_warns_and_init_succeeds`, `test_split_output_without_a_new_block_id_warns`, `test_the_anchor_id_listed_first_is_never_recorded`) fail new_layer first and expect both `rex:` warnings
-- [ ] write tests: init in Rex calls `whoami`, then `api call -s ANCHOR session.new_layer` with the expected JSON (bounds, `focus` false, flavor, label, command, `window_id`); records `block_ids[0]` in state and the rex-watch file; no split
-- [ ] write tests: new_layer failing or returning no block id falls back to `split` with a warning; whoami failing leaves `window_id` out; the earlier-block close tests still hold (update their expected calls)
-- [ ] run tests - must pass before task 5
+- [x] `open_rex_watch`: `rex whoami --json` for `window_id`, then `rex api call -s <anchor> session.new_layer <json>` as in Solution Overview; on failure or no block id a `rex:` warning naming why, then the existing `rex split` call; the earlier block close and the state/file writes unchanged
+- [x] extend the fake `rex` in `test_watch.py` to answer `whoami` and `api call … session.new_layer` (canned JSON) with a separate failure switch per subcommand; narrow today's `FAKE_REX_EXIT` to `block close` so `test_a_failed_close_of_the_earlier_block_still_opens_the_new_one` fails only the close; the split-path tests (`test_a_failing_rex_split_warns_and_init_succeeds`, `test_split_output_without_a_new_block_id_warns`, `test_the_anchor_id_listed_first_is_never_recorded`) fail new_layer first and expect both `rex:` warnings
+- [x] write tests: init in Rex calls `whoami`, then `api call -s ANCHOR session.new_layer` with the expected JSON (bounds, `focus` false, flavor, label, command, `window_id`); records `block_ids[0]` in state and the rex-watch file; no split
+- [x] write tests: new_layer failing or returning no block id falls back to `split` with a warning; whoami failing leaves `window_id` out; the earlier-block close tests still hold (update their expected calls)
+- [x] run tests - must pass before task 5
 
 ### Task 5: Docs and acceptance checks
 

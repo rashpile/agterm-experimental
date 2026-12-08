@@ -360,26 +360,57 @@ def test_watch_duration_matches_the_dashboard(seconds):
 
 # ---------------------------------------------------------------- the Rex watch block
 
-# Stands in for rex: logs its argv as a JSON line to $FAKE_REX_LOG. `split` answers in the shape the real
-# `rex split --focus=false --json -- true` printed (anchor_id first, then block_ids, split_ids, revision), the new
-# block's id numbered by the splits so far; $FAKE_REX_SPLIT_OUT replaces that answer, $FAKE_REX_SPLIT_FAIL makes
-# split exit 1. Any other call exits $FAKE_REX_EXIT (default 0).
+# Stands in for rex: logs its argv as a JSON line to $FAKE_REX_LOG. The new block's id is numbered by the calls
+# that create one so far, a failed call included (`split` and `api call … session.new_layer`).
+# - `whoami` prints a trimmed `rex whoami --json` with window_id WINDOW; $FAKE_REX_WHOAMI_FAIL makes it exit 1.
+# - `api call -s <block> session.new_layer <json>` answers in the shape `rex api describe session.new_layer` gives
+#   (layer_id, block_ids, revision); $FAKE_REX_LAYER_OUT replaces that answer, $FAKE_REX_LAYER_FAIL makes it exit 1.
+# - `split` answers in the shape the real `rex split --focus=false --json -- true` printed (anchor_id first, then
+#   block_ids, split_ids, revision); $FAKE_REX_SPLIT_OUT replaces that answer, $FAKE_REX_SPLIT_FAIL makes it exit 1.
+# - `block close` exits $FAKE_REX_EXIT (default 0); anything else exits 0.
 FAKE_REX = """
 import json, os, sys
 argv = sys.argv[1:]
 log = os.environ["FAKE_REX_LOG"]
 with open(log, "a", encoding="utf-8") as f:
     f.write(json.dumps(argv) + "\\n")
-if argv[:1] != ["split"]:
+
+def creates(a):
+    return a[:1] == ["split"] or (a[:2] == ["api", "call"] and "session.new_layer" in a)
+
+def made():
+    with open(log, encoding="utf-8") as f:
+        return sum(1 for line in f if creates(json.loads(line)))
+
+if argv[:2] == ["block", "close"]:
     sys.exit(int(os.environ.get("FAKE_REX_EXIT", "0")))
+if argv[:1] == ["whoami"]:
+    if os.environ.get("FAKE_REX_WHOAMI_FAIL"):
+        print("rex: no server", file=sys.stderr)
+        sys.exit(1)
+    print(json.dumps({"account": "me", "rex_version": "1.0.1", "session_id": "session:01a25004-986b-724d-869f",
+                      "window_id": "window:01a255bd-6181-7b27-b811-a318eb867748", "block_id": os.environ["REX_BLOCK"]}))
+    sys.exit(0)
+if argv[:2] == ["api", "call"] and "session.new_layer" in argv:
+    if os.environ.get("FAKE_REX_LAYER_FAIL"):
+        print("rex: unknown method session.new_layer", file=sys.stderr)
+        sys.exit(1)
+    if "FAKE_REX_LAYER_OUT" in os.environ:
+        print(os.environ["FAKE_REX_LAYER_OUT"])
+        sys.exit(0)
+    n = made()
+    print(json.dumps({"layer_id": f"layer:01a252c0-49cd-7dde-bd80-{n:012x}",
+                      "block_ids": [f"block:01a252c0-49bf-7caa-9c4d-{n:012x}"], "revision": 168 + n}))
+    sys.exit(0)
+if argv[:1] != ["split"]:
+    sys.exit(0)
 if os.environ.get("FAKE_REX_SPLIT_FAIL"):
     print("rex: block not found", file=sys.stderr)
     sys.exit(1)
 if "FAKE_REX_SPLIT_OUT" in os.environ:
     print(os.environ["FAKE_REX_SPLIT_OUT"])
     sys.exit(0)
-with open(log, encoding="utf-8") as f:
-    n = sum(1 for line in f if json.loads(line)[:1] == ["split"])
+n = made()
 anchor = argv[argv.index("-b") + 1]
 reply = {
     "anchor_id": anchor,
@@ -392,11 +423,23 @@ print(json.dumps(reply, indent=2))
 
 ANCHOR = "block:01a25298-3988-7586-bf85-ff8b03879708"
 OTHER_ANCHOR = "block:01a25298-3988-7586-bf85-000000000bbb"
+WINDOW = "window:01a255bd-6181-7b27-b811-a318eb867748"
+LAYER_FAILED = "rex: floating layer failed: rex: unknown method session.new_layer; opening mt watch in a split"
 
 
 def new_block(n: int) -> str:
-    """The id the fake gives the block of its n-th split."""
+    """The id the fake gives the block of its n-th split or new layer call (a failed one counts)."""
     return f"block:01a252c0-49bf-7caa-9c4d-{n:012x}"
+
+
+def watch_command(run: str) -> list[str]:
+    return [sys.executable, str(MT_PATH.resolve()), "--run", run, "watch"]
+
+
+def layer_args(call: list[str]) -> dict[str, Any]:
+    """The JSON args of an `api call -s <block> session.new_layer <json>` call."""
+    assert call[:3] == ["api", "call", "-s"] and call[4] == "session.new_layer" and len(call) == 6, call
+    return json.loads(call[5])
 
 
 class FakeRex:
@@ -430,28 +473,96 @@ def rex_warnings(out: dict[str, Any]) -> list[str]:
     return [w for w in out["warnings"] if w.startswith("rex:")]
 
 
-def test_init_in_rex_opens_mt_watch_beside_this_block(mt, git_repo, isolate, fake_rex, run_state):
+def test_init_in_rex_opens_mt_watch_in_a_floating_layer(mt, git_repo, isolate, fake_rex, run_state):
     out = init(mt, git_repo)
     run = out["state_dir"]
-    assert fake_rex.calls() == [
-        [
-            "split", "-b", ANCHOR, "--focus=false", "--json", "--label", "make-task",
-            "--", sys.executable, str(MT_PATH.resolve()), "--run", run, "watch",
-        ]
-    ]  # fmt: skip
+    calls = fake_rex.calls()
+    assert [c[:2] for c in calls] == [["whoami", "--json"], ["api", "call"]]
+    assert calls[0] == ["whoami", "--json"]
+    assert calls[1][:5] == ["api", "call", "-s", ANCHOR, "session.new_layer"]
+    assert layer_args(calls[1]) == {
+        "bounds": [0.03, 0.0, 0.94, 0.24],
+        "focus": False,
+        "layout": {
+            "block": {
+                "flavor": "com.superlogical.terminal.shell",
+                "label": "make-task",
+                "options": {"command": watch_command(run)},
+            }
+        },
+        "window_id": WINDOW,
+    }
+    assert MT.REX_WATCH_BOUNDS == [0.03, 0.0, 0.94, 0.24]
     assert rex_warnings(out) == []
     assert run_state(Path(run))["rex_watch_block"] == new_block(1)
     assert watch_file(isolate).read_text() == new_block(1) + "\n"
+
+
+def test_a_failing_whoami_leaves_the_window_out(mt, git_repo, isolate, fake_rex, monkeypatch, run_state):
+    monkeypatch.setenv("FAKE_REX_WHOAMI_FAIL", "1")
+    out = init(mt, git_repo)
+    calls = fake_rex.calls()
+    assert [c[0] for c in calls] == ["whoami", "api"]
+    assert "window_id" not in layer_args(calls[1])
+    assert rex_warnings(out) == []
+    assert run_state(Path(out["state_dir"]))["rex_watch_block"] == new_block(1)
+
+
+def test_a_failing_new_layer_falls_back_to_a_split(mt, git_repo, isolate, fake_rex, monkeypatch, run_state):
+    monkeypatch.setenv("FAKE_REX_LAYER_FAIL", "1")
+    out = init(mt, git_repo)
+    run = out["state_dir"]
+    calls = fake_rex.calls()
+    assert [c[0] for c in calls] == ["whoami", "api", "split"]
+    assert calls[2] == [
+        "split", "-b", ANCHOR, "--focus=false", "--json", "--label", "make-task", "--", *watch_command(run),
+    ]  # fmt: skip
+    assert rex_warnings(out) == [LAYER_FAILED]
+    assert run_state(Path(run))["rex_watch_block"] == new_block(2)
+    assert watch_file(isolate).read_text() == new_block(2) + "\n"
+
+
+@pytest.mark.parametrize(
+    "layer_out",
+    [
+        json.dumps({"layer_id": "layer:01a252c0-49cd-7dde-bd80-000000000001", "block_ids": [], "revision": 5}),
+        json.dumps({"layer_id": None, "block_ids": None, "revision": 5}),
+        "",
+    ],
+)
+def test_new_layer_without_a_block_id_falls_back_to_a_split(mt, git_repo, isolate, fake_rex, monkeypatch, layer_out):
+    monkeypatch.setenv("FAKE_REX_LAYER_OUT", layer_out)
+    out = init(mt, git_repo)
+    assert [c[0] for c in fake_rex.calls()] == ["whoami", "api", "split"]
+    warnings = rex_warnings(out)
+    assert len(warnings) == 1
+    assert warnings[0].startswith("rex: no new block id in the session.new_layer output ")
+    assert warnings[0].endswith("; opening mt watch in a split")
+    assert watch_file(isolate).read_text() == new_block(2) + "\n"
 
 
 def test_a_second_init_in_the_same_block_closes_the_earlier_watch_block(mt, git_repo, isolate, fake_rex, run_state):
     init(mt, git_repo, "First task")
     out = init(mt, git_repo, "Second task")
     calls = fake_rex.calls()
-    assert [c[:2] for c in calls] == [["split", "-b"], ["block", "close"], ["split", "-b"]]
-    assert calls[1] == ["block", "close", new_block(1)]
+    assert [c[:2] for c in calls] == [
+        ["whoami", "--json"], ["api", "call"], ["block", "close"], ["whoami", "--json"], ["api", "call"],
+    ]  # fmt: skip
+    assert calls[2] == ["block", "close", new_block(1)]
     assert run_state(Path(out["state_dir"]))["rex_watch_block"] == new_block(2)
     assert watch_file(isolate).read_text() == new_block(2) + "\n"
+
+
+def test_a_second_init_closes_an_earlier_split_block_and_floats(mt, git_repo, isolate, fake_rex, monkeypatch):
+    monkeypatch.setenv("FAKE_REX_LAYER_FAIL", "1")
+    init(mt, git_repo, "First task")  # an older Rex: the watch went to a split
+    monkeypatch.delenv("FAKE_REX_LAYER_FAIL")
+    out = init(mt, git_repo, "Second task")
+    calls = fake_rex.calls()
+    assert [c[0] for c in calls] == ["whoami", "api", "split", "block", "whoami", "api"]
+    assert calls[3] == ["block", "close", new_block(2)]
+    assert rex_warnings(out) == []
+    assert watch_file(isolate).read_text() == new_block(3) + "\n"
 
 
 def test_init_from_another_block_leaves_the_first_blocks_watch_alone(mt, git_repo, isolate, fake_rex, monkeypatch):
@@ -459,49 +570,63 @@ def test_init_from_another_block_leaves_the_first_blocks_watch_alone(mt, git_rep
     monkeypatch.setenv("REX_BLOCK", OTHER_ANCHOR)
     init(mt, git_repo, "Second task")
     calls = fake_rex.calls()
-    assert [c[0] for c in calls] == ["split", "split"]
-    assert calls[1][2] == OTHER_ANCHOR
+    assert [c[0] for c in calls] == ["whoami", "api", "whoami", "api"]
+    assert calls[1][3] == ANCHOR
+    assert calls[3][3] == OTHER_ANCHOR
     assert watch_file(isolate).read_text() == new_block(1) + "\n"
     assert watch_file(isolate, OTHER_ANCHOR).read_text() == new_block(2) + "\n"
 
 
 def test_a_failed_close_of_the_earlier_block_still_opens_the_new_one(mt, git_repo, isolate, fake_rex, monkeypatch):
     init(mt, git_repo, "First task")
-    monkeypatch.setenv("FAKE_REX_EXIT", "1")  # the earlier block is gone already
+    monkeypatch.setenv("FAKE_REX_EXIT", "1")  # the earlier block is gone already; only `block close` fails
     out = init(mt, git_repo, "Second task")
-    assert [c[0] for c in fake_rex.calls()] == ["split", "block", "split"]
+    assert [c[0] for c in fake_rex.calls()] == ["whoami", "api", "block", "whoami", "api"]
     assert rex_warnings(out) == []
     assert watch_file(isolate).read_text() == new_block(2) + "\n"
 
 
 def test_the_anchor_id_listed_first_is_never_recorded(mt, git_repo, isolate, fake_rex, monkeypatch, run_state):
     # no block_ids: the id is taken from the text, where the anchor's id comes first
+    monkeypatch.setenv("FAKE_REX_LAYER_FAIL", "1")
     monkeypatch.setenv("FAKE_REX_SPLIT_OUT", json.dumps({"anchor_id": ANCHOR, "created": new_block(7)}))
     out = init(mt, git_repo)
-    assert rex_warnings(out) == []
+    assert rex_warnings(out) == [LAYER_FAILED]
     assert run_state(Path(out["state_dir"]))["rex_watch_block"] == new_block(7)
     assert watch_file(isolate).read_text() == new_block(7) + "\n"
+
+
+def test_a_new_layer_naming_this_block_first_records_the_new(mt, git_repo, isolate, fake_rex, monkeypatch, run_state):
+    monkeypatch.setenv("FAKE_REX_LAYER_OUT", json.dumps({"block_ids": [ANCHOR, new_block(9)], "revision": 5}))
+    out = init(mt, git_repo)
+    assert [c[0] for c in fake_rex.calls()] == ["whoami", "api"]
+    assert rex_warnings(out) == []
+    assert run_state(Path(out["state_dir"]))["rex_watch_block"] == new_block(9)
 
 
 def test_a_watch_file_naming_this_block_never_closes_it(mt, git_repo, isolate, fake_rex):
     isolate.state_home.mkdir(parents=True, exist_ok=True)
     watch_file(isolate).write_text(ANCHOR + "\n")
     init(mt, git_repo)
-    assert [c[0] for c in fake_rex.calls()] == ["split"]
+    assert [c[0] for c in fake_rex.calls()] == ["whoami", "api"]
 
 
 def test_a_failing_rex_split_warns_and_init_succeeds(mt, git_repo, isolate, fake_rex, monkeypatch, run_state):
+    monkeypatch.setenv("FAKE_REX_LAYER_FAIL", "1")
     monkeypatch.setenv("FAKE_REX_SPLIT_FAIL", "1")
     out = init(mt, git_repo)
-    assert rex_warnings(out) == ["rex: split failed: rex: block not found; no mt watch block"]
+    assert rex_warnings(out) == [LAYER_FAILED, "rex: split failed: rex: block not found; no mt watch block"]
     assert run_state(Path(out["state_dir"]))["rex_watch_block"] is None
     assert not watch_file(isolate).exists()
 
 
 def test_split_output_without_a_new_block_id_warns(mt, git_repo, isolate, fake_rex, monkeypatch, run_state):
+    monkeypatch.setenv("FAKE_REX_LAYER_FAIL", "1")
     monkeypatch.setenv("FAKE_REX_SPLIT_OUT", json.dumps({"anchor_id": ANCHOR, "block_ids": [ANCHOR]}))
     out = init(mt, git_repo)
-    assert len(rex_warnings(out)) == 1 and "no new block id" in rex_warnings(out)[0]
+    warnings = rex_warnings(out)
+    assert len(warnings) == 2 and warnings[0] == LAYER_FAILED
+    assert "no new block id in the rex split output" in warnings[1]
     assert run_state(Path(out["state_dir"]))["rex_watch_block"] is None
     assert not watch_file(isolate).exists()
 
