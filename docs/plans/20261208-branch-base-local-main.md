@@ -140,15 +140,15 @@
 - Modify: `skills/make-task/scripts/mt`
 - Modify: `skills/make-task/tests/test_review.py`
 
-- [ ] change `default_branch_refs` so a stored `base_ref` comes first (no duplicate); update the docstrings of
+- [x] change `default_branch_refs` so a stored `base_ref` comes first (no duplicate); update the docstrings of
       `default_branch_refs`, `merge_base`, `rebase_target` and the verify-final paragraph of the module
       docstring
-- [ ] write tests: `base_ref` = `main` with `main` ahead of origin: `git rebase --onto main <review_base>` after
+- [x] write tests: `base_ref` = `main` with `main` ahead of origin: `git rebase --onto main <review_base>` after
       `main` moved → `unchanged`; the same with an extra content commit → `changed`; squash only → `unchanged`;
       without `base_ref` the existing behavior holds (existing tests stay green)
-- [ ] write a test that `default_branch_refs` orders `base_ref` first for `main`, `origin/main`, and keeps
+- [x] write a test that `default_branch_refs` orders `base_ref` first for `main`, `origin/main`, and keeps
       today's list without it
-- [ ] run tests - must pass before next task
+- [x] run tests - must pass before next task
 
 ### Task 3: SKILL.md — Exec step 1, Brainstorm step 4, Recovery
 

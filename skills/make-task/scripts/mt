@@ -287,8 +287,9 @@ saves the round's summary `live` when it changed. `review result` records a roun
 round's, `deferred` collects every round's deferred findings since the last `--confirming`
 round (the leftovers fix round settles them). `review verify-final` prints `unchanged` or `changed`, sets
 review_stale and stamps verified_sha: HEAD's tree must equal reviewed_sha's tree
-replayed onto HEAD's merge-base with origin/<default> (or <default>); a conflicting
-replay is `changed`, and with no rebase target the trees are compared as they are.
+replayed onto HEAD's merge-base with the rebase target, the first of base_ref (when set),
+origin/<default> and <default> that resolves; a conflicting replay is `changed`, and with
+no rebase target the trees are compared as they are.
 Uncommitted changes outside `.revmux/` are `changed` too, and so are changes to the
 stash_paths until `stash_restored` records that the restore put them back.
 
@@ -2312,13 +2313,17 @@ def cmd_refresh(args: argparse.Namespace) -> int:
 
 
 def default_branch_refs(state: dict[str, Any]) -> list[str]:
-    """The default branch's refs to try, in order: origin/<default> (with origin), then <default>."""
+    """The default branch's refs to try, in order: base_ref (when `branch-base` stored one), then
+    origin/<default> (with origin), then <default>, each once."""
     default = state["default_branch"]
-    return ([f"origin/{default}"] if state.get("has_origin") else []) + [default]
+    refs = ([f"origin/{default}"] if state.get("has_origin") else []) + [default]
+    base_ref = state.get("base_ref")
+    return [base_ref] + [r for r in refs if r != base_ref] if base_ref else refs
 
 
 def merge_base(state: dict[str, Any], toplevel: str) -> str:
-    """Merge-base of HEAD with the default branch (origin/<default>, else local <default>)."""
+    """Merge-base of HEAD with the default branch: the first of default_branch_refs (base_ref, origin/<default>,
+    <default>) that has one."""
     refs = default_branch_refs(state)
     for ref in refs:
         base = git("merge-base", ref, "HEAD", cwd=toplevel, check=False)
@@ -3250,7 +3255,8 @@ def diff_fingerprint(toplevel: str, base: str, tip: str) -> str:
 
 
 def rebase_target(state: dict[str, Any], toplevel: str) -> tuple[str | None, list[str]]:
-    """The first of origin/<default> (with origin) and <default> that resolves, and the names tried."""
+    """The first of default_branch_refs (base_ref, origin/<default> with origin, <default>) that resolves, and
+    the names tried."""
     tried = default_branch_refs(state)
     for name in tried:
         if commit_of(name, toplevel):
