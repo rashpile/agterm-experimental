@@ -161,29 +161,29 @@
 - Create: `skills/make-task/assets/prompts/prover.md`
 - Create or modify: a test in `skills/make-task/tests/` (e.g. `test_skill_md.py` or a new `test_prover.py`)
 
-- [ ] write `assets/prompts/prover.md` as a plain prompt (no wrapper fence) with placeholders
+- [x] write `assets/prompts/prover.md` as a plain prompt (no wrapper fence) with placeholders
       `DESIGN_FILE_PATH`, `TOPLEVEL`, `PROOF_SHA`, `PROOF_FILE_PATH`, `PROOF_DIR`: it walks each scenario of the
       design's Scenarios section as its user would, following the Proof recipe; project check mechanisms
       first, then a real run of the built version at `PROOF_SHA` (CLI, local server + headless browser,
       agtermctl for agterm)
-- [ ] status definitions: `pass`; `fail` only for an observed mismatch with Expected / Got and a reproduction;
+- [x] status definitions: `pass`; `fail` only for an observed mismatch with Expected / Got and a reproduction;
       `blocked` when it could not check (no safe way, missing environment, screen or permission needed) with
       the missing condition; `n/a` only for a surface outside the task, with the reason and what covers it; no
       result = `blocked`
-- [ ] safety and environment: nothing irreversible or sent outside, no real user data (disposable copies under
+- [x] safety and environment: nothing irreversible or sent outside, no real user data (disposable copies under
       `PROOF_DIR/tmp`), own free ports and a check that the answering server is the one it started, a timeout
       on every command, no git state change (no commit, stash, checkout, reset, push), no edit in `TOPLEVEL`,
       no questions; every started PID appended to `PROOF_DIR/pids`, earlier attempt's PIDs stopped first, all
       stopped and `PROOF_DIR/tmp` removed at the end
-- [ ] screenshots: only where a scenario has a visible UI, at most two per scenario named `s<k>.png` or
+- [x] screenshots: only where a scenario has a visible UI, at most two per scenario named `s<k>.png` or
       `s<k>-before.png`/`s<k>-after.png` in `PROOF_DIR`, cropped to the relevant part, at the width checked,
       demo data only; CLI/API scenarios get an output excerpt; `proof.md` in the shape of Technical Details,
       images linked as `proof/<file>`, plus the conditions under which a fix takes effect when they matter;
       the examples in the prompt are generic (no device or project named)
-- [ ] write a test: the file exists, every placeholder above appears, every token matching
+- [x] write a test: the file exists, every placeholder above appears, every token matching
       `\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b|\bTOPLEVEL\b` is one of the five, and it names no `mt` command (the
       orchestrator owns those)
-- [ ] run tests - must pass before next task
+- [x] run tests - must pass before next task
 
 ### Task 4: SKILL.md — scenario question, proof step, outcome
 

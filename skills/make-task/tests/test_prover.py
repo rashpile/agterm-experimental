@@ -1,0 +1,60 @@
+"""assets/prompts/prover.md, the prover's prompt the orchestrator fills for the Completion proof step."""
+
+from __future__ import annotations
+
+import re
+
+from conftest import MT
+from test_profile import mt_command_re
+
+PROVER = MT.ASSETS / "prompts" / "prover.md"
+PLACEHOLDERS = {"DESIGN_FILE_PATH", "TOPLEVEL", "PROOF_SHA", "PROOF_FILE_PATH", "PROOF_DIR"}
+TOKEN = re.compile(r"\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b|\bTOPLEVEL\b")
+
+
+def prover_text() -> str:
+    return PROVER.read_text(encoding="utf-8")
+
+
+def test_prover_prompt_is_a_plain_prompt() -> None:
+    """Used as written after substitution: no wrapper fence to strip, no fence at all."""
+    text = prover_text()
+    assert text.strip()
+    assert not any(line.lstrip().startswith("```") for line in text.splitlines())
+
+
+def test_prover_prompt_uses_exactly_the_five_placeholders() -> None:
+    """Every placeholder the orchestrator substitutes appears, and no other token would be left unsubstituted."""
+    found = set(TOKEN.findall(prover_text()))
+    assert found == PLACEHOLDERS
+
+
+def test_prover_prompt_names_no_mt_command() -> None:
+    """The orchestrator owns the `mt` calls (head, checkpoint, artifact); the prover only writes files."""
+    pattern = mt_command_re()
+    hits = [line for line in prover_text().splitlines() if pattern.search(line)]
+    assert hits == []
+
+
+def test_prover_prompt_carries_the_statuses_safety_and_frames() -> None:
+    """The rules the proof's result depends on are in the prompt, worded as the plan says."""
+    text = " ".join(prover_text().split())
+    for status in ("`pass`", "`fail`", "`blocked`", "`n/a`"):
+        assert f"- {status}:" in text
+    assert "A scenario you did not get a result for is `blocked`, never `pass`." in text
+    assert "Expected" in text and "Got" in text and "Missing:" in text and "Reason:" in text
+    assert "PROOF_DIR/pids" in text and "PROOF_DIR/tmp" in text
+    assert "no commit, stash, checkout" in text and "no edit of any file in TOPLEVEL" in text
+    assert "NEVER ask anyone anything" in text
+    assert "At most two per scenario" in text
+    assert "`s<k>.png`" in text and "`s<k>-before.png`" in text and "`s<k>-after.png`" in text
+    assert "Commit: PROOF_SHA · Checked:" in text
+    assert "![1 after](proof/s1-after.png)" in text
+    assert "Link frames as `proof/<file>`" in text
+
+
+def test_prover_prompt_examples_are_generic() -> None:
+    """No device or project named in the examples."""
+    lowered = prover_text().lower()
+    for name in ("ipad", "iphone", "agterm-experimental", "make-task", "revmux", "plannotator"):
+        assert name not in lowered
