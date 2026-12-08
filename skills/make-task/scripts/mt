@@ -41,6 +41,9 @@ Usage:
     mt [--run DIR] revmux archive --task T --from DIR --to DIR
     mt [--run DIR] watch [--interval S] [--once] [--progress]
     mt serve
+    mt [--run DIR] changes open [--agterm]
+    mt [--run DIR] changes close
+    mt [--run DIR] changes take
     mt [--run DIR] changes supervise --port P      (internal)
     mt profile resolve|check|status|install-default [--profile NAME | --dir DIR]
     mt profile import ID --source S [--replace] [--profile NAME | --dir DIR]
@@ -181,6 +184,15 @@ annotated or dismissed record from stdout, or `ended` with reason `worktree remo
 plannotator because the tree went) or `closed by the run` (the `closing` marker names its pid;
 the marker is deleted). Other endings are a log line. It removes session.json while it names
 its pid. Neither writes state.json.
+`changes open` runs changes_ensure and prints {"url" (http://127.0.0.1:<port>/), "port", "pid",
+"reused"}; with --agterm it then runs `agtermctl session overlay open --url <url> --companion --js
+--follow --target <AGTERM_SESSION_ID, else state agterm_session>` (each call one more page row), and
+any failure goes to stderr, held until Enter on a tty, exit 1. `changes close` writes the
+`closing` marker with the live pid, SIGTERMs it while it is a plannotator process, waits up to
+CHANGES_CLOSE_WAIT s for session.json to go and prints {"closed": bool}; failures only warn.
+`changes take` hands over the reviews/*.json not yet in state `changes_taken` (a missing key is
+empty), oldest first: it appends their names there, adds one event each and prints {"reviews":
+[{"file", "decision", "message", "reason", "finished"}]}.
 
 Watch: `watch` draws the run as text (watch_frame): title, repo · branch · worktree or in
 place, the dashboard addresses when the server answers (probed every WATCH_PROBE_EVERY s),
@@ -835,9 +847,10 @@ def agterm_session() -> str | None:
     return os.environ["AGTERM_SESSION_ID"]
 
 
-def agtermctl(*args: str, timeout: float | None = None) -> AgCall:
-    """The one place mt runs agtermctl (default timeout AGTERM_TIMEOUT). Outside agterm nothing runs."""
-    if agterm_session() is None:
+def agtermctl(*args: str, timeout: float | None = None, anywhere: bool = False) -> AgCall:
+    """The one place mt runs agtermctl (default timeout AGTERM_TIMEOUT). Outside agterm nothing runs, unless
+    `anywhere` (the caller names its target session itself)."""
+    if not anywhere and agterm_session() is None:
         return AgCall(None, "", "not in agterm")
     exe = shutil.which("agtermctl")
     if exe is None:
@@ -5403,6 +5416,126 @@ def cmd_changes_supervise(args: argparse.Namespace) -> int:
     return changes_supervise(resolve_run(args.run), args.port)
 
 
+def changes_open_agterm(run: Path, url: str) -> None:
+    """Open url as a page companion of the session this command runs in (AGTERM_SESSION_ID: the dashboard's
+    command overlay), else of the run's agterm_session. Raises MtError."""
+    target = os.environ.get("AGTERM_SESSION_ID") or load(run).get("agterm_session")
+    if not target:
+        raise MtError("no agterm session to open the Changes page in (AGTERM_SESSION_ID unset, the run has none)")
+    argv = ["session", "overlay", "open", "--url", url, "--companion", "--js", "--follow", "--target", target]
+    r = agtermctl(*argv, anywhere=True)
+    if not r.ok:
+        raise MtError(f"agtermctl session overlay open failed: {r.why()}")
+
+
+def cmd_changes_open(args: argparse.Namespace) -> int:
+    """Start or reuse the session; print {"url", "port", "pid", "reused"}. With --agterm also open it as a page
+    companion; any failure is printed to stderr and, on a tty, kept until Enter (the command overlay closes when
+    this exits); exit 1."""
+    if not args.agterm:
+        info = changes_ensure(resolve_run(args.run))
+        print(json.dumps({"url": f"http://{SERVE_LOOPBACK}:{info['port']}/", **info}))
+        return 0
+    try:
+        run = resolve_run(args.run)
+        info = changes_ensure(run)
+        url = f"http://{SERVE_LOOPBACK}:{info['port']}/"
+        print(json.dumps({"url": url, **info}))
+        changes_open_agterm(run, url)
+    except (MtError, OSError) as e:
+        print(f"mt: error: changes open: {e}", file=sys.stderr)
+        if sys.stdin.isatty():
+            with contextlib.suppress(EOFError, KeyboardInterrupt):
+                input("press Enter to close")
+        return 1
+    return 0
+
+
+def cmd_changes_close(args: argparse.Namespace) -> int:
+    """End the live session: write the `closing` marker with its pid, SIGTERM it while it is a plannotator
+    process, wait up to CHANGES_CLOSE_WAIT s for session.json to go; print {"closed": bool}. Failures only
+    warn."""
+    run = resolve_run(args.run)
+    closed = False
+    sess = read_changes_session(run)
+    try:
+        if sess is not None:
+            pid = sess["pid"]
+            signalled = False
+            with changes_lock(run):
+                cur = read_changes_session(run)
+                if cur is not None and cur["pid"] == pid and pid_alive(pid) and is_plannotator(pid):
+                    atomic_write(changes_closing_path(run), f"{pid}\n")
+                    os.kill(pid, signal.SIGTERM)
+                    signalled = True
+            if signalled:
+                deadline = time.monotonic() + CHANGES_CLOSE_WAIT
+                while True:
+                    cur = read_changes_session(run)
+                    if cur is None or cur["pid"] != pid:
+                        closed = True
+                        break
+                    if time.monotonic() >= deadline:
+                        warn(f"changes close: session.json still names pid {pid} after {CHANGES_CLOSE_WAIT:g} s")
+                        break
+                    time.sleep(CHANGES_POLL)
+    except OSError as e:
+        warn(f"changes close: {e}")
+    print(json.dumps({"closed": closed}))
+    return 0
+
+
+CHANGES_TAKE_EVENTS = {
+    "approved": "Changes: user approved",
+    "annotated": "Changes: user annotations taken",
+    "dismissed": "Changes: dismissed",
+}
+
+
+def cmd_changes_take(args: argparse.Namespace) -> int:
+    """Hand the orchestrator the reviews/*.json records it has not taken, oldest first: their names go to state
+    `changes_taken`, one event each; print {"reviews": [{"file", "decision", "message", "reason", "finished"}]}."""
+    run = resolve_run(args.run)
+    state = load(run)
+    taken = state.get("changes_taken")
+    taken = [x for x in taken if isinstance(x, str)] if isinstance(taken, list) else []
+    seen = set(taken)
+    d = changes_reviews_dir(run)
+    out: list[dict[str, Any]] = []
+    for path in sorted(d.glob("*.json")) if d.is_dir() else []:
+        if path.name in seen:
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            warn(f"changes take: {path.name} unreadable: {e}")
+            continue
+        if not isinstance(data, dict):
+            warn(f"changes take: {path.name} is not a record")
+            continue
+        decision = data.get("decision")
+        if decision == "ended":
+            text = f"Changes: session ended ({data.get('reason') or 'unknown'})"
+        else:
+            text = CHANGES_TAKE_EVENTS.get(decision, f"Changes: {decision}")
+        taken.append(path.name)
+        add_event(state, text)
+        out.append(
+            {
+                "file": path.name,
+                "decision": decision,
+                "message": data.get("message") or "",
+                "reason": data.get("reason"),
+                "finished": data.get("finished"),
+            }
+        )
+    if out:
+        state["changes_taken"] = taken
+        save(run, state)
+    print(json.dumps({"reviews": out}, ensure_ascii=False))
+    return 0
+
+
 # ---------------------------------------------------------------- serve
 
 SERVE_PORT = 8733
@@ -6418,6 +6551,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     a.add_argument("--port", type=int, required=True, metavar="P")
     a.set_defaults(func=cmd_changes_supervise)
+    a = ch.add_parser("open", help='start or reuse the session; print {"url", "port", "pid", "reused"}')
+    a.add_argument(
+        "--agterm",
+        action="store_true",
+        help="also open it as a page companion of this agterm session (the dashboard's command overlay); "
+        "an error stays on screen until Enter",
+    )
+    a.set_defaults(func=cmd_changes_open)
+    a = ch.add_parser("close", help='end the live session before `mt done`; print {"closed": bool}')
+    a.set_defaults(func=cmd_changes_close)
+    a = ch.add_parser(
+        "take", help="hand over the decisions not taken yet (state changes_taken, one event each); print them"
+    )
+    a.set_defaults(func=cmd_changes_take)
 
     # every profile command names its profile the same way: --profile NAME or --dir DIR, never --run
     def target_parser(dir_help: str) -> argparse.ArgumentParser:

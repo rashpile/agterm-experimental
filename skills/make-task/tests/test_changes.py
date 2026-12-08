@@ -366,3 +366,199 @@ def test_parse_decision_takes_the_whole_text_or_the_last_record_line():
     assert MT.parse_decision(b"starting\n" + json.dumps(rec).encode() + b"\n") == rec
     assert MT.parse_decision(b'{"decision": "approved"}') is None
     assert MT.parse_decision(b"") is None
+
+
+# ---------------------------------------------------------------- open
+
+
+def overlay_calls(isolate: Any) -> list[list[str]]:
+    return [c for c in isolate.agterm_calls() if c[:3] == ["session", "overlay", "open"]]
+
+
+def test_open_prints_the_url_and_reuses_the_session(mt, git_repo, fake_plannotator, isolate):
+    run = changes_run(mt, git_repo)
+    r = mt("--run", str(run), "changes", "open")
+    assert r.code == 0, r.err
+    got = r.json()
+    assert list(got) == ["url", "port", "pid", "reused"]
+    assert got["url"] == f"http://127.0.0.1:{got['port']}/"
+    assert got["reused"] is False and got["pid"] == session(run)["pid"]
+    again = mt("--run", str(run), "changes", "open").json()
+    assert again == {**got, "reused": True}
+    assert isolate.agterm_calls() == []  # without --agterm nothing opens
+
+
+def test_open_agterm_opens_a_companion_page_on_the_overlay_session(
+    mt, git_repo, fake_plannotator, isolate, monkeypatch
+):
+    run = changes_run(mt, git_repo)
+    edit_state(run, agterm_session="RUN-SESSION")
+    monkeypatch.setenv("AGTERM_SESSION_ID", "INDEX-SESSION")
+    r = mt("--run", str(run), "changes", "open", "--agterm")
+    assert r.code == 0, r.err
+    url = r.json()["url"]
+    assert overlay_calls(isolate) == [
+        ["session", "overlay", "open", "--url", url, "--companion", "--js", "--follow", "--target", "INDEX-SESSION"]
+    ]
+
+
+def test_open_agterm_falls_back_to_the_runs_agterm_session(mt, git_repo, fake_plannotator, isolate):
+    run = changes_run(mt, git_repo)
+    edit_state(run, agterm_session="RUN-SESSION")
+    r = mt("--run", str(run), "changes", "open", "--agterm")
+    assert r.code == 0, r.err
+    [call] = overlay_calls(isolate)
+    assert call[4] == r.json()["url"] and "--companion" in call
+    assert call[-2:] == ["--target", "RUN-SESSION"]
+
+
+def test_a_failing_open_agterm_exits_1_with_the_message(mt, git_repo, fake_plannotator, isolate, monkeypatch):
+    run = changes_run(mt, git_repo)
+    monkeypatch.setenv("AGTERM_SESSION_ID", "S1")
+    monkeypatch.setenv("FAKE_AGTERMCTL_FAIL", "session overlay open")
+    r = mt("--run", str(run), "changes", "open", "--agterm")
+    assert r.code == 1
+    assert "agtermctl session overlay open failed" in r.err
+    assert "forced failure" in r.err
+
+
+def test_open_agterm_without_a_session_or_review_base_exits_1(mt, git_repo, fake_plannotator, isolate):
+    run = changes_run(mt, git_repo)
+    r = mt("--run", str(run), "changes", "open", "--agterm")
+    assert r.code == 1
+    assert "no agterm session" in r.err
+    bare = init_run(mt, git_repo, title="No base")
+    r = mt("--run", str(bare), "changes", "open", "--agterm")
+    assert r.code == 1 and "no changes yet" in r.err
+    assert overlay_calls(isolate) == []
+
+
+def test_a_failing_open_agterm_waits_for_enter_on_a_tty(mt, git_repo, monkeypatch):
+    run = init_run(mt, git_repo)  # no review_base: fails before any start
+    prompts: list[str] = []
+
+    class Tty:
+        def isatty(self) -> bool:
+            return True
+
+    monkeypatch.setattr(MT.sys, "stdin", Tty())
+    monkeypatch.setattr("builtins.input", lambda prompt="": prompts.append(prompt) or "")
+    r = mt("--run", str(run), "changes", "open", "--agterm")
+    assert r.code == 1 and "no changes yet" in r.err
+    assert prompts == ["press Enter to close"]
+
+
+def test_a_failing_open_without_agterm_is_an_ordinary_error(mt, git_repo, monkeypatch):
+    run = init_run(mt, git_repo)
+    monkeypatch.setattr("builtins.input", lambda prompt="": pytest.fail("open without --agterm never waits"))
+    r = mt("--run", str(run), "changes", "open")
+    assert r.code == 1 and "mt: error: no changes yet" in r.err
+
+
+# ---------------------------------------------------------------- close
+
+
+def test_close_ends_a_live_session_with_a_closed_by_the_run_record(mt, git_repo, fake_plannotator):
+    run = changes_run(mt, git_repo)
+    got = MT.changes_ensure(run)
+    r = mt("--run", str(run), "changes", "close")
+    assert r.code == 0, r.err
+    assert r.json() == {"closed": True}
+    assert session(run) is None
+    assert wait_for(lambda: not MT.pid_alive(got["pid"]))
+    [rec] = reviews(run)
+    assert rec["decision"] == "ended" and rec["reason"] == "closed by the run"
+    assert not MT.changes_closing_path(run).exists()
+
+
+def test_close_without_a_session_prints_closed_false(mt, git_repo):
+    run = changes_run(mt, git_repo)
+    r = mt("--run", str(run), "changes", "close")
+    assert r.code == 0, r.err
+    assert r.json() == {"closed": False}
+    assert not MT.changes_dir(run).exists()
+
+
+def test_close_never_signals_a_pid_that_is_not_plannotator(mt, git_repo):
+    run = changes_run(mt, git_repo)
+    sleeper = subprocess.Popen(["sleep", "30"])
+    try:
+        MT.changes_dir(run).mkdir()
+        MT.changes_session_path(run).write_text(json.dumps({"pid": sleeper.pid, "port": MT.free_port()}))
+        r = mt("--run", str(run), "changes", "close")
+        assert r.code == 0 and r.json() == {"closed": False}
+        assert sleeper.poll() is None
+        assert not MT.changes_closing_path(run).exists()
+    finally:
+        sleeper.kill()
+        sleeper.wait()
+
+
+def test_close_warns_when_the_session_outlives_the_wait(mt, git_repo, fake_plannotator, monkeypatch):
+    run = changes_run(mt, git_repo)
+    monkeypatch.setenv("FAKE_PLANNOTATOR_IGNORE_TERM", "1")
+    got = MT.changes_ensure(run)
+    assert wait_for(lambda: fake_plannotator.calls())  # its handler is set
+    monkeypatch.setattr(MT, "CHANGES_CLOSE_WAIT", 0.3)
+    r = mt("--run", str(run), "changes", "close")
+    assert r.code == 0
+    assert r.json() == {"closed": False}
+    assert "still names pid" in r.err
+    assert MT.changes_closing_path(run).read_text().strip() == str(got["pid"])
+
+
+# ---------------------------------------------------------------- take
+
+
+def test_take_returns_each_record_once_oldest_first_with_events(mt, git_repo, run_state):
+    run = changes_run(mt, git_repo)
+    state = MT.load(run)
+    assert "changes_taken" not in state  # an old state: the key is missing
+    first = MT.write_changes_review(run, {"decision": "annotated", "message": "rename x", "finished": 1.0})
+    second = MT.write_changes_review(
+        run, {"decision": "ended", "message": "", "reason": "worktree removed", "finished": 2.0}
+    )
+    r = mt("--run", str(run), "changes", "take")
+    assert r.code == 0, r.err
+    assert r.json() == {
+        "reviews": [
+            {"file": first.name, "decision": "annotated", "message": "rename x", "reason": None, "finished": 1.0},
+            {"file": second.name, "decision": "ended", "message": "", "reason": "worktree removed", "finished": 2.0},
+        ]
+    }
+    state = run_state(run)
+    assert state["changes_taken"] == [first.name, second.name]
+    texts = [e["text"] for e in state["events"]]
+    assert texts[-2:] == ["Changes: user annotations taken", "Changes: session ended (worktree removed)"]
+
+    again = mt("--run", str(run), "changes", "take")
+    assert again.json() == {"reviews": []}
+    assert run_state(run)["events"] == state["events"]
+
+    third = MT.write_changes_review(run, {"decision": "approved", "message": "", "finished": 3.0})
+    fourth = MT.write_changes_review(run, {"decision": "dismissed", "message": "", "finished": 4.0})
+    got = mt("--run", str(run), "changes", "take").json()["reviews"]
+    assert [x["file"] for x in got] == [third.name, fourth.name]
+    texts = [e["text"] for e in run_state(run)["events"]]
+    assert texts[-2:] == ["Changes: user approved", "Changes: dismissed"]
+
+
+def test_take_with_no_reviews_prints_an_empty_list(mt, git_repo, run_state):
+    run = changes_run(mt, git_repo)
+    before = run_state(run)
+    r = mt("--run", str(run), "changes", "take")
+    assert r.code == 0, r.err
+    assert r.json() == {"reviews": []}
+    assert run_state(run) == before
+
+
+def test_take_skips_an_unreadable_record_with_a_warning(mt, git_repo, run_state):
+    run = changes_run(mt, git_repo)
+    MT.changes_reviews_dir(run).mkdir(parents=True)
+    (MT.changes_reviews_dir(run) / "20260101T000000.000000Z.json").write_text("{not json")
+    good = MT.write_changes_review(run, {"decision": "approved", "message": "", "finished": 1.0})
+    r = mt("--run", str(run), "changes", "take")
+    assert r.code == 0
+    assert [x["file"] for x in r.json()["reviews"]] == [good.name]
+    assert "unreadable" in r.err
+    assert run_state(run)["changes_taken"] == [good.name]

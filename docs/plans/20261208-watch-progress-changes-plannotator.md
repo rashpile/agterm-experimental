@@ -174,23 +174,23 @@
 - Modify: `skills/make-task/scripts/mt`
 - Modify: `skills/make-task/tests/test_changes.py`
 
-- [ ] add `mt changes open [--agterm]`: prints `{"url", "port", "pid", "reused"}` (`url` =
+- [x] add `mt changes open [--agterm]`: prints `{"url", "port", "pid", "reused"}` (`url` =
       `http://127.0.0.1:<port>/`); with `--agterm` opens it as a page companion per Technical Details (target,
       flags, error shown until Enter on a tty, exit 1)
-- [ ] add `mt changes close`: writes the `closing` marker, SIGTERM only when the pid is still a plannotator
+- [x] add `mt changes close`: writes the `closing` marker, SIGTERM only when the pid is still a plannotator
       process, waits up to `CHANGES_CLOSE_WAIT` for `session.json` to go, prints `{"closed": bool}`; failures
       only warn (exit 0)
-- [ ] add `mt changes take`: unseen `reviews/*.json` oldest first, appends names to state `changes_taken`
+- [x] add `mt changes take`: unseen `reviews/*.json` oldest first, appends names to state `changes_taken`
       (missing key = empty), one `event` per record ("Changes: user approved" / "Changes: user annotations
       taken" / "Changes: dismissed" / "Changes: session ended (<reason>)"), prints `{"reviews": [...]}` with
       `file`, `decision`, `message`, `reason`, `finished`
-- [ ] write tests: `open` JSON; `open --agterm` calls the fake agtermctl with the URL, `--companion` and the
+- [x] write tests: `open` JSON; `open --agterm` calls the fake agtermctl with the URL, `--companion` and the
       `AGTERM_SESSION_ID` target (fallback `agterm_session`); a failing `open --agterm` exits 1 with the message
       on stderr
-- [ ] write tests: `close` ends a live session with an `ended`/`closed by the run` record and the marker is
+- [x] write tests: `close` ends a live session with an `ended`/`closed by the run` record and the marker is
       gone; `close` with no session prints `{"closed": false}`; `take` returns each record once (second call
       empty), adds events, and works on a state without `changes_taken`
-- [ ] run tests - must pass before next task
+- [x] run tests - must pass before next task
 
 ### Task 4: `mt serve` answers `POST /<run>/changes`
 
