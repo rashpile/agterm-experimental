@@ -142,8 +142,9 @@ started, finished, tasks_done, tasks_total, all_runs_hash) into <root>/index.jso
 (`window.mtIndex(<json>)`), under a non-blocking flock on <root>/index.lock (given up after
 INDEX_LOCK_WAIT s), writing only when the index changed. A missing or broken index.json is
 rebuilt from every <root>/*/state.json; entries whose state.json is gone are dropped. init
-copies assets/index.html, the page of all runs, to <root>/index.html. Any index failure
-only warns.
+copies assets/index.html, the page of all runs, to <root>/index.html. `serve` at start writes
+index.html, the root's theme files and icon, and a rebuilt index.js when they are missing
+(ensure_root_pages), so / answers before any init of this version. Any index failure only warns.
 
 Serve: `serve` serves the state root over HTTP, read only (GET and HEAD, else 405) except for
 one route, POST /<run>/changes (below), one ThreadingHTTPServer per address, on 127.0.0.1 and the listen addresses of
@@ -1096,6 +1097,33 @@ def write_page_files(dest: Path, names: tuple[str, ...]) -> None:
     they write it). Raises OSError."""
     for name in names:
         atomic_write(dest / name, (ASSETS / name).read_bytes())
+
+
+def ensure_root_pages(root: Path) -> None:
+    """`serve` at start: the page of all runs and what it loads, for a state root no `mt init` of this version has
+    filled yet. Writes index.html and ROOT_PAGE_FILES from assets/ when missing, and index.json and index.js rebuilt
+    from every run's state.json when index.js is missing; an existing file is left as it is. A problem only warns."""
+    for name in ("index.html", *ROOT_PAGE_FILES):
+        if (root / name).exists():
+            continue
+        try:
+            atomic_write(root / name, (ASSETS / name).read_bytes())
+        except OSError as e:
+            warn(f"serve: cannot write {name} into {root}: {e}")
+    if (root / "index.js").exists():
+        return
+    try:
+        with index_lock(root) as locked:
+            if not locked:
+                warn(f"serve: index.js not written: another make-task command held {root / 'index.lock'}")
+                return
+            if (root / "index.js").exists():
+                return
+            index = rebuild_index(root)
+            atomic_write(root / "index.json", json.dumps(index, ensure_ascii=False, indent=1) + "\n")
+            atomic_write(root / "index.js", index_js(index))
+    except Exception as e:  # noqa: BLE001 - the index is UI only; a run's odd state.json must not stop the server
+        warn(f"serve: cannot write index.js into {root}: {e}")
 
 
 # ---------------------------------------------------------------- commands
@@ -6233,6 +6261,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     cfg = serve_config()
     root = state_root()
     root.mkdir(parents=True, exist_ok=True)
+    ensure_root_pages(root)
     srv = MtServe(root, cfg["listen"], cfg["port"])
     try:
         try:

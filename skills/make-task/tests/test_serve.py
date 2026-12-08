@@ -772,6 +772,88 @@ def test_cmd_serve_ctrl_c_exits_zero(mt, isolate, monkeypatch):
         s.listen()  # the server let the port go
 
 
+# ---------------------------------------------------------------- the root pages at serve start
+
+
+def root_run(root: Path, name: str = "repo-task-20261208-0100") -> Path:
+    run = root / name
+    run.mkdir(parents=True)
+    (run / "state.json").write_text(json.dumps({"title": "A task", "phases": []}))
+    return run
+
+
+def test_ensure_root_pages_writes_what_is_missing(tmp_path):
+    root = tmp_path / "state"
+    run = root_run(root)
+    MT.ensure_root_pages(root)
+    for name in ("index.html", *MT.ROOT_PAGE_FILES):
+        assert (root / name).read_bytes() == (MT.ASSETS / name).read_bytes(), name
+    assert run.name in (root / "index.js").read_text()
+    assert run.name in json.loads((root / "index.json").read_text())
+
+
+def test_ensure_root_pages_keeps_existing_files(tmp_path):
+    root = tmp_path / "state"
+    root_run(root)
+    for name in ("index.html", "index.js", "index.json", *MT.ROOT_PAGE_FILES):
+        (root / name).write_text(f"/* own {name} */")
+    MT.ensure_root_pages(root)
+    for name in ("index.html", "index.js", "index.json", *MT.ROOT_PAGE_FILES):
+        assert (root / name).read_text() == f"/* own {name} */", name
+
+
+def test_ensure_root_pages_only_warns_when_it_cannot_write(tmp_path, monkeypatch, capsys):
+    root = tmp_path / "state"
+    root.mkdir()
+
+    def fail(path: Path, data: Any) -> None:
+        raise OSError(f"read-only: {path.name}")
+
+    monkeypatch.setattr(MT, "atomic_write", fail)
+    MT.ensure_root_pages(root)
+    err = capsys.readouterr().err
+    assert "mt: warning:" in err and "index.html" in err and "index.js" in err
+
+
+def test_ensure_root_pages_survives_an_odd_state_json(tmp_path, capsys):
+    root = tmp_path / "state"
+    run = root_run(root)
+    (run / "state.json").write_text(json.dumps({"phases": 5}))  # valid JSON, not the shape run_summary reads
+    MT.ensure_root_pages(root)  # must not raise: serve starts anyway
+    assert (root / "index.html").is_file()
+    assert "mt: warning: serve: cannot write index.js" in capsys.readouterr().err
+
+
+def test_ensure_root_pages_leaves_the_index_to_the_lock_holder(tmp_path, monkeypatch, capsys):
+    root = tmp_path / "state"
+    root_run(root)
+
+    @MT.contextlib.contextmanager
+    def busy(_root: Path) -> Iterator[bool]:
+        yield False
+
+    monkeypatch.setattr(MT, "index_lock", busy)
+    MT.ensure_root_pages(root)
+    assert (root / "index.html").is_file() and not (root / "index.js").exists()
+    assert "index.lock" in capsys.readouterr().err
+
+
+def test_cmd_serve_writes_the_root_pages_before_it_serves(mt, isolate, monkeypatch):
+    port = free_port()
+    write_config(isolate, {"port": port})
+    run = root_run(isolate.state_home)
+    seen: dict[str, Any] = {}
+
+    def interrupt() -> None:
+        seen["root"] = request(port, "/").status
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(MT, "serve_wait", interrupt)
+    assert mt("serve").code == 0
+    assert seen["root"] == 200, "/ answers before any mt init"
+    assert run.name in (isolate.state_home / "index.js").read_text()
+
+
 def test_cmd_serve_refuses_a_bad_config(mt, isolate):
     write_config(isolate, {"listen": ["0.0.0.0"]})
     r = mt("serve")
