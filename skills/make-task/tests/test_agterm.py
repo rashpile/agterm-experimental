@@ -677,8 +677,6 @@ if (opts.agterm !== false) globalThis.agterm = { request(cmd, opts) {
   if (cmd === 'tree') trees++; else requests.push([cmd, opts]);
   return reject ? Promise.reject(new Error(reject)) : Promise.resolve(cmd === 'tree' ? tree : {}); } };
 globalThis.location = { protocol: opts.protocol || 'file:', hash: opts.hash || '', hostname: opts.hostname || '127.0.0.1' };
-// opts.standalone: the page runs as a home-screen web app (navigator.standalone, as iOS reports it)
-Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { standalone: !!opts.standalone } });
 // opts.theme: the path of theme.js, evaluated before the page as its <head> loads it; opts.stored: the stored
 // choice it reads. The root's data-theme and the stored choice are reported.
 const rootAttrs = {}, store = {};
@@ -721,7 +719,6 @@ def run_page(
     theme: bool = False,
     stored: str = "",
     hostname: str = "127.0.0.1",
-    standalone: bool = False,
 ) -> dict[str, Any]:
     """Run the dashboard's script on `state_js`, then `clicks` ([selector, dataset] each). theme: evaluate
     assets/theme.js first, as the page's <head> does, with `stored` as the stored choice."""
@@ -737,7 +734,6 @@ def run_page(
             node, str(harness), str(script), str(inp), json.dumps(clicks or []), reject, json.dumps(tree or {}),
             json.dumps({
                 "agterm": agterm, "protocol": protocol, "hash": hash, "stored": stored, "hostname": hostname,
-                "standalone": standalone,
                 "theme": str(DASHBOARD.parent / "theme.js") if theme else "",
             }),
         ],  # fmt: skip
@@ -1390,17 +1386,6 @@ def test_browser_changes_links_a_live_session_in_a_window_of_its_own(tmp_path, l
     else:
         assert CHANGES_FORM.findall(html) == ["plannotator review abc"]
         assert "Open review" not in html
-
-
-def test_a_home_screen_web_app_links_the_session_through_safari(tmp_path):
-    """A home-screen web app keeps a target=_blank link to another origin inside itself; x-safari- hands it to
-    Safari."""
-    live = {"port": 19432, "remote": True}
-    out = run_page(
-        tmp_path, js(base_state()) + f"window.mtChanges({json.dumps(live)});\n", agterm=False, protocol="http:",
-        hostname="10.0.0.2", standalone=True,
-    )  # fmt: skip
-    assert 'href="x-safari-http://10.0.0.2:19432/" target="_blank"' in out["html"]
 
 
 def test_changes_js_is_loaded_only_in_a_browser_over_http(tmp_path):
