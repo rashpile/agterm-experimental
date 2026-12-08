@@ -129,14 +129,14 @@
 - Modify: `skills/make-task/scripts/mt`
 - Modify: `skills/make-task/tests/test_watch.py`
 
-- [ ] add `--progress` to the `watch` subparser; `watch_render(run, urls, progress=False)` passes
+- [x] add `--progress` to the `watch` subparser; `watch_render(run, urls, progress=False)` passes
       `progress_tail(...)` only when set, `[]` otherwise; `cmd_watch` passes `args.progress` (also with `--once`)
-- [ ] update the module docstring's "Watch:" paragraph (the tail only with `--progress`); the Rex launch stays
+- [x] update the module docstring's "Watch:" paragraph (the tail only with `--progress`); the Rex launch stays
       without the flag
-- [ ] write tests: default frame (`--once`) has no "Progress" block but keeps phases, the `✓ n/m · Task k · …`
+- [x] write tests: default frame (`--once`) has no "Progress" block but keeps phases, the `✓ n/m · Task k · …`
       row and review rounds; `--once --progress` shows the tail
-- [ ] update existing watch tests that expected the tail by default
-- [ ] run tests - must pass before next task
+- [x] update existing watch tests that expected the tail by default
+- [x] run tests - must pass before next task
 
 ### Task 2: Changes session lifecycle: `changes_ensure` and `mt changes supervise`
 

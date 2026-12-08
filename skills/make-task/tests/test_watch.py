@@ -217,7 +217,7 @@ def write_run(root: Path, state: Any, name: str = "repo-task-20261208-0100") -> 
     return run
 
 
-def test_watch_once_prints_one_plain_frame(mt, isolate, tmp_path, monkeypatch):
+def test_watch_once_prints_one_plain_frame_without_the_progress_tail(mt, isolate, tmp_path, monkeypatch):
     monkeypatch.setenv("COLUMNS", "200")
     progress = tmp_path / "progress.txt"
     progress.write_text("task 3: Repository layer\n- modified: repo.py\n")
@@ -228,7 +228,35 @@ def test_watch_once_prints_one_plain_frame(mt, isolate, tmp_path, monkeypatch):
     lines = r.out.splitlines()
     assert lines[0] == "make-task · Persist sessions"
     assert "    ✓ 2/5 · Task 3 · Repository layer" in lines
-    assert lines[-2:] == ["  task 3: Repository layer", "  - modified: repo.py"]
+    assert "Progress" not in lines
+    assert "modified: repo.py" not in r.out
+    assert lines[-1] == "· Finalize"
+
+
+def test_watch_once_keeps_the_review_rounds_without_the_progress_tail(mt, isolate, tmp_path, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "200")
+    progress = tmp_path / "progress.txt"
+    progress.write_text("[decision] task 5: kept it small\n")
+    run = write_run(isolate.state_home, review_state(progress_path=str(progress)))
+    r = mt("--run", str(run), "watch", "--once")
+    assert r.code == 0, r.err
+    lines = r.out.splitlines()
+    assert "    ✓ 5/5" in lines
+    assert lines[-4:-1] == ["    r1 2 gating", "    r2 reviewing", "    unresolved 2 · deferred 1"]
+    assert "Progress" not in lines
+    assert "kept it small" not in r.out
+
+
+def test_watch_once_progress_adds_the_tail(mt, isolate, tmp_path, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "200")
+    progress = tmp_path / "progress.txt"
+    progress.write_text("task 3: Repository layer\n- modified: repo.py\n")
+    run = write_run(isolate.state_home, exec_state(progress_path=str(progress)))
+    r = mt("--run", str(run), "watch", "--once", "--progress")
+    assert r.code == 0, r.err
+    lines = r.out.splitlines()
+    assert "    ✓ 2/5 · Task 3 · Repository layer" in lines
+    assert lines[-4:] == ["", "Progress", "  task 3: Repository layer", "  - modified: repo.py"]
 
 
 def test_watch_once_shows_the_addresses_of_a_server_that_answers(mt, isolate, monkeypatch):
@@ -331,6 +359,22 @@ def test_loop_redraws_when_the_state_changes(mt, isolate, monkeypatch):
     assert "▸ Brainstorming" in frames[0]
     assert "? Asking about the store" in frames[1]
     assert frames[2].splitlines()[1].startswith("! cannot read state.json: ")
+
+
+def test_loop_shows_the_progress_tail_only_with_progress(mt, isolate, tmp_path, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setattr(MT, "now", lambda: NOW)
+    monkeypatch.setattr(MT, "watch_urls", lambda run: [])
+    progress = tmp_path / "progress.txt"
+    progress.write_text("task 3: Repository layer\n")
+    run = write_run(isolate.state_home, exec_state(progress_path=str(progress)))
+    monkeypatch.setattr(MT, "time", FakeTime(stop=2))
+    plain = mt("--run", str(run), "watch")
+    monkeypatch.setattr(MT, "time", FakeTime(stop=2))
+    tail = mt("--run", str(run), "watch", "--progress")
+    assert plain.code == 0 and tail.code == 0, (plain.err, tail.err)
+    assert "Progress" not in plain.out
+    assert "\nProgress\n  task 3: Repository layer\n" in tail.out
 
 
 def test_loop_survives_a_broken_serve_json(mt, isolate, monkeypatch):

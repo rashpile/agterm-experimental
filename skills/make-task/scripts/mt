@@ -165,8 +165,9 @@ fresh probe. A port that answers without the marker is `failed`, with a warning.
 Watch: `watch` draws the run as text (watch_frame): title, repo · branch · worktree or in
 place, the dashboard addresses when the server answers (probed every WATCH_PROBE_EVERY s),
 the now line and total time, the phases with status and time, the exec task count and
-current task, each review round's verdict with the unresolved and deferred counts, and the
-progress log's last lines, each cut to the terminal width. It redraws every --interval s,
+current task, and each review round's verdict with the unresolved and deferred counts, each
+line cut to the terminal width; the progress log's last lines only with --progress (the Rex
+layer init opens runs without it). It redraws every --interval s,
 only when the frame changed; Ctrl+C exits 0; an unreadable state.json is a line in the
 frame. `--once` prints one frame without escapes.
 
@@ -5648,15 +5649,17 @@ def watch_urls(run: Path) -> list[str]:
     return dashboard_urls(serve_probe(cfg["port"]).marker, run)
 
 
-def watch_render(run: Path, urls: list[str]) -> str:
-    """A frame of the run as it is now; an unreadable state.json is a frame with the error, never a failure."""
+def watch_render(run: Path, urls: list[str], progress: bool = False) -> str:
+    """A frame of the run as it is now, with the progress log's tail only when progress is set; an unreadable
+    state.json is a frame with the error, never a failure."""
     width = shutil.get_terminal_size().columns
     try:
         state = load(run)
     except MtError as e:
         lines = [f"make-task · {watch_text(run.name)}", f"! cannot read state.json: {watch_text(e.__cause__ or e)}"]
         return "\n".join(watch_fit(line, max(width, 10)) for line in lines)
-    return watch_frame(state, width, urls, progress_tail(state.get("progress_path")), now())
+    tail = progress_tail(state.get("progress_path")) if progress else []
+    return watch_frame(state, width, urls, tail, now())
 
 
 def cmd_watch(args: argparse.Namespace) -> int:
@@ -5664,7 +5667,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
         raise MtError(f"watch: --interval must be a number of seconds above 0, got {args.interval:g}")
     run = resolve_run(args.run)
     if args.once:
-        print(watch_render(run, watch_urls(run)))
+        print(watch_render(run, watch_urls(run), args.progress))
         return 0
     last: str | None = None
     urls: list[str] = []
@@ -5674,7 +5677,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
             t = time.monotonic()
             if probed is None or t - probed >= WATCH_PROBE_EVERY:
                 urls, probed = watch_urls(run), t
-            frame = watch_render(run, urls)
+            frame = watch_render(run, urls, args.progress)
             if frame != last:
                 sys.stdout.write(WATCH_CLEAR + frame + "\n")
                 sys.stdout.flush()
@@ -6011,6 +6014,7 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"seconds between frames (default {WATCH_INTERVAL:g})",
     )
     p.add_argument("--once", action="store_true", help="print one frame, without terminal escapes, and exit")
+    p.add_argument("--progress", action="store_true", help="add the progress log's last lines to each frame")
     p.set_defaults(func=cmd_watch)
 
     p = sub.add_parser(
