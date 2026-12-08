@@ -7,6 +7,9 @@
   under file:// or in private mode, and the page then stays on auto.
   window.mtTheme: get() → the choice; cycle() → the next choice (auto → light → dark → auto), stored and
   applied; button() → the toggle's HTML, which a page draws only outside agterm and whose click calls cycle().
+  A page opened as a home-screen web app gets data-standalone on <html> (navigator.standalone on iOS and iPadOS,
+  where `display-mode: standalone` does not match; the media query elsewhere): theme.css then starts the page
+  below iPadOS's window controls.
 */
 (function () {
   'use strict';
@@ -44,6 +47,13 @@
     }
   }
 
+  function standalone() {
+    try {
+      if (window.navigator && window.navigator.standalone === true) return true;
+      return !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+    } catch (e) { return false; }
+  }
+
   function set(v) {
     choice = valid(v);
     apply();
@@ -66,5 +76,6 @@
     if (e.key === KEY || e.key === null) set(read());
   });
 
+  if (standalone()) document.documentElement.setAttribute('data-standalone', '1');
   set(read());
 })();

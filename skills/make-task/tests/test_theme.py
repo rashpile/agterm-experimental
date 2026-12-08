@@ -42,6 +42,10 @@ const storage = {
 };
 const listeners = {};
 globalThis.window = globalThis;
+// opts.standalone: navigator.standalone (iOS home-screen app); opts.display: what matchMedia('(display-mode:
+// standalone)') answers (true/false), "throw" to throw, absent for no matchMedia at all
+Object.defineProperty(globalThis, 'navigator', { value: opts.noNavigator ? undefined : opts.standalone === undefined ? {} : { standalone: opts.standalone }, configurable: true });
+if (opts.display !== undefined) globalThis.matchMedia = q => { if (opts.display === 'throw') throw new Error('no'); return { matches: q === '(display-mode: standalone)' && opts.display === true }; };
 Object.defineProperty(globalThis, 'localStorage', { get() { if (opts.throws) throw new Error('SecurityError'); return storage; } });
 globalThis.addEventListener = (t, f) => { listeners[t] = f; };
 globalThis.document = {
@@ -57,7 +61,7 @@ const snap = () => snaps.push({
   get: window.mtTheme.get(), theme: attrs['data-theme'] === undefined ? null : attrs['data-theme'],
   stored: 'mt-theme' in store ? store['mt-theme'] : null, labels: toggles.map(t => t.textContent),
   titles: toggles.map(t => t.title), metas: metas.map(m => m.a.content), button: window.mtTheme.button(),
-  listens: Object.keys(listeners) });
+  listens: Object.keys(listeners), standalone: attrs['data-standalone'] === undefined ? null : attrs['data-standalone'] });
 (0, eval)(script);
 snap();
 for (const step of opts.steps || []) {
@@ -264,15 +268,31 @@ def test_theme_css_styles_the_toggle():
 
 
 def test_theme_css_clears_the_window_controls_only_on_the_home_screen():
-    # an iPad home-screen web app runs standalone and iPadOS draws its window controls over the top-left corner
+    # an iPad home-screen web app: iPadOS draws its window controls over the top-left corner. theme.js marks <html>
+    # with data-standalone there; `display-mode: standalone` alone does not match in an iPad web app
     text = re.sub(r"/\*.*?\*/", "", THEME_CSS.read_text(), flags=re.DOTALL)
-    media = re.search(r"@media\s*\(display-mode:\s*standalone\)\s*\{(.*?)\}\s*\}", text, flags=re.DOTALL)
-    assert media, "a standalone block"
-    assert re.search(r"body\s*\{[^}]*padding-top:\s*calc\(env\(safe-area-inset-top[^;]*\+\s*32px\)", media.group(1))
-    assert re.search(r"body \.doc \[id\]\s*\{[^}]*scroll-margin-top:", media.group(1)), "a toc jump lands below them"
-    outside = text[: media.start()] + text[media.end() :]
-    body_rules = re.findall(r"(?<![\w.-])body\s*\{([^}]*)\}", outside)
+    marked = r":root\[data-standalone\]\s+body"
+    rule = re.search(marked + r"\s*\{([^}]*)\}", text)
+    assert rule and re.search(r"padding-top:\s*calc\(env\(safe-area-inset-top[^;]*\+\s*32px\)", rule.group(1))
+    assert re.search(marked + r"\s+\.doc\s+\[id\]\s*\{[^}]*scroll-margin-top:", text)
+    plain = re.sub(marked + r"[^{]*\{[^}]*\}", "", text)  # drop the marked rules, then look at the plain body ones
+    body_rules = re.findall(r"(?<![\w.-])body\s*\{([^}]*)\}", plain)
     assert body_rules and not [r for r in body_rules if "padding" in r], "agterm and a browser tab keep the page where it was"
+
+
+@pytest.mark.parametrize(
+    ("opts", "marked"),
+    [
+        ({"standalone": True}, "1"),  # iOS / iPadOS home-screen web app
+        ({"display": True}, "1"),  # a standalone app elsewhere (manifest)
+        ({"standalone": False, "display": False}, None),  # a Safari tab
+        ({}, None),  # no navigator.standalone and no matchMedia (old browsers)
+        ({"noNavigator": True, "display": False}, None),  # no navigator at all
+        ({"display": "throw"}, None),
+    ],
+)
+def test_theme_js_marks_a_home_screen_app(tmp_path, opts, marked):
+    assert run_theme(tmp_path, **opts)[0]["standalone"] == marked
 
 
 @pytest.mark.parametrize("page", sorted(PAGES))
