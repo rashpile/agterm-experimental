@@ -1308,12 +1308,57 @@ def test_browser_file_buttons_are_links_to_the_viewer(tmp_path):
     assert out["requests"] == [] and out["trees"] == 0, "nothing is sent and agterm is never polled"
 
 
-def test_browser_all_runs_link_only_over_http(tmp_path):
+RUNS_OPEN = [
+    "session.overlay.open",
+    {"args": {"html": "/state/index.html", "cwd": "/state", "javascript": True, "sizePercent": 85, "follow": True}},
+]
+
+
+def test_browser_all_runs_link_over_http(tmp_path):
     for protocol in ("http:", "https:"):
         where = where_line(browser(tmp_path, base_state(), protocol)["html"])
         assert '<span><a class="open" href="/">All runs</a></span>' in where
-    assert "All runs" not in browser(tmp_path, base_state(), "file:")["html"]
-    assert "All runs" not in run_page(tmp_path, js(base_state()), protocol="http:")["html"], "not in agterm"
+        assert "data-runs" not in where
+    where = where_line(browser(tmp_path, base_state(state_dir=""), "http:")["html"])
+    assert 'href="/">All runs' in where, "over http(s) whatever the state_dir"
+
+
+def test_browser_all_runs_link_under_file(tmp_path):
+    where = where_line(browser(tmp_path, base_state(), "file:")["html"])
+    assert '<span><a class="open" href="../index.html">All runs</a></span>' in where, "the index beside the run dirs"
+    assert "data-runs" not in where
+
+
+def test_agterm_all_runs_entry(tmp_path):
+    for protocol in ("http:", "file:"):
+        where = where_line(run_page(tmp_path, js(base_state()), protocol=protocol)["html"])
+        assert '<span><a class="open" data-runs="1">All runs</a></span>' in where, protocol
+        assert "href=" not in where
+
+
+def test_all_runs_not_drawn_without_state_dir(tmp_path):
+    assert "All runs" not in browser(tmp_path, base_state(state_dir=""), "file:")["html"]
+    for protocol in ("http:", "file:"):
+        assert "All runs" not in run_page(tmp_path, js(base_state(state_dir="")), protocol=protocol)["html"]
+
+
+def test_agterm_all_runs_click_opens_the_index(tmp_path):
+    for state_dir in ("/state/run", "/state/run/"):
+        out = run_page(tmp_path, js(base_state(state_dir=state_dir)), [["[data-runs]", {"runs": "1"}]])
+        assert out["requests"] == [RUNS_OPEN], state_dir
+        assert out["titles"] == [""]
+    out = browser(tmp_path, base_state(), "file:", clicks=[["[data-runs]", {"runs": "1"}]])
+    assert out["requests"] == [], "a browser follows the link; the script sends nothing"
+    out = run_page(tmp_path, js(base_state(state_dir="")), [["[data-runs]", {"runs": "1"}]])
+    assert out["requests"] == [], "no root, no open"
+
+
+def test_agterm_all_runs_refused_open_shows_agterm_error(tmp_path):
+    out = run_page(tmp_path, js(base_state()), [["[data-runs]", {"runs": "1"}]], reject="overlay already open")
+    assert out["requests"] == [RUNS_OPEN]
+    assert out["titles"] == ["overlay already open"]
+    where = where_line(out["html"])
+    assert '<a class="open" data-runs="1" title="overlay already open">All runs</a>' in where, "kept through re-render"
 
 
 WRAPUP_PAGE = '/tasks/p "q"/<x>&y #1/index page.html'

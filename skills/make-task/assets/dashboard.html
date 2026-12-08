@@ -17,8 +17,12 @@
   Colors come only from the --agterm-* variables agterm injects (never declared here).
   Without window.agterm (a browser, over `mt serve` or file://) the page is read-only: the file buttons,
   the plan link and "Open live review" are links to viewer-<tab>.html, Wrapup links to its page
-  (wrapup/<name> over http(s), a file:// URL otherwise), Changes, Close, Expand and Agent are not drawn,
-  and over http(s) the header links "All runs" to `/`.
+  (wrapup/<name> over http(s), a file:// URL otherwise), and Changes, Close, Expand and Agent are not drawn.
+  The header's "All runs" opens the page of all runs: over http(s) a link to `/`; under file:// a link to
+  `../index.html` (the state root's index.html, beside the run dirs); in agterm a click opens that
+  <root>/index.html with {html, cwd: <root>, javascript: true, sizePercent: 85, follow: true}, a refusal
+  shown as its tooltip like the file buttons. <root> is state_dir without its last component; under
+  file:// and in agterm the entry is not drawn while state_dir is empty.
 -->
 <style>
   .page {
@@ -325,6 +329,12 @@
   const refused = {};
   const tipAttr = id => (refused[id] ? ` title="${esc(refused[id])}"` : '');
 
+  // "All runs": the state root's index.html, the directory every run dir sits right under ('' when the
+  // state names no run dir); agterm opens it as the viewer pages are opened
+  const runsRoot = () => String((state && state.state_dir) || '').replace(/\/+$/, '').replace(/\/[^/]*$/, '');
+  const runsArgs = () => { const root = runsRoot();
+    return { html: `${root}/index.html`, cwd: root, javascript: true, sizePercent: 85, follow: true }; };
+
   // without agterm (a browser) artifacts open as links: the viewer page beside this one, Wrapup's own page
   // through mt serve's wrapup/ route over http(s), or its file:// URL
   const inAgterm = () => !!window.agterm;
@@ -403,7 +413,11 @@
     // a browser can carry out none of Close, Expand, Agent or Changes (revdiff runs in a terminal)
     const agt = inAgterm();
     const actions = agt ? `<span class="actions"><button type="button" class="close" data-close="1" title="Close the dashboard" aria-label="Close">X</button>${s.dashboard_pane ? expandButton() + agentButton() : ''}</span>` : '';
-    const allRuns = !agt && overHttp() ? '<span><a class="open" href="/">All runs</a></span>' : '';
+    // "All runs": `/` over http(s) (mt serve's index); beside the run dirs under file:// and in agterm
+    const allRuns = !agt && overHttp() ? '<span><a class="open" href="/">All runs</a></span>'
+      : !runsRoot() ? ''
+      : agt ? `<span><a class="open" data-runs="1"${tipAttr('runs')}>All runs</a></span>`
+      : '<span><a class="open" href="../index.html">All runs</a></span>';
     const files = agt ? FILES : FILES.filter(([id]) => id !== 'changes');
 
     app.innerHTML = `
@@ -524,6 +538,16 @@
     if (e.target.closest('[data-close]')) { closeDashboard(); return; }
     if (e.target.closest('[data-agent]')) { focusAgent(); return; }
     if (e.target.closest('[data-expand]')) { toggleExpand(); return; }
+    const runs = e.target.closest('[data-runs]');
+    if (runs) {
+      if (!window.agterm || !runsRoot()) return;
+      delete refused.runs;
+      agterm.request('session.overlay.open', { args: runsArgs() }).catch(err => {
+        refused.runs = runs.title = String((err && err.message) || err);
+        render();
+      });
+      return;
+    }
     const el = e.target.closest('[data-open]');
     if (!el || !window.agterm || !state) return;
     const id = el.dataset.open, a = artifact(id);

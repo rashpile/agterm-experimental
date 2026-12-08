@@ -83,13 +83,13 @@ as the tooltip). In a browser the hash changes nothing.
 - Modify: `skills/make-task/assets/dashboard.html`
 - Modify: `skills/make-task/tests/test_agterm.py`
 
-- [ ] in `render()`, draw the entry per mode (http(s) `/`, `file://` `../index.html`, agterm `data-runs` with `tipAttr('runs')`), the last two only when `state_dir` is non-empty
-- [ ] handle a `[data-runs]` click in the `app` listener: `session.overlay.open` with `{html: <root>/index.html, cwd: <root>, javascript: true, sizePercent: 85, follow: true}`; a refusal goes to `refused.runs` and the tooltip
-- [ ] update the page's header comment: the entry in each mode and how agterm opens it
-- [ ] replace `test_browser_all_runs_link_only_over_http` with tests: http(s) still `/`; `file:` links to `../index.html` with no `data-runs`; agterm (with `protocol="http:"` and `"file:"`) draws `data-runs` and no `href`; no entry under `file:` or in agterm when `state_dir` is empty
-- [ ] test the agterm click: one `session.overlay.open` request with exactly those args (root from `/state/run` and from `/state/run/`), and a click in a browser sends nothing
-- [ ] test a refused open (`reject="overlay already open"`), as `test_page_refused_open_shows_agterm_error_as_tooltip` does: one open request with the runs args, `titles == ["overlay already open"]`, and the re-rendered where-line holds `data-runs="1" title="overlay already open"`
-- [ ] run tests - must pass before next task
+- [x] in `render()`, draw the entry per mode (http(s) `/`, `file://` `../index.html`, agterm `data-runs` with `tipAttr('runs')`), the last two only when `state_dir` is non-empty
+- [x] handle a `[data-runs]` click in the `app` listener: `session.overlay.open` with `{html: <root>/index.html, cwd: <root>, javascript: true, sizePercent: 85, follow: true}`; a refusal goes to `refused.runs` and the tooltip
+- [x] update the page's header comment: the entry in each mode and how agterm opens it
+- [x] replace `test_browser_all_runs_link_only_over_http` with tests: http(s) still `/`; `file:` links to `../index.html` with no `data-runs`; agterm (with `protocol="http:"` and `"file:"`) draws `data-runs` and no `href`; no entry under `file:` or in agterm when `state_dir` is empty
+- [x] test the agterm click: one `session.overlay.open` request with exactly those args (root from `/state/run` and from `/state/run/`), and a click in a browser sends nothing
+- [x] test a refused open (`reject="overlay already open"`), as `test_page_refused_open_shows_agterm_error_as_tooltip` does: one open request with the runs args, `titles == ["overlay already open"]`, and the re-rendered where-line holds `data-runs="1" title="overlay already open"`
+- [x] run tests - must pass before next task
 
 ### Task 2: A run dashboard opened from the index acts on no session
 
