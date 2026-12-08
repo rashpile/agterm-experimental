@@ -506,7 +506,7 @@ HEAD_KEYS = ("review_base", "loop_start_sha", "reviewed_sha", "proof_sha")
 SET_CHOICES = {
     "mode": ("worktree", "inplace"),
     "stop_reason": ("clean", "not-converging", "round-cap", "degraded", "skipped"),
-    # the Completion step 3 restore outcome that put the user's stash_paths back (`conflict` puts nothing back)
+    # the Completion step 4 restore outcome that put the user's stash_paths back (`conflict` puts nothing back)
     "stash_restored": ("ok", "gone", "none"),
 }
 # a checkpoint key, profile name, companion id, or a plugin's name or marketplace

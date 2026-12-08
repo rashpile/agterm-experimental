@@ -2,7 +2,7 @@
 
 The review/completion cases go through `mt` commands only (no state edits), so they check the commands
 together the way the orchestrator chains them. The stash cases run the exact shell recipes from SKILL.md
-(Exec step 1 and Completion step 3) against a real repo. The profile cases install the default template
+(Exec step 1 and Completion step 4) against a real repo. The profile cases install the default template
 make-task ships and run it, and update a profile with a user's edit from a newer copy of that template.
 """
 

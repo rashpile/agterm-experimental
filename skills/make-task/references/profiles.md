@@ -60,7 +60,7 @@ SKILL.md Start step 3 counts it as a failed preflight, so the run asks the prefl
 absent; the `## review` section steers only the loop's rounds. `check` takes one id-shaped word; the run's
 preflight, against the main checkout's `revmux config`, reports a profile revmux does not know. Finalize is not
 in the map: it always runs with the exec companion. A `## finalize` section in the body is the user's own
-step at the end of the run (SKILL.md Completion step 5), not an instruction to the finalizer. `autonomy` is `autonomous`, `default` or
+step at the end of the run (SKILL.md Completion step 6), not an instruction to the finalizer. `autonomy` is `autonomous`, `default` or
 `interactive`; `gates`, when present, replaces the preset's gates; `ask`, when present, lists which of
 the worktree question (`mode`) and the leftovers question (`leftovers`) the run asks, replacing the
 preset's (none under `autonomous`, both otherwise); `defaults.mode` and `defaults.leftovers` answer the
@@ -136,7 +136,7 @@ one line or one map entry at a time, never by rewriting the whole frontmatter.
      `profile.md` (`## brainstorm`, `## plan`, `## exec`, `## review`), added or replacing the one there.
      It wins over the copy's text and gives way to SKILL.md (SKILL.md Precedence). The `## exec` section
      goes into every task prompt. A `## finalize` section runs once, after the run's status is set
-     (SKILL.md Completion step 5); an HTML page it leaves opens from the dashboard's Wrapup button.
+     (SKILL.md Completion step 6); an HTML page it leaves opens from the dashboard's Wrapup button.
      When it runs a skill, that skill becomes a copy in the profile like any companion (Replacing a
      phase, steps 1, 2 and 4, with no `phases` entry), and the section names its file by the path inside
      the profile, `companions/<id>/<file>`.

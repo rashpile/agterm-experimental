@@ -193,7 +193,7 @@
 - Modify: `skills/make-task/scripts/mt` (the comment naming "the Completion step 3 restore outcome", ~line 494)
 - Modify: `skills/make-task/tests/test_skill_md.py`, `skills/make-task/tests/test_scenarios.py` (docstring)
 
-- [ ] Question rule / Questions: the `Scenarios` question listed among the questions the run asks; Brainstorm
+- [x] Question rule / Questions: the `Scenarios` question listed among the questions the run asks; Brainstorm
       step 2 ends with it (2–3 numbered examples in the user's words: starting point, action, what is seen;
       concrete data; "nothing changes for you" for a refactor; no example without action and observation; an
       open point written as the proposed behavior; any example in SKILL.md generic, naming no device or
@@ -203,10 +203,10 @@
       design sections, so they are asked once, in the gate); `mt assume "scenario <k>: <text>" --why
       "autonomous: not asked"` per scenario under `autonomous` without the design gate; the skipped-brainstorm
       path writes 1–3 scenarios from the task text into the minimal `design.md` under the same rule
-- [ ] Brainstorm step 5: `design.md` starts with **Scenarios** (as approved) and **Proof recipe** (internal:
+- [x] Brainstorm step 5: `design.md` starts with **Scenarios** (as approved) and **Proof recipe** (internal:
       per scenario how to check, safety, an `n/a` decided in advance with reason, or "recipe: find during
       proof"; never an invented command)
-- [ ] Completion: new step 3 "Proof" between the plan move and the stash restore (later steps renumbered;
+- [x] Completion: new step 3 "Proof" between the plan move and the stash restore (later steps renumbered;
       every "Completion step N" reference updated in SKILL.md, `references/profiles.md`, the `scripts/mt`
       comment and the `test_scenarios.py` docstring): `mt activity`, `mt head proof_sha` (check a
       `move-plan.sh` commit touched only the plan), `mt checkpoint begin proof`, a snapshot of `git status
@@ -219,24 +219,24 @@
       status, HEAD still `proof_sha`, the status output equal to the snapshot; otherwise `blocked` naming what
       moved), result `fail` > `blocked` > `pass`, `mt checkpoint end proof --result <r>`, `mt artifact proof
       <state_dir>/proof.md`; runs for every run not stopped; no fixer loop
-- [ ] Recovery: `proof` begun → reuse a full `proof.md` for `proof_sha` = HEAD (end the checkpoint with its
+- [x] Recovery: `proof` begun → reuse a full `proof.md` for `proof_sha` = HEAD (end the checkpoint with its
       result), else rerun with `--resume`; the "ended, and nothing after it" table: `finalize` ended with
       `verified_sha` = `reviewed_sha` → Finalize step 4, Stats, then Completion through the proof step when no
       `proof` checkpoint exists; `proof` ended and `final_status` unset → the stash restore step (new step 4),
       never a second proof; the `revmux-tree` line's step number follows the renumbering
-- [ ] outcome and report: the old Completion step 4 status list gets `fail`/`blocked` proof → `not clean`;
+- [x] outcome and report: the old Completion step 4 status list gets `fail`/`blocked` proof → `not clean`;
       `mt done`'s refusal list names the proof rule; final report: the scenarios with statuses and frame
       paths, the proof's time from the `proof` checkpoint (Stats ran before it), `mt proof show` with one frame
       in agterm (a failed scenario's first, else the main one), the Proof view's address (`viewer-proof.html`
       in place of `dashboard.html` in `dashboard_urls`) outside agterm
-- [ ] update `test_skill_md.py`: the scenario question's place (before the preflight and worktree questions),
+- [x] update `test_skill_md.py`: the scenario question's place (before the preflight and worktree questions),
       its options and autonomy rules, the Completion order (finalizer → verify-final → Stats → plan move →
       proof → stash restore → `mt done`), the proof step's snapshot comparison, the prover grep naming all
       five tokens, the Recovery rows, `prover.md` named; the numbered anchors that move (`"3. In place, once
       Exec step 1"`, "both Completion step 3 `.revmux/` steps", `"4. \`mt changes take\`"`, `"5. **The
       profile's"`, `"6. Final report:"`, "Completion steps 5 and 6", and the profiles.md assertion on
       "SKILL.md Completion step 5" → step 6)
-- [ ] run tests - must pass before next task
+- [x] run tests - must pass before next task
 
 ### Task 5: Docs and acceptance
 

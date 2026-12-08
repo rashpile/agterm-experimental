@@ -55,7 +55,9 @@ still say where the skill lives. The script runs itself through `uv` (its sheban
 - `mt changes open` (the dashboard's Changes button runs it) and `mt changes close` are UI commands:
   `close` only warns on failure and exits 0.
 - Run `mt review wait` with the Bash tool's `timeout: 600000`. It returns before 600 s.
-- `mt revmux aside` and `mt revmux put-back` (Finalize step 2, Completion step 3) take `--state-dir` and
+- `mt proof show` (Completion step 7) is a UI command: outside agterm, on a missing file or a refused
+  overlay it only warns and exits 0.
+- `mt revmux aside` and `mt revmux put-back` (Finalize step 2, Completion step 4) take `--state-dir` and
   `--toplevel`, read no run state and print one `revmux_tree=<outcome>` line; their outcomes and exit codes
   are described where they run. They are not workflow-state commands.
 - `mt profile` (`resolve`, `check` and `install-default` at Start step 0, the rest in
@@ -101,7 +103,7 @@ Highest first:
    `.revmux/`), the Question rule, autonomy, gates and questions.
 2. **The profile's `## <phase>` section** in `<profile_dir>/profile.md` (`## brainstorm`, `## plan`,
    `## exec`, `## review`): the user's own instructions for that phase. A `## finalize` section is the
-   user's own step at the end of the run (Completion step 5); the finalizer's prompt never gets it.
+   user's own step at the end of the run (Completion step 6); the finalizer's prompt never gets it.
 3. **The companion copy's text**: the phase's entry file and the files it points to, and the exec
    prompts' surrounding instructions.
 
@@ -183,6 +185,7 @@ checkpoint by the recipe of its phase:
 | `exec.task.<n>` | Exec step 5 |
 | `review.fix.<n>`, `review.fix.leftovers` | the fixer verifies each finding before it fixes it, so run it again with `mt checkpoint begin <key> --resume`, end the checkpoint, then go on (round `<n+1>`, or the confirming round) |
 | `finalize` | "Finalize" in The end of the run |
+| `proof` | `<state_dir>/proof.md` holds a full result for the current HEAD (its `Commit:` is `proof_sha`, HEAD is still `proof_sha`, every scenario has a `Status:`) → Completion step 3's checks and result on it, `mt checkpoint end proof --result <r>`, no rerun; otherwise run the prover again from Completion step 3 (`mt head proof_sha` again when HEAD moved, a new status snapshot) with `mt checkpoint begin proof --resume`: the prover first stops what the earlier attempt left |
 
 `changes_open` lists the user findings taken and not yet given to a fixer: rebuild each from
 `<state_dir>/changes/reviews/<file>` (its `message`) as The user's Changes reviews says, and add them to
@@ -198,7 +201,8 @@ checkpoints say how far the review got:
 | `review.fix.<n>`, no round `<n+1>` in `rounds` | round `<n+1>` (Each round, step 1) |
 | `review.fix.leftovers`, no `confirming` round after it | the confirming round (Leftovers question); never Finalize first: `mt done` refuses `clean` when `reviewed_sha` is not the `head` of the last finished round |
 | `finalize`, `verified_sha` unset or not `reviewed_sha` | Finalize step 3 |
-| `finalize`, `verified_sha` equal to `reviewed_sha` | Finalize step 4, then Stats |
+| `finalize`, `verified_sha` equal to `reviewed_sha` | Finalize step 4, then Stats, then Completion through the proof step (step 3) when no `proof` checkpoint exists |
+| `proof`, `final_status` unset | Completion step 4 (the stash restore) and on; never a second proof |
 
 Other phases: brainstorm running with no `<state_dir>/design.md` → resume at Brainstorm step 2, building
 on the assumptions and decisions recorded so far (under `interactive` also on `<state_dir>/design-draft.md`,
@@ -234,8 +238,8 @@ recipe's `stash-applied` marker then keeps it from being applied twice.
 `<state_dir>/revmux-tree/list` non-empty (the directory not yet renamed `revmux-tree.restored/`) → the
 `.revmux/` edits are set aside (Finalize step 2) and only the copies under `<state_dir>/revmux-tree/files/`
 hold them: never `git checkout -- .revmux` outside `mt revmux aside`, never delete or edit that directory;
-Completion step 3 or a stop puts them back (`mt revmux put-back`).
-`final_status` set → the run is over; only Completion steps 5 and 6 are left (the profile's `## finalize`
+Completion step 4 or a stop puts them back (`mt revmux put-back`).
+`final_status` set → the run is over; only Completion steps 6 and 7 are left (the profile's `## finalize`
 section, then the final report; when the section's page is already registered, `mt artifact wrapup` again
 and go on). A stop that left the session
 without `mt done` (a failing workflow-state command) still owes the stash: see "Every stop gives the
@@ -334,15 +338,19 @@ it never overrides the linked-worktree rule, which always runs in place), the le
 `defaults.leftovers` (`fix` or `leave`). `ask` changes nothing else: the brainstorm questions, the gates
 and the error questions stay as `<autonomy>` and `<gates>` set them.
 
+The `Scenarios` question (Brainstorm step 2) is a class-3 brainstorm question with a fixed title: asked
+where the preset asks class 3, folded into the `design` gate when `<gates>` has it, and one `mt assume` per
+scenario under `autonomous` without that gate.
+
 After brainstorm every question becomes `mt assume` with the reason, at every level. The only later
 questions are the error questions (Errors), which are asked at every level, the gates in `<gates>` and the
 leftovers question.
 
 ### Questions
 
-Every question the run asks (a brainstorm question, the preflight question, the worktree question, a gate,
-an error question, the leftovers question) is one `AskUserQuestion`, one at a time, with the options listed
-where it is asked:
+Every question the run asks (a brainstorm question, the `Scenarios` question, the preflight question, the
+worktree question, a gate, an error question, the leftovers question) is one `AskUserQuestion`, one at a
+time, with the options listed where it is asked:
 
 - **Text.** The question carries a short context: what is at stake and the recommendation (the worktree
   question lists the dirty paths). Long material is named by its artifact, registered before the question
@@ -358,9 +366,9 @@ where it is asked:
   then a normal `mt activity` (after an error question, the Errors row's next step).
 - **Gates.** A gate's question is its exact title, and `mt decide` records `Approve`, `Revise` or the
   typed text, so "a gate has passed" (Gates) reads the decisions as it always did.
-- **"Other".** Typed text answers a brainstorm question, a gate (the change wanted) and the leftovers
-  question. For every other question, an "Other" answer that maps to no option asks the same question
-  again.
+- **"Other".** Typed text answers a brainstorm question, the `Scenarios` question (edits by example
+  number), a gate (the change wanted) and the leftovers question. For every other question, an "Other"
+  answer that maps to no option asks the same question again.
 - **One option.** An error question with one option (`stop`, `keep`) is not asked (`AskUserQuestion`
   needs two): the run takes that option and says why in its report.
 
@@ -377,7 +385,7 @@ gate that has not passed again.
 
 | gate | when | the question names | a revision |
 |---|---|---|---|
-| `design` | Brainstorm step 5: after `design.md` is written and `mt artifact design` registered it | the Design view | change `design.md` per the text, `mt artifact design <state_dir>/design.md` again, then ask the gate again |
+| `design` | Brainstorm step 5: after `design.md` is written and `mt artifact design` registered it | the scenarios first (Brainstorm step 2), then the Design view | change `design.md` per the text, `mt artifact design <state_dir>/design.md` again, then ask the gate again |
 | `plan` | Plan step 4: after the plan reviewer's findings are applied and `mt artifact plan` registered the plan, before Exec | the plan's path and goal, the Plan view | change the plan per the text (still before Exec, so still the orchestrator's only plan-editing window), one `mt assume "<change made>" --why "plan gate: <text>"` per change, `mt artifact plan <absolute plan path>` again, then ask the gate again |
 | `review-round` | Each round step 8: after the round's one-line report, before its fixer | how many gating findings the fixer would get, the Review view | the text narrows or changes which findings the fixer gets (`FINDINGS_LIST`); a gating finding it takes away is recorded for the round, and one it rules out is excluded from every later round (Each round step 8); then the fixer runs, with no second gate |
 
@@ -526,6 +534,25 @@ Inputs: the user's task text (the invocation without `--profile` and `--update`)
    "Design section <k> of <m>: <name>". Before it, write the sections validated so far and this one to
    `<state_dir>/design-draft.md` and run `mt artifact design <state_dir>/design-draft.md`, so the Design
    view shows the section. A revision changes the section and asks its question again.
+
+   Step 2 ends with **the scenarios**: 2–3 numbered examples of the result, in the words of whoever uses
+   it (a reader of a page, a developer at a command line, another agent), each with a starting point, an
+   action and what is seen after it. Concrete data from the task; for a refactor, "nothing changes for you"
+   and how that shows; no example without an action and an observation; an open point is written into the
+   example as the proposed behavior. An example in this file stays generic: it names no device or project.
+   - `<gates>` has `design` → no separate question: the scenarios come first in the `design` gate's
+     question text (Brainstorm step 5). Under `interactive` they are not one of the design sections
+     validated above, so they are asked once, in the gate.
+   - otherwise, under an autonomy that asks class 3 (`default`, `interactive`) → the `Scenarios` question
+     (Questions), before the preflight question (step 3) and the worktree question (step 4): question
+     `Scenarios`, its text the numbered examples ("this is how the result will look for you"); options
+     "Approve (Recommended)" and "Revise"; typed text is edits by example number (`2: …`). "Revise"
+     without text → ask again, its "Revise" description now asking for the edits as typed text. A revision
+     rewrites the examples; the question is asked again only when a revision changed the behavior (a
+     wording-only edit is recorded and not asked again). Record each answer with
+     `mt decide "Scenarios" "<Approve, Revise or the text>"`.
+   - `autonomous` without the `design` gate → no question:
+     `mt assume "scenario <k>: <text>" --why "autonomous: not asked"` per example.
 3. The preflight question, only when Start step 3's preflight failed (Errors row "revmux preflight fails at
    Start"). A review the profile skips has no question.
 4. **Last question — worktree or in place**, only when `linked_worktree` is false. When `<ask>` lacks
@@ -559,15 +586,21 @@ Inputs: the user's task text (the invocation without `--profile` and `--update`)
 
    In a linked worktree there is no question, at any autonomy level: the run stays in place (on a dirty
    linked worktree, with the stash): `mt set mode=inplace`.
-5. Write `<state_dir>/design.md`: goal, chosen approach and why, the design (components, data flow,
-   error handling, testing), decisions and assumptions so far, out of scope. Then
+5. Write `<state_dir>/design.md`. It starts with two sections: **Scenarios** (numbered, as approved in
+   step 2) and **Proof recipe** (internal, never part of a question's text): per scenario how to check it
+   (a project command, a script, a browser, an API call), the safety it needs (disposable data, a local
+   server, a dry run), an `n/a` decided in advance with its reason, or "recipe: find during proof" when no
+   way is known; never an invented command. Then goal, chosen approach and why, the design (components,
+   data flow, error handling, testing), decisions and assumptions so far, out of scope. Then
    `mt artifact design <state_dir>/design.md`, then the `design` gate when `<gates>` has it (Gates).
 
 **Brainstorm skipped** (`<brainstorm_entry>` null: the profile's `phases.brainstorm` is `skip`):
-`mt phase brainstorm --skipped --note "skipped by profile"`, then steps 3 and 4 as written (the preflight
-question when the preflight failed, and the worktree question, are still asked), then step 5 with a minimal
-`design.md`: the task text as the goal and the design, "brainstorm skipped by profile `<profile_name>`" as
-the approach, the assumptions so far.
+`mt phase brainstorm --skipped --note "skipped by profile"`, then the scenarios: 1–3 written from the task
+text under step 2's rules, and asked, folded into the `design` gate or assumed by the same rule; then steps 3
+and 4 as written (the preflight question when the preflight failed, and the worktree question, are still
+asked), then step 5 with a minimal `design.md`: the Scenarios and the Proof recipe first, the task text as
+the goal and the design, "brainstorm skipped by profile `<profile_name>`" as the approach, the assumptions so
+far.
 
 ## Plan
 
@@ -674,7 +707,7 @@ file: this section is the playbook.
         echo "revmux_saved=yes"
         ```
 
-        The working copies under `.revmux/` stay as they are; Completion step 3 stages the patch again.
+        The working copies under `.revmux/` stay as they are; Completion step 4 stages the patch again.
         The diff ignores the user's git config (textconv drivers, external diff, color, prefixes, context
         size), and the unstage runs only after the patch round-trips: HEAD plus the patch, in a scratch
         index, must give exactly the staged `.revmux/` entries (same blob ids, so the same bytes). A patch
@@ -921,7 +954,7 @@ The dashboard's Changes button opens a plannotator review of `<review_base>` aga
 decision the user sends lands in `<state_dir>/changes/reviews/`. `mt changes take` hands over the ones
 not taken yet, oldest first, as `{"reviews": [{"file", "decision", "message", "reason", "finished"}]}`, and
 records them as taken. Run it before every fixer (Each round step 8, the leftovers fix), before the
-leftovers question, and at Completion step 4.
+leftovers question, and at Completion step 5.
 
 - Each `annotated` review with a non-empty `message` is one user finding:
   `{"id": "user-<file without .json>", "source": "user (plannotator)", "severity": "major", "title": "user annotations (plannotator)", "body": "<message>"}`.
@@ -1013,7 +1046,7 @@ Whatever that round reports is final: no further loop; new gating findings or a 
    that does not match its file: the tree is left as it was, and the partial copies move to
    `revmux-tree.unsafe/`, so no later `mt revmux put-back` restores them) or `revmux_tree=failed` (a git or file operation failed; before the
    save is complete the tree is untouched, after it the copies hold the edits).
-   Completion step 3, and every stop, puts the edits back.
+   Completion step 4, and every stop, puts the edits back.
 
    Then `mt checkpoint begin finalize`; resolve `prompts/finalizer.md`, append the harness addendum (plus the
    no-origin addendum when `has_origin` is false, plus the local-base addendum when `base_ref` is the local
@@ -1030,7 +1063,7 @@ Whatever that round reports is final: no further loop; new gating findings or a 
    `origin/<default>` falls back to the local `<default>`; with neither it compares the trees as they are. Neither is an error. Uncommitted changes are `changed`
    too (the finalizer tested a tree HEAD does not hold): anything `git status` lists outside `.revmux/`,
    whose untracked files and set-aside edits are the user's. The user's own paths are still in the stash
-   here (or, when nothing was stashed, clean in the tree) until Completion step 3 sets `stash_restored`,
+   here (or, when nothing was stashed, clean in the tree) until Completion step 4 sets `stash_restored`,
    so a change to one is the task's.
 4. A failed rebase or a test failure reported by the finalizer → the final status cannot be `clean`. A
    rebase skipped for lack of `origin` is not a failure.
@@ -1064,7 +1097,44 @@ here is reported and does not block completion.
    <main_checkout>/.revmux/tasks` copies the task's rounds into the main checkout's archive and prints
    `revmux_archive=<dir>` (`<task>.<time>` when an earlier archive holds that name) or `none`
    (best-effort: a failure goes into the final report).
-3. In place, once Exec step 1 ran the push recipe, restore in one Bash call, with `<stash_ref>` the
+3. **Proof.** A fresh prover walks the approved scenarios on the final HEAD, as their user would. It runs
+   for every run that did not stop (`review skipped` and `review stale` runs too); a `fail` is reported,
+   not fixed (no fixer loop).
+   1. `mt activity "Proof · checking the scenarios"`, then `mt head proof_sha` (HEAD after the plan move).
+      When step 2's `move-plan.sh` made a commit, `git -C <toplevel> show --name-only --format= HEAD` must
+      list only the plan's old and new paths; any other path makes the result `blocked` at best, and the
+      report names it. Then `mt checkpoint begin proof`.
+   2. The prompt, from this skill's own `assets/prompts/prover.md` (Resolving step 1's resolve-file and
+      fence stripping do not apply, and it gets no addendum). Substitute:
+
+      | token | value |
+      |---|---|
+      | `DESIGN_FILE_PATH` | `<state_dir>/design.md` |
+      | `TOPLEVEL` | `<toplevel>` (from `mt status`) |
+      | `PROOF_SHA` | `proof_sha` (from `mt status`) |
+      | `PROOF_FILE_PATH` | `<state_dir>/proof.md` |
+      | `PROOF_DIR` | `<state_dir>/proof` |
+
+      Write the result to `<state_dir>/prompts/prover.md` and check it:
+      `grep -nE 'DESIGN_FILE_PATH|TOPLEVEL|PROOF_SHA|PROOF_FILE_PATH|PROOF_DIR' <state_dir>/prompts/prover.md`
+      must print nothing. A hit → `mt fail "unsubstituted placeholder in prover.md"` and stop (Errors).
+      A `design.md` with no Scenarios section (a run started before this step) → no prover: the result is
+      `blocked` ("no scenarios").
+   3. Right before the Agent call, the tree's snapshot:
+      `git -C <toplevel> status --porcelain -- . ':(exclude).revmux' > <state_dir>/proof-status.before`.
+      Then one Agent: `subagent_type: "general-purpose"`, `mode: "bypassPermissions"`, description
+      "Prove scenarios", the prompt file's text as its prompt, nothing else (no plan, no agent reports).
+   4. The checks, after it. Read `<state_dir>/proof.md`: its `Commit:` must be `proof_sha`, and every
+      scenario of `design.md` must have its `## <k>.` section with a `Status:` of `pass`, `fail`,
+      `blocked` or `n/a`; a scenario without one counts `blocked`, and a missing `proof.md` or another
+      commit makes the result `blocked` ("no proof"). `git -C <toplevel> rev-parse HEAD` must still print
+      `proof_sha`, and the same status command, written to `<state_dir>/proof-status.after`, must equal
+      the snapshot (`cmp <state_dir>/proof-status.before <state_dir>/proof-status.after`); otherwise the
+      result is `blocked` and the report names what moved.
+   5. The result: `fail` when any scenario failed, else `blocked` when any scenario or check above is
+      blocked, else `pass` (`n/a` allowed). `mt checkpoint end proof --result <pass|fail|blocked>`, then,
+      when `proof.md` exists, `mt artifact proof <state_dir>/proof.md` (the Proof view).
+4. In place, once Exec step 1 ran the push recipe, restore in one Bash call, with `<stash_ref>` the
    `stash_ref` sha, or `''` when it is unset (nothing was stashed, but staged deletions may still need
    staging again), and `<run_id>` as in Exec step 1. The recipe applies the sha and never drops a stash
    entry: `git stash drop` takes only a `stash@{n}` position, and another terminal's `git stash push` can
@@ -1206,24 +1276,26 @@ here is reported and does not block completion.
    `git apply` changes all or nothing. `revmux_index=conflict` (HEAD's `.revmux/` changed under it, for
    example by the rebase) is not a stop: the working copies were never touched, and the final report names
    `<p>` and the command that stages it again, `git -C <toplevel> apply --cached <p>`.
-4. `mt changes take`, `mt changes close`, `mt changes take` (closing a live session writes one more
+5. `mt changes take`, `mt changes close`, `mt changes take` (closing a live session writes one more
    review). Then `mt done --status "<S>" [--note "<one line>"]` with S:
    - `stopped` — the run stopped on an error question;
    - `review skipped` — the review phase was skipped or the user chose to skip it (`stop_reason=skipped`);
    - `review stale` — `verify-final` printed `changed`;
    - `not clean` — unresolved or deferred findings left, the last round degraded, commits after the last
-     round, or the finalizer reported a failed rebase or failing tests;
+     round, the finalizer reported a failed rebase or failing tests, or the proof (step 3) ended `fail` or
+     `blocked`;
    - `clean` — none of the above.
    `mt done` refuses `clean` (exit 1, message names why) while findings are unresolved or deferred, the
    review is stale, skipped or never ran, no round has a result, the latest round has no result or was
    degraded, `reviewed_sha` is not the `head` of the latest finished round (commits after it were never
    reviewed), `stop_reason` is `skipped`, `verify-final` has not checked `reviewed_sha`, the `finalize`
-   checkpoint did not end `ok`, or an error is set; then pick the status the message names. A second
-   `mt done` is harmless.
-5. **The profile's `## finalize` section**, only when `<profile_dir>/profile.md` has one and the final
+   checkpoint did not end `ok`, the `proof` checkpoint is missing or did not end `pass`, or an error is
+   set; then pick the status the message names. A second `mt done` is harmless.
+6. **The profile's `## finalize` section**, only when `<profile_dir>/profile.md` has one and the final
    status is not `stopped`: read it and follow it now. Its inputs are the run's results: the task text,
    `<state_dir>/design.md`, the plan (`plan_path`), the assumptions, decisions and review rounds in
-   `mt status`, the final status of step 4, `<state_dir>/stats.md` and the decisions report of step 1.
+   `mt status`, the final status of step 5, `<state_dir>/stats.md`, `<state_dir>/proof.md` and the
+   decisions report of step 1.
    A skill the section names is a companion copy in the profile, `<profile_dir>/companions/<id>/`: read
    its file and follow it as Running a companion says, never through the Skill tool.
    It changes no git state (Precedence: no commit, no push, no edit under `<toplevel>`) and asks the user
@@ -1231,18 +1303,28 @@ here is reported and does not block completion.
    final status nor anything before it. When it leaves an HTML page about the task, register that page:
    `mt artifact wrapup <absolute path of the page>`. The dashboard's Wrapup button, disabled until then,
    opens that file as it is, with its directory as the working directory.
-6. Final report: final status, the branch and (worktree mode) `worktree_path`, the base the branch started
+7. Final report: final status, the branch and (worktree mode) `worktree_path`, the base the branch started
    from (`base_ref` from `mt status`, "not recorded" when it is null or unset, and whether Exec step 1's
    `mt branch-base` moved it: the run's "Worktree branch moved" event (in the `events` of
    `<run>/state.json`, `run` from `mt status`; the dashboard shows it); a rerun of `mt branch-base` always prints `moved: false`, so
    never read it from one), which tree was reviewed
    (`reviewed_sha`) and the final HEAD, the dashboard addresses (`dashboard_urls` in `mt status`, when
    non-empty), the `info/exclude` edit if one was made, the archive copy of
-   step 2 (worktree mode), the stash outcome of
-   step 3 (the spare `make-task <run_id>` entry when `entry=` named one), skipped archive housekeeping,
-   the changes table below, the stats, the decisions report, the outcome of step 5 (the page's path,
-   or what failed), the user findings no fixer got (their messages) and whether step 4's
+   step 2 (worktree mode), the proof below, the stash outcome of
+   step 4 (the spare `make-task <run_id>` entry when `entry=` named one), skipped archive housekeeping,
+   the changes table below, the stats, the decisions report, the outcome of step 6 (the page's path,
+   or what failed), the user findings no fixer got (their messages) and whether step 5's
    `mt changes close` closed a session (`closed`).
+
+   **Proof.** The result of step 3 and each scenario from `proof.md` with its status (with `Expected:` /
+   `Got:` for a `fail`, `Missing:` for a `blocked`, `Reason:` for an `n/a`), what moved when a step 3
+   check failed, and every frame's path (`<state_dir>/proof/…`). The proof's time comes from the `proof`
+   checkpoint (its `at` and `ended` in the `checkpoints` of `<run>/state.json`): Stats ran before it, so
+   its table lacks the proof. In agterm (init's `agterm`), show one frame:
+   `mt proof show <state_dir>/proof/<frame>.png` with a failed scenario's first frame, else the main
+   scenario's; the report lists the other paths. Outside agterm, give the Proof view's address: each
+   `dashboard_urls` entry with `viewer-proof.html` in place of `dashboard.html`, or
+   `<state_dir>/viewer-proof.html` to open by hand when that list is empty.
 
    **Changes table: where the lines went.** Run `git -C <toplevel> diff --numstat <base> HEAD`, with
    `<base>` the stored `review_base` while it is still an ancestor of HEAD
@@ -1270,8 +1352,8 @@ here is reported and does not block completion.
 | worktree branch: `EnterWorktree` or `git -C <wt> branch -m <name>` fails | `mt fail` | `stop` | `mt done --status stopped`; the report names the worktree and its `worktree-<name>` branch; never `branch -M` |
 | in-place branch: `git -C <toplevel> checkout -b <name>` fails | `mt fail` | `stop` | `mt done --status stopped`; it runs before the `.revmux/` save and the stash push, so there is nothing to give back; never fall back to `create-branch.sh <plan>` or `git checkout <name>` |
 | stash push fails (`push` and `left` not as in Exec step 1) | `mt fail` | `stop` | `mt done --status stopped`; when `after` is non-empty, the final report names that stash and `refs/make-task/<run_id>` (the edits are in it and may still be in the tree) |
-| stash restore conflicts (`restore=conflict` or `restore=partial`) | `mt fail` | `keep` keep the stash and stop (user resolves) | `mt done --status stopped`; the stash entry and the private ref stay; `conflict` left the tree untouched, `partial` left part of the stash in it (Completion step 3 says what the report names) |
-| setting `.revmux/` aside fails (Finalize step 2 `mt revmux aside` exits non-zero: `revmux_tree=differs`, `revmux_tree=unsafe` or `revmux_tree=failed`) | `mt fail` | `stop` | `mt done --status stopped`; never `git stash`, `--autostash` or `git checkout -- .revmux` by hand; the stop runs both Completion step 3 `.revmux/` steps (`mt revmux put-back`, then the index recipe), and the final report names `<state_dir>/revmux-tree/`, `<state_dir>/revmux-tree.new/` and `<state_dir>/revmux-tree.unsafe/` when they exist (each holds raw copies of the user's `.revmux/` files under `files/`) |
+| stash restore conflicts (`restore=conflict` or `restore=partial`) | `mt fail` | `keep` keep the stash and stop (user resolves) | `mt done --status stopped`; the stash entry and the private ref stay; `conflict` left the tree untouched, `partial` left part of the stash in it (Completion step 4 says what the report names) |
+| setting `.revmux/` aside fails (Finalize step 2 `mt revmux aside` exits non-zero: `revmux_tree=differs`, `revmux_tree=unsafe` or `revmux_tree=failed`) | `mt fail` | `stop` | `mt done --status stopped`; never `git stash`, `--autostash` or `git checkout -- .revmux` by hand; the stop runs both Completion step 4 `.revmux/` steps (`mt revmux put-back`, then the index recipe), and the final report names `<state_dir>/revmux-tree/`, `<state_dir>/revmux-tree.new/` and `<state_dir>/revmux-tree.unsafe/` when they exist (each holds raw copies of the user's `.revmux/` files under `files/`) |
 | unsubstituted placeholder in a prompt | `mt fail` | `stop` | `mt done --status stopped` |
 | `agtermctl` fails in `mt init` | init sets `agterm: false` | — | run continues without dashboard |
 | a workflow-state `mt` command fails | none | — | give the stash back (below), then stop and report; never continue without the journal |
@@ -1288,15 +1370,15 @@ option and says why in its report (Questions).
 stops on a failing workflow-state `mt` command alike. `stash_restored` already set → the stash is back:
 run the recipe with `''`. Otherwise take the sha from `stash_ref` in `mt status`; when `mt status` fails
 too, or `stash_ref` is unset after a push ran, take it from the Recovery lookup of this run's stash (the
-`stash-applied` marker keeps a stash already applied from being applied again). Run the Completion step 3
+`stash-applied` marker keeps a stash already applied from being applied again). Run the Completion step 4
 restore recipe with it (with `''` when no sha is found, so the staged deletions come back) and report the
-outcome as Completion step 3 does (`entry=` included); when it is not `restore=ok` or `restore=none`, the
+outcome as Completion step 4 does (`entry=` included); when it is not `restore=ok` or `restore=none`, the
 stop report names the stash sha and the paths in it
 (`git -C <toplevel> stash show --include-untracked --name-only <sha>`). The exceptions are
 the rows "stash push fails" (the push did not finish: run the recipe with `''`, which only stages the
 recorded deletions again; the final report names that stash) and "stash
 restore conflicts" (the stash stays for the user). Every stop, these two included, then runs both
-Completion step 3 `.revmux/` steps in order (`mt revmux put-back` for the working copies, then the index
+Completion step 4 `.revmux/` steps in order (`mt revmux put-back` for the working copies, then the index
 recipe), so the `.revmux/` edits set
 aside at Finalize step 2 are back in the tree and the user's staged `.revmux/` changes are staged again.
 Both print `none` when there is nothing to put back. Every stop also runs `mt changes take`,

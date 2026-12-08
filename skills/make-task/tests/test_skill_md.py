@@ -180,7 +180,7 @@ def test_changes_go_through_plannotator_and_reach_the_fixers() -> None:
         "`mt checkpoint begin review.fix.leftovers`"
     )
     completion = flat(section(TEXT, "### Completion", "## Errors"))
-    assert "4. `mt changes take`, `mt changes close`, `mt changes take`" in completion
+    assert "5. `mt changes take`, `mt changes close`, `mt changes take`" in completion
     assert completion.index("`mt changes close`, `mt changes take`") < completion.index("Then `mt done --status")
     assert "the user findings no fixer got" in completion
     stops = flat(TEXT[TEXT.index("**Every stop gives the stash back**") : TEXT.index("## Outside agterm")])
@@ -574,8 +574,10 @@ def test_exec_resources_are_the_planned_ones() -> None:
     assert scripts == EXEC_SCRIPTS
     assert {f"{s}.sh" for s in scripts} <= set(MT.EXEC_CONTRACT_SCRIPTS)
     assert not re.search(r"skills/exec/scripts/[a-z-]+\.sh", TEXT), "a script outside <exec_scripts>"
-    prompts = set(re.findall(r"prompts/([a-z]+)\.md", TEXT))
+    # the prover's prompt is make-task's own file (assets/prompts/prover.md), not an exec companion prompt
+    prompts = set(re.findall(r"prompts/([a-z]+)\.md", TEXT)) - {"prover"}
     assert prompts == EXEC_PROMPTS
+    assert "this skill's own `assets/prompts/prover.md`" in TEXT
     assert {f"{p}.md" for p in prompts} <= set(MT.EXEC_CONTRACT_PROMPTS)
     assert "(cd <main_checkout> && bash <exec_scripts>/resolve-file.sh prompts/<name>.md <exec_data>)" in TEXT
     assert "(cd <main_checkout> && bash <exec_rules> planning-rules.md <exec_data>)" in TEXT
@@ -755,7 +757,7 @@ def test_worktree_mode_names_no_git_the_isolation_guard_refuses() -> None:
         TEXT[TEXT.index("2. **Progress**") : TEXT.index("3. **Prompt**")],
         section(TEXT, "### Before round 1", "### Each round `<n>`"),
         TEXT[TEXT.index("### Finalize") : TEXT.index("2. **In place only")],
-        TEXT[TEXT.index("### Completion") : TEXT.index("3. In place, once Exec step 1")],
+        TEXT[TEXT.index("### Completion") : TEXT.index("4. In place, once Exec step 1")],
     ]
     for text in worktree_steps:
         assert "$(git " not in text, text[:60]
@@ -810,7 +812,7 @@ def test_revmux_edits_are_set_aside_before_the_finalizer_and_put_back_on_every_p
     put_back = "mt revmux put-back --state-dir <state_dir> --toplevel <toplevel>"
     assert completion.index(put_back) < completion.index("revmux_index=ok")
     stops = TEXT[TEXT.index("**Every stop gives the stash back**") : TEXT.index("## Outside agterm")]
-    assert "both Completion step 3 `.revmux/` steps in order (`mt revmux put-back`" in flat(stops)
+    assert "both Completion step 4 `.revmux/` steps in order (`mt revmux put-back`" in flat(stops)
     # the working-copy backup is never done in shell again: no readlink/ln/cmp recipe for revmux-tree
     assert "mt_same" not in TEXT and "mt_copy" not in TEXT and "readlink" not in TEXT
     recovery = TEXT[TEXT.index("## Recovery") : TEXT.index("## Start")]
@@ -1182,7 +1184,7 @@ def test_profile_finalize_section_runs_after_done_and_registers_its_page() -> No
     """The profile's `## finalize` section is the user's step at the end: after `mt done`, before the final
     report, best-effort, with no git change; its HTML page becomes the dashboard's Wrapup button."""
     completion = section(TEXT, "### Completion", "## Errors")
-    marks = ("4. `mt changes take`", "5. **The profile's `## finalize` section**", "6. Final report:")
+    marks = ("5. `mt changes take`", "6. **The profile's `## finalize` section**", "7. Final report:")
     done, step, report = (completion.index(s) for s in marks)
     assert done < step < report
     body = flat(completion[step:report])
@@ -1193,8 +1195,8 @@ def test_profile_finalize_section_runs_after_done_and_registers_its_page() -> No
     interview = flat(section(PROFILES_TEXT, "## The interview", "## Replacing a phase"))
     assert "becomes a copy in the profile like any companion" in interview and "`companions/<id>/<file>`" in interview
     assert "`## finalize` section" in flat(section(TEXT, "## Precedence", "### Running a companion"))
-    assert "Completion steps 5 and 6" in flat(section(TEXT, "## Recovery", "## Start"))
-    assert "SKILL.md Completion step 5" in flat(section(PROFILES_TEXT, "## What a profile holds", "## First use"))
+    assert "Completion steps 6 and 7" in flat(section(TEXT, "## Recovery", "## Start"))
+    assert "SKILL.md Completion step 6" in flat(section(PROFILES_TEXT, "## What a profile holds", "## First use"))
     assert "`## finalize` section" in flat(section(PROFILES_TEXT, "## The interview", "## Replacing a phase"))
 
 
@@ -1214,3 +1216,155 @@ def test_worktree_isolation_asks_for_one_plain_command_per_call() -> None:
     assert "One plain command per Bash call" in isolation
     harness = flat(TEXT[TEXT.index("MAKE-TASK HARNESS RULES") : TEXT.index("### Fixer addendum")])
     assert "one plain command per Bash call" in harness, "subagents see only the harness addendum"
+
+
+PROVER_TOKENS = ("DESIGN_FILE_PATH", "TOPLEVEL", "PROOF_SHA", "PROOF_FILE_PATH", "PROOF_DIR")
+
+
+def completion_step(n: int) -> str:
+    """Completion step `n` (a top-level `n. ` line) up to the next top-level step or the section's end."""
+    completion = section(TEXT, "### Completion", "## Errors")
+    start = completion.index(f"\n{n}. ")
+    nxt = completion.find(f"\n{n + 1}. ", start)
+    return completion[start : nxt if nxt != -1 else len(completion)]
+
+
+def test_scenario_question_ends_brainstorm_step_2() -> None:
+    """The scenarios close Brainstorm step 2, before the preflight and worktree questions: 2–3 generic numbered
+    examples, Approve / Revise with edits by number, folded into the design gate when there is one, and one
+    `mt assume` per scenario under `autonomous`."""
+    brainstorm = flat(section(TEXT, "## Brainstorm", "## Plan"))
+    step2 = brainstorm[brainstorm.index("2. Read `<brainstorm_entry>`") : brainstorm.index("3. The preflight question")]
+    scenarios = step2[step2.index("Step 2 ends with **the scenarios**") :]
+    for rule in (
+        "2–3 numbered examples",
+        "a starting point, an action and what is seen after it",
+        '"nothing changes for you"',
+        "no example without an action and an observation",
+        "an open point is written into the example as the proposed behavior",
+        "it names no device or project",
+    ):
+        assert rule in scenarios, rule
+    order = [
+        brainstorm.index("Step 2 ends with **the scenarios**"),
+        brainstorm.index("3. The preflight question"),
+        brainstorm.index("4. **Last question"),
+    ]
+    assert order == sorted(order)
+    assert "before the preflight question (step 3) and the worktree question (step 4)" in scenarios
+    # options, edits by number, re-asked only on a behavior change, recorded by its fixed title
+    assert 'options "Approve (Recommended)" and "Revise"; typed text is edits by example number' in scenarios
+    assert "asked again only when a revision changed the behavior" in scenarios
+    assert '`mt decide "Scenarios" "<Approve, Revise or the text>"`' in scenarios
+    # per autonomy: folded into the design gate, asked, or assumed
+    gate = scenarios.index("`<gates>` has `design` → no separate question")
+    asked = scenarios.index("under an autonomy that asks class 3 (`default`, `interactive`) → the `Scenarios` question")
+    assumed = scenarios.index("`autonomous` without the `design` gate → no question")
+    assert gate < asked < assumed
+    assert "so they are asked once, in the gate" in scenarios
+    assert '`mt assume "scenario <k>: <text>" --why "autonomous: not asked"` per example' in scenarios
+    rule = flat(section(TEXT, "## Question rule", "### Questions"))
+    assert "The `Scenarios` question (Brainstorm step 2) is a class-3 brainstorm question" in rule
+    questions = flat(section(TEXT, "### Questions", "### Gates"))
+    assert "a brainstorm question, the `Scenarios` question, the preflight question" in questions
+    assert "the `Scenarios` question (edits by example number)" in questions
+    assert "the scenarios first (Brainstorm step 2), then the Design view" in section(TEXT, "### Gates", "## Subagent prompts")
+    # a skipped brainstorm writes them from the task text, before the preflight and worktree questions
+    skipped = brainstorm[brainstorm.index("**Brainstorm skipped**") :]
+    assert skipped.index("1–3 written from the task text") < skipped.index("then steps 3 and 4 as written")
+    assert "the Scenarios and the Proof recipe first" in skipped
+    # the examples in the skill text stay generic
+    assert not re.search(r"\bip(ad|hone)", TEXT, re.IGNORECASE)
+
+
+def test_design_md_starts_with_scenarios_and_proof_recipe() -> None:
+    brainstorm = flat(section(TEXT, "## Brainstorm", "## Plan"))
+    step5 = brainstorm[brainstorm.index("5. Write `<state_dir>/design.md`") : brainstorm.index("**Brainstorm skipped**")]
+    order = [
+        step5.index("**Scenarios** (numbered, as approved in step 2)"),
+        step5.index("**Proof recipe** (internal, never part of a question's text)"),
+        step5.index("Then goal, chosen approach and why"),
+        step5.index("`mt artifact design <state_dir>/design.md`"),
+    ]
+    assert order == sorted(order)
+    for rule in ('"recipe: find during proof"', "an `n/a` decided in advance with its reason", "never an invented command"):
+        assert rule in step5, rule
+
+
+def test_completion_runs_the_proof_between_the_plan_move_and_the_stash_restore() -> None:
+    """finalizer → verify-final → Stats → plan move → proof → stash restore → `mt done`; the proof step pins
+    proof_sha, journals a `proof` checkpoint, snapshots the tree right before one prover Agent and compares it
+    after, and its result decides the checkpoint before the Proof view is registered."""
+    end = TEXT[TEXT.index("## The end of the run") : TEXT.index("## Errors")]
+    order = [
+        end.index("`mt checkpoint begin finalize`"),
+        end.index("`mt review verify-final`"),
+        end.index("### Stats (best-effort)"),
+        end.index("bash <exec_scripts>/move-plan.sh <plan_path>"),
+        end.index("3. **Proof.**"),
+        end.index("4. In place, once Exec step 1 ran the push recipe"),
+        end.index('`mt done --status "<S>"'),
+    ]
+    assert order == sorted(order)
+    step3 = flat(completion_step(3))
+    order = [
+        step3.index('`mt activity "Proof · checking the scenarios"`'),
+        step3.index("`mt head proof_sha`"),
+        step3.index("`git -C <toplevel> show --name-only --format= HEAD`"),
+        step3.index("`mt checkpoint begin proof`"),
+        step3.index("Write the result to `<state_dir>/prompts/prover.md`"),
+        step3.index("Right before the Agent call, the tree's snapshot"),
+        step3.index('description "Prove scenarios"'),
+        step3.index("`cmp <state_dir>/proof-status.before <state_dir>/proof-status.after`"),
+        step3.index("`mt checkpoint end proof --result <pass|fail|blocked>`"),
+        step3.index("`mt artifact proof <state_dir>/proof.md`"),
+    ]
+    assert order == sorted(order)
+    snapshot = "git -C <toplevel> status --porcelain -- . ':(exclude).revmux' > <state_dir>/proof-status.before"
+    assert snapshot in step3
+    assert '`subagent_type: "general-purpose"`, `mode: "bypassPermissions"`' in step3
+    assert "Resolving step 1's resolve-file and fence stripping do not apply, and it gets no addendum" in step3
+    assert "`review skipped` and `review stale` runs too" in step3 and "no fixer loop" in step3
+    assert "`fail` when any scenario failed, else `blocked`" in step3 and "else `pass` (`n/a` allowed)" in step3
+    # the prompt's own substitution table and grep name exactly the prover's five tokens
+    table = dict(re.findall(r"^\s*\| `([A-Z_]+)` \| (.+) \|$", completion_step(3), re.MULTILINE))
+    assert set(table) == set(PROVER_TOKENS)
+    grep = re.search(r"`grep -nE '([^']+)' <state_dir>/prompts/prover\.md`", step3)
+    assert grep is not None and set(grep.group(1).split("|")) == set(PROVER_TOKENS)
+    assert '`mt fail "unsubstituted placeholder in prover.md"` and stop' in step3
+    assert (SKILL.parent / "assets" / "prompts" / "prover.md").is_file()
+
+
+def test_proof_recovery_rows() -> None:
+    """A begun proof reuses a full proof.md for the current HEAD or reruns with --resume; an ended finalize goes on
+    through the proof only when there is none; an ended proof goes to the stash restore, never a second proof."""
+    recovery = section(TEXT, "## Recovery", "## Start")
+    rows = {m.group(1): m.group(2) for m in re.finditer(r"^\| (`[^|]+) \| (.+) \|$", recovery, re.MULTILINE)}
+    begun = rows["`proof`"]
+    assert begun.index("holds a full result for the current HEAD") < begun.index("`mt checkpoint end proof --result <r>`, no rerun")
+    assert "`mt checkpoint begin proof --resume`" in begun and "stops what the earlier attempt left" in begun
+    assert rows["`finalize`, `verified_sha` equal to `reviewed_sha`"] == (
+        "Finalize step 4, then Stats, then Completion through the proof step (step 3) when no `proof` checkpoint exists"
+    )
+    assert rows["`proof`, `final_status` unset"] == "Completion step 4 (the stash restore) and on; never a second proof"
+
+
+def test_proof_outcome_and_report() -> None:
+    """A fail or blocked proof makes the run `not clean`, `mt done` names the proof rule, and the report lists the
+    scenarios with their frames, shows one frame in agterm and gives the Proof view's address outside it."""
+    done = flat(completion_step(5))
+    assert "or the proof (step 3) ended `fail` or `blocked`;" in done
+    assert "the `proof` checkpoint is missing or did not end `pass`" in done
+    assert "the proof checkpoint did not end pass" in MT.clean_blockers({"phases": [], "checkpoints": []})[-1]
+    report = flat(completion_step(7))
+    proof = report[report.index("**Proof.**") : report.index("**Changes table")]
+    for item in (
+        "each scenario from `proof.md` with its status",
+        "every frame's path (`<state_dir>/proof/…`)",
+        "Stats ran before it, so its table lacks the proof",
+        "`mt proof show <state_dir>/proof/<frame>.png` with a failed scenario's first frame, else the main scenario's",
+        "`viewer-proof.html` in place of `dashboard.html`",
+    ):
+        assert item in proof, item
+    assert proof.index("In agterm") < proof.index("Outside agterm")
+    assert "the proof below" in report[: report.index("**Proof.**")]
