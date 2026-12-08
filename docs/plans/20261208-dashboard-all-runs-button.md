@@ -107,10 +107,10 @@ as the tooltip). In a browser the hash changes nothing.
 - [x] run tests - must pass before next task
 
 ### Task 3: Verify acceptance criteria
-- [ ] verify all requirements from Overview are implemented (http(s), `file://`, agterm)
-- [ ] verify edge cases: empty `state_dir`, trailing slash, refusal tooltip, a dashboard loaded with `#all-runs`
-- [ ] run full test suite: `uv run --with pytest --with markdown-it-py --with mdit-py-plugins --with pyyaml pytest skills/make-task/tests -q`
-- [ ] the page's static checks in `test_agterm.py` still hold (no `fetch(`, no declared `--agterm-*`, no external script)
+- [x] verify all requirements from Overview are implemented (http(s), `file://`, agterm)
+- [x] verify edge cases: empty `state_dir`, trailing slash, refusal tooltip, a dashboard loaded with `#all-runs`
+- [x] run full test suite: `uv run --with pytest --with markdown-it-py --with mdit-py-plugins --with pyyaml pytest skills/make-task/tests -q`
+- [x] the page's static checks in `test_agterm.py` still hold (no `fetch(`, no declared `--agterm-*`, no external script)
 
 ### Task 4: [Final] Update documentation
 - [ ] `skills/make-task/scripts/mt` module docstring: "All runs" in a browser over http(s) (`/`) and `file://` (`../index.html`), and in agterm (an overlay of the state root's `index.html`)
