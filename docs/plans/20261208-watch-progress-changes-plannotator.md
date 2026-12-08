@@ -90,8 +90,9 @@
 - Port: bind `("0.0.0.0", 0)`, read the port, close; pass as `PLANNOTATOR_PORT`. Readiness: TCP connect to
   `127.0.0.1:<port>` succeeds and `session.json` exists.
 - Session liveness: `session.json` pid alive (`os.kill(pid, 0)`) and the port answers → live. Pid alive but
-  port silent → end that process first (SIGTERM, only when it is still a plannotator process: `ps -o comm=`
-  names plannotator), then start a new one. Dead pid → stale, removed under the lock.
+  port silent → end that process first (SIGTERM, only when it is still a plannotator process: `ps -o command=`
+  runs a file named plannotator; `comm` names the interpreter of a script install, such as the test fake),
+  then start a new one. Dead pid → stale, removed under the lock.
 - `is_plannotator(pid)`: one helper used by `close` and the liveness check.
 - Supervisor spawn: same interpreter and mt path as `serve_launch`, `start_new_session=True`, stdin
   `/dev/null`, stdout/stderr appended to `plannotator.log`, `cwd=<run>/changes` (never the tree, which may
@@ -145,27 +146,27 @@
 - Modify: `skills/make-task/tests/conftest.py`
 - Create: `skills/make-task/tests/test_changes.py`
 
-- [ ] conftest: the autouse fixture puts a failing stub `plannotator` first on PATH; add a `fake_plannotator`
+- [x] conftest: the autouse fixture puts a failing stub `plannotator` first on PATH; add a `fake_plannotator`
       fixture (script described in Testing Strategy) and a finalizer helper that `killpg`s every spawned
       supervisor group
-- [ ] add the `<run>/changes/` path helpers, `is_plannotator(pid)`, the plannotator-binary lookup (stored state
+- [x] add the `<run>/changes/` path helpers, `is_plannotator(pid)`, the plannotator-binary lookup (stored state
       key, then `shutil.which`), session read with the liveness rules, and `changes_ensure(run) -> {"port",
       "pid", "reused"}` per Technical Details (flock, stale marker cleanup, free port, detached supervisor spawn
       through one small function tests can replace, readiness wait)
-- [ ] add `mt changes supervise --port P` (internal): runs plannotator (binary, env, argv, cwd above), writes
+- [x] add `mt changes supervise --port P` (internal): runs plannotator (binary, env, argv, cwd above), writes
       `session.json` with plannotator's pid, polls the tree every `CHANGES_TREE_POLL` s and ends plannotator
       (SIGTERM, SIGKILL after `CHANGES_KILL_WAIT`) with an `ended`/`worktree removed` record when the tree is
       gone, writes a valid stdout JSON record to `reviews/<time>.json` atomically with `head` (`git -C <toplevel>
       rev-parse HEAD`, null when the tree is gone), writes `ended`/`closed by the run` per the marker rule, logs
       other endings without a record, and removes `session.json` when it still names its pid
-- [ ] write tests: ensure starts one session and a second call reuses it (`reused: true`, same port);
+- [x] write tests: ensure starts one session and a second call reuses it (`reused: true`, same port);
       concurrent ensures start one; a dead pid in `session.json` starts a new session; a live pid with a silent
       port is ended before a new start; the stored binary path is used when PATH lacks plannotator
-- [ ] write tests for errors and endings: missing review_base, missing tree dir and missing plannotator raise
+- [x] write tests for errors and endings: missing review_base, missing tree dir and missing plannotator raise
       MtError with the messages above; start timeout names the log; a decision file appears after the fake
       prints a record and `session.json` goes; deleting the tree dir yields `ended`/`worktree removed` and the
       fake is gone; a leftover `closing` marker for another pid does not label a crashed session
-- [ ] run tests - must pass before next task
+- [x] run tests - must pass before next task
 
 ### Task 3: `mt changes open`, `close` and `take`
 

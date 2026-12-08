@@ -39,8 +39,9 @@ Usage:
     mt [--run DIR] revmux put-back --state-dir DIR --toplevel DIR
     mt [--run DIR] revmux exclude --toplevel DIR
     mt [--run DIR] revmux archive --task T --from DIR --to DIR
-    mt [--run DIR] watch [--interval S] [--once]
+    mt [--run DIR] watch [--interval S] [--once] [--progress]
     mt serve
+    mt [--run DIR] changes supervise --port P      (internal)
     mt profile resolve|check|status|install-default [--profile NAME | --dir DIR]
     mt profile import ID --source S [--replace] [--profile NAME | --dir DIR]
     mt profile outdated [--network] [--profile NAME | --dir DIR]
@@ -161,6 +162,25 @@ under MT_SERVE_AUTOSTART=0 or `autostart: false`, running, started, failed) and
 `dashboard_urls` (http://<addr>:<port>/<run>/dashboard.html for each bound address,
 127.0.0.1 first; empty unless running or started). `status` prints `dashboard_urls` from a
 fresh probe. A port that answers without the marker is `failed`, with a warning.
+
+Changes session: changes_ensure starts the run's `plannotator review <toplevel> --base
+<review_base>` session, or reuses the live one, under an flock on <run>/changes/lock. Live:
+<run>/changes/session.json ({"pid" (plannotator's), "port", "started", "base", "toplevel"})
+names a live pid and 127.0.0.1:<port> answers a TCP connect; a live pid on a silent port is
+ended (SIGTERM, SIGKILL after CHANGES_KILL_WAIT s, only while `ps -o command=` runs a file
+named plannotator) and a dead one removed, and so is a `closing` marker, before a new start:
+a free port, a detached `changes supervise --port P` (own session, cwd <run>/changes, output
+appended to plannotator.log), up to CHANGES_START_WAIT s for session.json and the port. It
+refuses (MtError) a run with no review_base or toplevel, a tree that is gone, a missing
+plannotator (state `plannotator` when it is an executable file, else PATH), an early exit or a
+timeout (both name plannotator.log). The supervisor runs plannotator in the tree with
+PLANNOTATOR_REMOTE=1, PLANNOTATOR_BROWSER=none and PLANNOTATOR_PORT, writes session.json,
+checks the tree every CHANGES_TREE_POLL s, and writes reviews/<UTC time>.json ({"decision",
+"message", "reason"?, "started", "finished", "base", "head"}): plannotator's approved,
+annotated or dismissed record from stdout, or `ended` with reason `worktree removed` (it ended
+plannotator because the tree went) or `closed by the run` (the `closing` marker names its pid;
+the marker is deleted). Other endings are a log line. It removes session.json while it names
+its pid. Neither writes state.json.
 
 Watch: `watch` draws the run as text (watch_frame): title, repo · branch · worktree or in
 place, the dashboard addresses when the server answers (probed every WATCH_PROBE_EVERY s),
@@ -355,6 +375,8 @@ import os
 import re
 import shlex
 import shutil
+import signal
+import socket
 import socketserver
 import stat
 import subprocess
@@ -364,7 +386,7 @@ import threading
 import time
 import urllib.parse
 from collections.abc import Callable, Iterable, Iterator
-from datetime import datetime
+from datetime import UTC, datetime
 from html import escape as html_escape
 from html import unescape as html_unescape
 from pathlib import Path
@@ -5017,6 +5039,370 @@ def cmd_profile_raise_schema(args: argparse.Namespace) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- changes (plannotator)
+
+# seconds changes_ensure waits for a new session to answer on its port
+CHANGES_START_WAIT = 10.0
+# seconds between the supervisor's checks that the run's tree still exists
+CHANGES_TREE_POLL = 2.0
+# seconds a SIGTERMed plannotator gets before SIGKILL
+CHANGES_KILL_WAIT = 3.0
+# seconds `changes close` waits for session.json to go
+CHANGES_CLOSE_WAIT = 5.0
+# seconds between readiness checks
+CHANGES_POLL = 0.05
+# seconds the supervisor tries for the lock before it removes session.json anyway
+CHANGES_END_LOCK_WAIT = 1.0
+# seconds a port probe waits for the TCP connect
+CHANGES_PROBE_TIMEOUT = 0.5
+CHANGES_DECISIONS = ("approved", "annotated", "dismissed")
+CHANGES_CLOSED = "closed by the run"
+CHANGES_TREE_GONE = "worktree removed"
+# a command line run from a file named plannotator: the binary itself, or a script under its interpreter
+PLANNOTATOR_COMMAND = re.compile(r"(?:^|[\s/])plannotator(?:\s|$)")
+
+
+class ChangesStop(Exception):
+    """The supervisor got SIGTERM."""
+
+
+def changes_dir(run: Path) -> Path:
+    return run / "changes"
+
+
+def changes_session_path(run: Path) -> Path:
+    return changes_dir(run) / "session.json"
+
+
+def changes_closing_path(run: Path) -> Path:
+    return changes_dir(run) / "closing"
+
+
+def changes_reviews_dir(run: Path) -> Path:
+    return changes_dir(run) / "reviews"
+
+
+def changes_log_path(run: Path) -> Path:
+    return changes_dir(run) / "plannotator.log"
+
+
+def changes_note(run: Path, text: str) -> None:
+    """Append one stamped line to <run>/changes/plannotator.log; a failure is ignored."""
+    try:
+        with open(changes_log_path(run), "a", encoding="utf-8") as f:
+            f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] mt changes: {text}\n")
+    except OSError:
+        pass
+
+
+@contextlib.contextmanager
+def changes_lock(run: Path, wait: float | None = None) -> Iterator[bool]:
+    """Hold the flock on <run>/changes/lock for the block; yields True. With `wait`, gives up after that many
+    seconds and yields False (the block runs without the lock)."""
+    d = changes_dir(run)
+    d.mkdir(parents=True, exist_ok=True)
+    fd = os.open(d / "lock", os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        if wait is None:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield True
+            return
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    yield False
+                    return
+                time.sleep(CHANGES_POLL)
+        yield True
+    finally:
+        os.close(fd)
+
+
+def pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def is_plannotator(pid: int) -> bool:
+    """pid is a running plannotator process: its command line runs a file named plannotator (`ps -o command=`,
+    not `comm`, which names the interpreter of a script install)."""
+    try:
+        r = subprocess.run(
+            ["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=5, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0 and bool(PLANNOTATOR_COMMAND.search(r.stdout.strip()))
+
+
+def port_answers(port: int) -> bool:
+    """A TCP connect to 127.0.0.1:<port> succeeds."""
+    try:
+        with socket.create_connection((SERVE_LOOPBACK, port), timeout=CHANGES_PROBE_TIMEOUT):
+            return True
+    except OSError:
+        return False
+
+
+def free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("0.0.0.0", 0))
+        return int(s.getsockname()[1])
+
+
+def plannotator_bin(state: dict[str, Any]) -> str | None:
+    """The state's stored `plannotator` path when it is an executable file (the agent's PATH found it; an agterm
+    overlay has the GUI PATH), else plannotator on PATH, else None."""
+    stored = state.get("plannotator")
+    if isinstance(stored, str) and os.path.isfile(stored) and os.access(stored, os.X_OK):
+        return stored
+    return shutil.which("plannotator")
+
+
+def read_changes_session(run: Path) -> dict[str, Any] | None:
+    """session.json when it parses with an int pid and port, else None."""
+    try:
+        data = json.loads(changes_session_path(run).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(data, dict) and isinstance(data.get("pid"), int) and isinstance(data.get("port"), int):
+        return data
+    return None
+
+
+def remove_changes_session(run: Path, pid: int) -> None:
+    """Remove session.json when it still names pid."""
+    sess = read_changes_session(run)
+    if sess is not None and sess["pid"] == pid:
+        with contextlib.suppress(OSError):
+            changes_session_path(run).unlink()
+
+
+def end_plannotator(pid: int, wait: float) -> None:
+    """SIGTERM pid when it is a plannotator process, SIGKILL after `wait` s when it still is one."""
+    if not is_plannotator(pid):
+        return
+    with contextlib.suppress(OSError):
+        os.kill(pid, signal.SIGTERM)
+    deadline = time.monotonic() + wait
+    while pid_alive(pid) and time.monotonic() < deadline:
+        time.sleep(CHANGES_POLL)
+    if pid_alive(pid) and is_plannotator(pid):
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
+
+
+def changes_spawn(run: Path, port: int) -> Any:
+    """Start `mt changes supervise --port PORT` detached (its own session), with this interpreter and mt, stdin
+    /dev/null, output appended to plannotator.log, cwd <run>/changes (never the tree). Returns the Popen (its
+    poll() tells changes_ensure the supervisor ended). Raises OSError."""
+    argv = [sys.executable, str(Path(__file__).resolve()), "--run", str(run), "changes", "supervise"]
+    with open(changes_log_path(run), "ab") as log:
+        return subprocess.Popen(
+            [*argv, "--port", str(port)],
+            cwd=changes_dir(run),
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+        )
+
+
+def stop_spawned(handle: Any) -> None:
+    """SIGTERM the process group of a supervisor changes_spawn started."""
+    pid = getattr(handle, "pid", None)
+    if isinstance(pid, int):
+        with contextlib.suppress(OSError):
+            os.killpg(pid, signal.SIGTERM)
+
+
+def changes_ensure(run: Path) -> dict[str, Any]:
+    """Start the run's plannotator review session, or reuse the live one; {"port", "pid", "reused"}.
+
+    Live: session.json's pid alive and its port answers. A live pid on a silent port is ended (only when it is
+    a plannotator process) and replaced; a dead pid is stale and removed. All of it under <run>/changes/lock."""
+    state = load(run)
+    base, top = state.get("review_base"), state.get("toplevel")
+    if not base or not top:
+        raise MtError("no changes yet: the run has no review_base")
+    if not os.path.isdir(top):
+        raise MtError(f"the run's tree is gone: {top}")
+    if plannotator_bin(state) is None:
+        raise MtError("plannotator is not installed (not on PATH, and the run stored no path to it)")
+    log = changes_log_path(run)
+    with changes_lock(run):
+        sess = read_changes_session(run)
+        if sess is not None:
+            pid = sess["pid"]
+            if pid_alive(pid):
+                if port_answers(sess["port"]):
+                    return {"port": sess["port"], "pid": pid, "reused": True}
+                changes_note(run, f"pid {pid} does not answer on port {sess['port']}; ending it")
+                end_plannotator(pid, CHANGES_KILL_WAIT)
+            remove_changes_session(run, pid)
+        # no live session now: a closing marker names none
+        with contextlib.suppress(OSError):
+            changes_closing_path(run).unlink()
+        port = free_port()
+        handle = changes_spawn(run, port)
+        deadline = time.monotonic() + CHANGES_START_WAIT
+        while True:
+            sess = read_changes_session(run)
+            if sess is not None and sess["port"] == port and port_answers(port):
+                return {"port": port, "pid": sess["pid"], "reused": False}
+            if handle.poll() is not None:
+                if sess is not None and not pid_alive(sess["pid"]):
+                    remove_changes_session(run, sess["pid"])
+                raise MtError(f"plannotator exited before it answered; see {log}")
+            if time.monotonic() >= deadline:
+                stop_spawned(handle)
+                raise MtError(f"plannotator did not answer on port {port} within {CHANGES_START_WAIT:g} s; see {log}")
+            time.sleep(CHANGES_POLL)
+
+
+def parse_decision(out: bytes) -> dict[str, str] | None:
+    """plannotator's --json record ({"decision", "message"}) from its stdout: the whole text, else the last line
+    that is one; None when there is none."""
+    text = out.decode("utf-8", "replace").strip()
+    for chunk in (text, *reversed(text.splitlines())):
+        try:
+            data = json.loads(chunk)
+        except ValueError:
+            continue
+        if not isinstance(data, dict):
+            continue
+        if data.get("decision") in CHANGES_DECISIONS and isinstance(data.get("message"), str):
+            return {"decision": data["decision"], "message": data["message"]}
+    return None
+
+
+def write_changes_review(run: Path, record: dict[str, Any]) -> Path:
+    """reviews/<UTC time>.json, written atomically."""
+    d = changes_reviews_dir(run)
+    d.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
+    path = d / f"{stamp}.json"
+    atomic_write(path, json.dumps(record, ensure_ascii=False, indent=1) + "\n")
+    return path
+
+
+def changes_supervise(run: Path, port: int) -> int:
+    """`changes supervise`: run plannotator on PORT, record how it ended, remove session.json.
+
+    A decision on its stdout → reviews/<time>.json; the tree gone → plannotator ended (SIGTERM, SIGKILL after
+    CHANGES_KILL_WAIT) and an `ended`/`worktree removed` record; the `closing` marker naming its pid → an
+    `ended`/`closed by the run` record (the marker is deleted); any other ending is a log line only."""
+    state = load(run)
+    changes_dir(run).mkdir(parents=True, exist_ok=True)
+    base, top = state.get("review_base"), state.get("toplevel")
+    binary = plannotator_bin(state)
+    if not base or not top or binary is None or not os.path.isdir(top):
+        changes_note(run, "supervise: no review_base, tree or plannotator; nothing started")
+        return 1
+    title = state.get("title") or Path(run).name
+    env = {
+        **os.environ,
+        "PLANNOTATOR_REMOTE": "1",
+        "PLANNOTATOR_BROWSER": "none",
+        "PLANNOTATOR_PORT": str(port),
+    }
+    argv = [binary, "review", top, "--base", base, "--no-git-remote-check", "--json", "--title", f"make-task: {title}"]
+    started = now()
+    try:
+        with open(changes_log_path(run), "ab") as log:
+            proc = subprocess.Popen(
+                argv, cwd=top, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log
+            )
+    except OSError as e:
+        changes_note(run, f"supervise: cannot start {binary}: {e}")
+        return 1
+    pid = proc.pid
+    stop_handler = threading.current_thread() is threading.main_thread()
+    if stop_handler:
+
+        def on_term(signum: int, frame: Any) -> None:
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            raise ChangesStop
+
+        signal.signal(signal.SIGTERM, on_term)
+    out: list[bytes] = []
+    reader = threading.Thread(target=lambda: out.append(proc.stdout.read() if proc.stdout else b""), daemon=True)
+    reader.start()
+    gone = stopped = False
+    try:
+        atomic_write(
+            changes_session_path(run),
+            json.dumps({"pid": pid, "port": port, "started": started, "base": base, "toplevel": top}) + "\n",
+        )
+        changes_note(run, f"plannotator pid {pid} on port {port}")
+        while True:
+            try:
+                proc.wait(timeout=CHANGES_TREE_POLL)
+                break
+            except subprocess.TimeoutExpired:
+                pass
+            if not os.path.isdir(top):
+                gone = True
+                break
+    except ChangesStop:
+        stopped = True
+    except OSError as e:  # session.json not written: nobody can reach this session, end it
+        changes_note(run, f"supervise: cannot write {changes_session_path(run)}: {e}")
+    if stop_handler:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # the cleanup below runs to its end
+    try:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=CHANGES_KILL_WAIT)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        reader.join(timeout=CHANGES_KILL_WAIT)
+        decision = parse_decision(out[0] if out else b"")
+        closing = changes_closing_path(run)
+        try:
+            marker = closing.read_text(encoding="utf-8").strip()
+        except OSError:
+            marker = None
+        closed = marker == str(pid)
+        if closed:
+            with contextlib.suppress(OSError):
+                closing.unlink()
+        record: dict[str, Any] | None = None
+        if gone or (decision is None and not stopped and not os.path.isdir(top)):
+            record = {"decision": "ended", "message": "", "reason": CHANGES_TREE_GONE}
+        elif decision is not None:
+            record = dict(decision)
+        elif closed:
+            record = {"decision": "ended", "message": "", "reason": CHANGES_CLOSED}
+        if record is not None:
+            head = git("rev-parse", "HEAD", cwd=top, check=False) if os.path.isdir(top) else None
+            record.update(started=started, finished=now(), base=base, head=head)
+            path = write_changes_review(run, record)
+            changes_note(run, f"plannotator pid {pid}: {record['decision']} -> {path.name}")
+        else:
+            why = "supervisor stopped" if stopped else f"exited {proc.returncode} without a decision"
+            changes_note(run, f"plannotator pid {pid}: {why}")
+    finally:
+        with changes_lock(run, wait=CHANGES_END_LOCK_WAIT):
+            remove_changes_session(run, pid)
+    return 0
+
+
+def cmd_changes_supervise(args: argparse.Namespace) -> int:
+    return changes_supervise(resolve_run(args.run), args.port)
+
+
 # ---------------------------------------------------------------- serve
 
 SERVE_PORT = 8733
@@ -6023,6 +6409,15 @@ def build_parser() -> argparse.ArgumentParser:
         "addresses (one server per machine; Ctrl+C stops it)",
     )
     p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser("changes", help="the run's plannotator review session of its changes")
+    ch = p.add_subparsers(dest="action", required=True, metavar="ACTION")
+    a = ch.add_parser(
+        "supervise",
+        help="internal: run plannotator on PORT, record its decision in changes/reviews/, end it when the tree goes",
+    )
+    a.add_argument("--port", type=int, required=True, metavar="P")
+    a.set_defaults(func=cmd_changes_supervise)
 
     # every profile command names its profile the same way: --profile NAME or --dir DIR, never --run
     def target_parser(dir_help: str) -> argparse.ArgumentParser:

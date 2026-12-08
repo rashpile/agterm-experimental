@@ -6,21 +6,26 @@ TERM_PROGRAM variables, MT_SERVE_AUTOSTART=0 (init starts no server),
 state and profiles (MT_CONFIG_HOME) under tmp_path, the profile templates
 (MT.PROFILE_TEMPLATES) under tmp_path, the profile every `mt init` runs
 (isolate.profile_dir, outside MT_CONFIG_HOME) under tmp_path, a fixture
-installed_plugins.json (for plugin: sources), a fake agtermctl and a stub revmux
-first on PATH, and git with no global or system config.
+installed_plugins.json (for plugin: sources), a fake agtermctl, a stub revmux and
+a failing stub plannotator first on PATH, and git with no global or system config.
+Every `mt changes supervise` a test starts (MT.changes_spawn) is killed with its
+process group when the test ends; `fake_plannotator` puts a scriptable plannotator
+in front of the stub.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib.machinery
 import importlib.util
 import json
 import os
+import signal
 import stat
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -137,6 +142,8 @@ def isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Env:
     bindir = tmp_path / "bin"
     # a profile's review phase `requires: [revmux]`; the stub keeps that check quiet (it never runs a review)
     write_exec(bindir / "revmux", "#!/bin/sh\nexit 0\n")
+    # the user's real plannotator is never reached: a test that needs one uses the fake_plannotator fixture
+    write_exec(bindir / "plannotator", "#!/bin/sh\necho 'real plannotator reached from a test' >&2\nexit 1\n")
 
     write_exec(
         bindir / "agtermctl",
@@ -168,6 +175,106 @@ def isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Env:
         agterm_log=agterm_log,
         agterm_replies=agterm_replies,
     )
+
+
+@pytest.fixture(autouse=True)
+def changes_supervisors(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[subprocess.Popen[bytes]]]:
+    """Every supervisor MT.changes_spawn starts in a test; each one's process group (it and its plannotator) is
+    SIGKILLed when the test ends."""
+    spawned: list[subprocess.Popen[bytes]] = []
+    real = MT.changes_spawn
+
+    def tracked(run: Path, port: int) -> subprocess.Popen[bytes]:
+        proc = real(run, port)
+        spawned.append(proc)
+        return proc
+
+    monkeypatch.setattr(MT, "changes_spawn", tracked)
+    yield spawned
+    for proc in spawned:
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=5)
+
+
+# a scriptable plannotator: records argv, cwd and the PLANNOTATOR_* env in calls.jsonl; listens on
+# 127.0.0.1:$PLANNOTATOR_PORT (not with FAKE_PLANNOTATOR_SILENT); prints the text of decide-<pid> and exits 0
+# once that file appears, exits 3 silently on crash-<pid>, exits silently on SIGTERM (ignores it with
+# FAKE_PLANNOTATOR_IGNORE_TERM); gives up after 60 s or when its parent goes
+FAKE_PLANNOTATOR = """
+import json, os, signal, socket, sys, time
+d = os.environ["FAKE_PLANNOTATOR_DIR"]
+pid = os.getpid()
+env = {k: v for k, v in os.environ.items() if k.startswith("PLANNOTATOR_")}
+with open(os.path.join(d, "calls.jsonl"), "a") as f:
+    f.write(json.dumps({"pid": pid, "argv": sys.argv, "cwd": os.getcwd(), "env": env}) + "\\n")
+if os.environ.get("FAKE_PLANNOTATOR_IGNORE_TERM"):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+else:
+    signal.signal(signal.SIGTERM, lambda *a: os._exit(0))
+sock = None
+if not os.environ.get("FAKE_PLANNOTATOR_SILENT"):
+    sock = socket.socket()
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("127.0.0.1", int(os.environ["PLANNOTATOR_PORT"])))
+    sock.listen(16)
+    sock.settimeout(0.05)
+decide, crash = os.path.join(d, f"decide-{pid}"), os.path.join(d, f"crash-{pid}")
+parent, end = os.getppid(), time.monotonic() + 60
+while time.monotonic() < end and os.getppid() == parent:
+    if os.path.exists(decide):
+        with open(decide) as f:
+            sys.stdout.write(f.read())
+        sys.stdout.flush()
+        sys.exit(0)
+    if os.path.exists(crash):
+        sys.exit(3)
+    if sock is None:
+        time.sleep(0.05)
+        continue
+    try:
+        conn, _ = sock.accept()
+        conn.close()
+    except OSError:
+        pass
+"""
+
+
+@dataclass
+class FakePlannotator:
+    dir: Path
+    path: Path
+
+    def calls(self) -> list[dict[str, Any]]:
+        log = self.dir / "calls.jsonl"
+        if not log.exists():
+            return []
+        return [json.loads(line) for line in log.read_text().splitlines() if line]
+
+    def decide(self, pid: int, text: str) -> None:
+        """The fake with this pid prints text and exits 0."""
+        (self.dir / f"decide-{pid}").write_text(text)
+
+    def crash(self, pid: int) -> None:
+        """The fake with this pid exits 3 with no output."""
+        (self.dir / f"crash-{pid}").write_text("")
+
+
+@pytest.fixture
+def fake_plannotator(isolate: Env, monkeypatch: pytest.MonkeyPatch) -> Iterator[FakePlannotator]:
+    """A FakePlannotator at <tmp>/fake-plannotator/bin/plannotator, first on PATH (in front of the stub). Every
+    fake still running when the test ends is SIGKILLed."""
+    d = isolate.tmp / "fake-plannotator"
+    path = write_exec(d / "bin" / "plannotator", f"#!{sys.executable}\n{FAKE_PLANNOTATOR}")
+    monkeypatch.setenv("FAKE_PLANNOTATOR_DIR", str(d))
+    monkeypatch.setenv("PATH", f"{path.parent}{os.pathsep}{os.environ['PATH']}")
+    fake = FakePlannotator(d, path)
+    yield fake
+    for call in fake.calls():
+        if MT.is_plannotator(call["pid"]):
+            with contextlib.suppress(OSError):
+                os.kill(call["pid"], signal.SIGKILL)
 
 
 def git(cwd: Path, *args: str) -> str:
