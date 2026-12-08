@@ -53,6 +53,21 @@ and has its home paths scrubbed.
   calls `session.*` or changes focus is left out and does nothing in that mode. Only dashboards copied
   since that mode honor the hash: `mt init` marks them with the state's `all_runs_hash`, and in agterm the
   index opens nothing for a run without it.
+- Browser navigation stays in one window (a home-screen web app has no browser UI to go back with): the
+  dashboard opens viewer pages with no `target`, only Wrapup gets `target="_blank"` (its page has no way
+  back); the viewer's header links "← Dashboard" (`dashboard.html`) and "All runs" (`/` over http(s),
+  `../index.html` under `file://`); index rows carry no `target`. None of this is drawn in agterm.
+- Colors come from the shared `assets/theme.css` and `assets/theme.js` (`mt init` writes them into the run
+  dir and the state root, plus `icon.png` into the root). A page never declares the palette: it links
+  `theme.css` and loads `theme.js` in `<head>` (doc pages through `../`) and uses `--bg`, `--fg`, `--run`,
+  `--ok`, `--warn`, `--bad`, `--you`, `--dim`, `--faint`, `--wash` and `--mono`. In agterm the injected
+  `--agterm-*` win; in a browser `theme.css`'s `--mt-*` palette applies. The auto/light/dark toggle
+  (`mtTheme.button()`, clicks on `[data-theme-cycle]` call `mtTheme.cycle()`) is drawn only without
+  `window.agterm` and only when `window.mtTheme` exists, so a page without `theme.js` (an old run's copy)
+  still renders.
+- Every page's `<head>` carries the web-app tags: `apple-mobile-web-app-capable`, `mobile-web-app-capable`,
+  `apple-mobile-web-app-title` (`make-task`), `apple-mobile-web-app-status-bar-style`, `theme-color` for
+  light and dark, and `<link rel="apple-touch-icon" href="/icon.png">`.
 - A javascript page cannot `fetch()` a `file://` URL, so `mt` writes its data as scripts the pages re-inject
   every 1.5 s: `state.js` (`window.mtState(<json>)`) and `artifacts/<id>.js` (`window.mtArtifact("<id>", {...})`).
   `artifact_payload` is the one builder per artifact id and `write_artifact_data` the one writer (new
@@ -61,14 +76,16 @@ and has its home paths scrubbed.
   docstring.
 - The review data is rebuilt each time from the state's round entries, each finished round's report and
   each round's `events.jsonl` folded by `fold_events`. Finding bodies and fixes never go into `state.json`.
-- The static checks in `test_viewer.py` and `test_agterm.py` hold for every page: no declared `--agterm-*`
-  variable (agterm injects them; the pages only read them), no `fetch(`, no external `<script src>`.
+- The static checks in `test_viewer.py`, `test_agterm.py`, `test_index.py`, `test_artifacts.py` and
+  `test_theme.py` hold for every page and for `theme.css`/`theme.js`: no declared `--agterm-*` variable
+  (agterm injects them; the pages only read them), no `fetch(`, and no `src=` other than the local
+  `theme.js` (`../theme.js` in doc pages, whose only script it is).
 - Every string from the state or a payload is escaped; only renderer output (the `html` fields, markdown-it
   with raw HTML off) goes in as HTML.
 - Expanded items, scroll positions, the Progress filter and the picked review round live in the page's
   script, keyed by id, never read back from the DOM, so a re-render keeps them. Handle clicks, not
   `toggle` (it does not bubble).
-- A run started before a change keeps its copied dashboard and may lack newer files (`viewer-<tab>.html`):
+- A run started before a change keeps its copied dashboard and may lack newer files (`viewer-<tab>.html`, `theme.css`, `theme.js`):
   `mt` must keep working for it.
 
 ## Profiles and the default template

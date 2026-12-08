@@ -278,8 +278,8 @@ starts a new attempt; `end` on an `ended` key is harmless (it only re-reads the 
    Init also makes sure `mt serve` answers (Outside agterm): `serve` is `running`, `started`, `off` or
    `failed`, and `dashboard_urls` lists the browser addresses of this run's dashboard (empty unless
    `running` or `started`). Non-empty → tell the user in one line, the `127.0.0.1` address first and the
-   others after it. Outside agterm, in Rex, init opens `mt watch` in a block beside the agent; say so in
-   the same line. A server or Rex problem is one of the `warnings` and never stops the run.
+   others after it. Outside agterm, in Rex, init opens `mt watch` in a floating panel along the top of
+   the window (a block split beside the agent when the panel fails); say so in the same line. A server or Rex problem is one of the `warnings` and never stops the run.
 3. **Review check.**
    - `review_entry` is null (the profile's `phases.review` is `skip`): the profile chose to run without
      review, so there is nothing to check and nothing to ask.
@@ -1236,13 +1236,15 @@ Two other ways to watch a run, inside agterm or not; neither writes anything int
   dashboard addresses as `dashboard_urls`; `/` lists every run. It listens on `127.0.0.1` and on the IPv4
   addresses in `<config root>/serve.json`, for example `{"listen": ["10.0.0.2"], "port": 8733}` (all keys
   optional; `"autostart": false` turns the start off). An address that is not up yet (WireGuard off) is
-  retried every 30 s. In a browser the dashboard's file buttons open the viewer pages as links; Changes,
+  retried every 30 s. In a browser the dashboard's file buttons open the viewer pages in the same window
+  (Wrapup opens in a new one) and each viewer page links back to the dashboard and to all runs; Changes,
   Close, Expand and Agent are agterm-only. The dashboard's "All runs" opens the page of all runs, in a
-  browser and in agterm.
+  browser and in agterm. In a browser the dashboard, viewer and index pages show a theme toggle (auto,
+  light, dark) that every open page follows; agterm keeps its own colors and shows no toggle.
 - **Terminal.** `mt --run <state_dir> watch` draws the run as text in a terminal pane and redraws it when
   it changes (Ctrl+C stops it); `mt --run <state_dir> watch --once` prints one frame. In Rex (outside
-  agterm) `mt init` opens it in a block beside the agent and closes the block an earlier run opened from
-  the same block.
+  agterm) `mt init` opens it in a floating panel along the top of the window (a block split beside the
+  agent when the panel fails) and closes the block an earlier run opened from the same block.
 
 Outside agterm the run pointer is `current-default`, which two concurrent make-task runs share (accepted).
 Pass `--run <state_dir>` before the command on every `mt` call after init (`mt --run <state_dir> refresh`)

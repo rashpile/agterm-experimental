@@ -4,13 +4,13 @@ Run one development task end to end: brainstorm, plan, plan review, task-by-task
 **Usage:** `/make-task [--profile=<name>] [--update] [task text]`. Without `--profile` the profile is `default`.
 
 **Watching a run outside agterm:**
-- **Browser.** `mt init` starts `mt serve`, a read-only HTTP server over the run state (one per machine, port 8733), when it is not running yet, and the run prints its dashboard address, for example `http://127.0.0.1:8733/<run>/dashboard.html`. `http://127.0.0.1:8733/` lists every run. In a browser the file buttons open the viewer pages; Changes, Close, Expand and Agent need agterm.
+- **Browser.** `mt init` starts `mt serve`, a read-only HTTP server over the run state (one per machine, port 8733), when it is not running yet, and the run prints its dashboard address, for example `http://127.0.0.1:8733/<run>/dashboard.html`. `http://127.0.0.1:8733/` lists every run. In a browser the file buttons open the viewer pages in the same window, and each viewer page links back to the dashboard and to all runs; Changes, Close, Expand and Agent need agterm. A toggle at the top of the pages switches the theme between auto, light and dark for every page. On an iPad the pages can be added to the home screen as a web app.
 - **Other devices.** The server listens on `127.0.0.1` only, unless `~/.config/make-task/serve.json` names more IPv4 addresses. To reach it from an iPad over WireGuard, with the Mac at `10.0.0.2`:
   ```json
   {"listen": ["10.0.0.2"], "port": 8733}
   ```
   then open `http://10.0.0.2:8733/`. Every key is optional; `"autostart": false` stops `mt init` from starting the server (start it by hand with `mt serve`). `0.0.0.0` and IPv6 are refused. An address that is not up yet (WireGuard off) is retried every 30 s. A server already running reads `serve.json` only at start: stop it (its pid is in `/.mt-serve`) and the next run starts it again. Its log is `<state root>/serve.log`. A page on another site cannot load the run data. Where the browser sends no `Sec-Fetch-Site` (every browser on an address like `10.0.0.2`, older ones on `127.0.0.1`), the server lets a data script (`index.js`, `state.js`, `artifacts/*.js`) through only with a `Referer` naming the server, so a browser set to send no `Referer` shows the pages there without data.
-- **Terminal.** `mt --run <state_dir> watch` draws the run as text in any terminal pane and redraws it as the run goes on; `--once` prints one frame. In Rex, `mt init` opens it in a block beside the agent and replaces the block an earlier run opened from the same block.
+- **Terminal.** `mt --run <state_dir> watch` draws the run as text in any terminal pane and redraws it as the run goes on; `--once` prints one frame. In Rex, `mt init` opens it in a floating panel along the top of the window (a block split beside the agent when the panel cannot be opened) and replaces the block an earlier run opened from the same block.
 
 **Profiles:** a profile is a directory `~/.config/make-task/profiles/<name>/` (`MT_CONFIG_HOME` or `XDG_CONFIG_HOME` move it; its path may not hold a space or a shell metacharacter, since the copies and the skill use it in shell commands unquoted). It holds:
 - copies of the companion skills (brainstorm, planning and revmux, with make-task's edits in them); a run reads these copies, not the installed plugins
@@ -28,8 +28,8 @@ The first run installs `default` and asks one question, the autonomy. `--update`
 
 **What it changes:**
 - the first run creates `~/.config/make-task/profiles/default/`; `--update` and the interview edit `profile.md` and `UPDATE.md` there
-- run state under `${MT_STATE_HOME:-${XDG_STATE_HOME:-~/.local/state}/make-task}/<repo>-<slug>-<date>` (dashboard, viewer pages, rendered artifacts and the data scripts the viewer reads)
-- in the state root itself: the run index (`index.json`, `index.js`, `index.lock`), the page of all runs (`index.html`), `serve.log`, and in Rex a `rex-watch-<block>` file with the id of the last watch block
+- run state under `${MT_STATE_HOME:-${XDG_STATE_HOME:-~/.local/state}/make-task}/<repo>-<slug>-<date>` (dashboard, viewer pages, the theme files `theme.css` and `theme.js`, rendered artifacts and the data scripts the viewer reads)
+- in the state root itself: the run index (`index.json`, `index.js`, `index.lock`), the page of all runs (`index.html`), the theme files (`theme.css`, `theme.js`), the home-screen icon (`icon.png`), `serve.log`, and in Rex a `rex-watch-<block>` file with the id of the last watch block
 - a detached `mt serve` process that keeps running after the run (unless `autostart` is false or `MT_SERVE_AUTOSTART=0`)
 - a feature branch, plus a worktree under `.claude/worktrees/` when you choose one
 - in place on a dirty tree: your dirty paths are stashed before execution and restored at the end (also when the run stops); only make-task's own stash entry is touched

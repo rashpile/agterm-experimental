@@ -166,14 +166,14 @@
 - Modify: `skills/make-task/CLAUDE.md`
 - Modify: `skills/make-task/README.md`
 
-- [ ] `mt` module docstring: the Rex paragraph (floating layer, split fallback), the serve types, the theme files and icon `mt init` writes, doc pages now carry the theme script
-- [ ] `SKILL.md`: Start step 2 (~line 281, "in Rex, init opens `mt watch` in a block beside the agent") and "Outside agterm": `mt watch` opens in a floating panel along the top of the window (split as fallback); the browser dashboard's buttons open the viewer in the same window; the theme toggle in a browser
-- [ ] `skills/make-task/CLAUDE.md` page notes: the shared `theme.css`/`theme.js` (pages never declare the palette), the static-check rule now allowing only the local theme script, browser navigation rules, the web-app tags
-- [ ] `README.md`: the Rex block (~line 13) and the state-root file list (~line 32: `theme.css`, `theme.js`, `icon.png`)
-- [ ] verify every requirement in Overview is implemented (navigation, theme, toggle, agterm unchanged, Rex float with fallback, web-app tags)
-- [ ] verify edge cases: storage throwing, theme.js missing (old copies), old runs without theme files, Rex without `new_layer`
-- [ ] run full test suite: `uv run --with pytest --with markdown-it-py --with mdit-py-plugins --with pyyaml pytest skills/make-task/tests -q`
-- [ ] confirm new code paths are covered by tests
+- [x] `mt` module docstring: the Rex paragraph (floating layer, split fallback), the serve types, the theme files and icon `mt init` writes, doc pages now carry the theme script
+- [x] `SKILL.md`: Start step 2 (~line 281, "in Rex, init opens `mt watch` in a block beside the agent") and "Outside agterm": `mt watch` opens in a floating panel along the top of the window (split as fallback); the browser dashboard's buttons open the viewer in the same window; the theme toggle in a browser
+- [x] `skills/make-task/CLAUDE.md` page notes: the shared `theme.css`/`theme.js` (pages never declare the palette), the static-check rule now allowing only the local theme script, browser navigation rules, the web-app tags
+- [x] `README.md`: the Rex block (~line 13) and the state-root file list (~line 32: `theme.css`, `theme.js`, `icon.png`)
+- [x] verify every requirement in Overview is implemented (navigation, theme, toggle, agterm unchanged, Rex float with fallback, web-app tags)
+- [x] verify edge cases: storage throwing, theme.js missing (old copies), old runs without theme files, Rex without `new_layer`
+- [x] run full test suite: `uv run --with pytest --with markdown-it-py --with mdit-py-plugins --with pyyaml pytest skills/make-task/tests -q`
+- [x] confirm new code paths are covered by tests
 
 ## Post-Completion
 *Informational only*

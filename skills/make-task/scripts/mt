@@ -106,14 +106,24 @@ always sends it (a skipped phase leaves it), `plan`, `refresh` and `review start
 changed from `info_line`, and `done` clears it. These are best-effort and only warn on
 failure.
 Without window.agterm (a plain browser) the page draws the file buttons, the plan link and
-"Open live review" as links to viewer-<tab>.html, Wrapup as a link (wrapup/<name> over
-http(s), a file:// path otherwise) and leaves out Changes, Close, Expand and Agent.
+"Open live review" as links to viewer-<tab>.html in the same window, Wrapup as a link in a
+new one (wrapup/<name> over http(s), a file:// path otherwise) and leaves out Changes, Close,
+Expand and Agent; the viewer's header then links back to dashboard.html and to all runs.
 "All runs" opens the page of all runs: in a browser a link to / over http(s) and to
 ../index.html under file://; in agterm an overlay of the state root's index.html (--js), whose
 run rows load <id>/dashboard.html#all-runs, a dashboard that acts on no session. init sets
 the state's all_runs_hash once it has copied that dashboard; in agterm the index draws a run
 without it (started before, so its copied dashboard ignores the hash and would act on the
 session it names) as a row that opens nothing.
+
+Theme: init writes assets/theme.css and theme.js into the run dir and theme.css, theme.js and
+icon.png (the home-screen icon) into the state root; a failure only warns. Every page
+(dashboard, viewer, index, and the doc pages through ../theme.css and ../theme.js) links them
+and declares no palette of its own: in agterm the injected --agterm-* colors win, in a browser
+theme.css's light or dark palette applies and theme.js keeps the auto/light/dark choice in
+localStorage["mt-theme"], drawn as a toggle only without window.agterm. The pages carry the
+web-app <meta> tags and link /icon.png as apple-touch-icon. A run started before keeps pages
+without these files and still renders, with no toggle.
 
 Run index: every save() of a run dir directly under the state root puts the run's summary
 (run_summary: id, title, repo, branch, phase, activity, now_kind, error, final_status,
@@ -140,7 +150,9 @@ sends that Referer; other files (mt's probe of /.mt-serve) need no header. Route
 dropped): /.mt-serve, the marker {"mt_serve": 1, "pid", "listen": [bound addresses],
 "port"}; / → index.html; /<run>/wrapup/<rel> → a file in the directory of the page
 `artifact wrapup` registered; anything else a file under the root. A dot segment, `..`, a
-directory, a missing file or a real path outside its base is 404. Responses carry
+directory, a missing file or a real path outside its base is 404. Content-Type comes from
+SERVE_TYPES (.js, .mjs, .json, .html, .htm, .css, .png), else the mimetypes guess, else
+application/octet-stream. Responses carry
 Cache-Control: no-store and X-Content-Type-Options: nosniff; only non-2xx/304 answers and
 bind events are logged. init (ensure_server) probes the marker on 127.0.0.1:<port> and,
 when nothing answers, starts `serve` detached with this interpreter, output to
@@ -159,11 +171,16 @@ only when the frame changed; Ctrl+C exits 0; an unreadable state.json is a line 
 frame. `--once` prints one frame without escapes.
 
 Rex: outside agterm, when TERM_PROGRAM is rex, REX_BLOCK is set and rex is on PATH, init
-runs `rex split -b <REX_BLOCK> --focus=false --json --label make-task -- <this interpreter>
-<mt> --run <run> watch`, first closing the block the last init from the same REX_BLOCK
-opened (its id is in <root>/rex-watch-<REX_BLOCK>; never REX_BLOCK itself). The new id
-(the first of `block_ids`, else `block_id`, else a block:<hex> in the text) goes to that
-file and to state `rex_watch_block`. Failures are init warnings.
+opens `<this interpreter> <mt> --run <run> watch` in a floating layer along the top of the
+window, first closing the block the last init from the same REX_BLOCK opened (its id is in
+<root>/rex-watch-<REX_BLOCK>; never REX_BLOCK itself). It asks `rex whoami --json` for
+window_id (left out when that fails), then runs `rex api call -s <REX_BLOCK>
+session.new_layer <json>` with bounds REX_WATCH_BOUNDS, focus false and a shell block
+labelled make-task running that command. A failing call or no block id in its output is a
+`rex:` warning, then init falls back to `rex split -b <REX_BLOCK> --focus=false --json
+--label make-task -- <command>`. The new id (the first of `block_ids`, else `block_id`,
+else a block:<hex> in the text) goes to that file and to state `rex_watch_block`.
+Failures are init warnings.
 
 Artifacts render to <run>/artifacts/<id>.html, again only when the source mtime
 changed (on `artifact`, `plan` and `refresh`): mt renders the markdown itself
