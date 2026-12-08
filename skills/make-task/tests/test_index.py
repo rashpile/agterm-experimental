@@ -43,8 +43,9 @@ def test_init_and_save_put_the_run_into_the_index(mt, git_repo, isolate):
     assert row["tasks_done"] == 0 and row["tasks_total"] == 0
     assert set(row) == {
         "id", "title", "repo", "branch", "phase", "activity", "now_kind", "error", "final_status",
-        "started", "finished", "tasks_done", "tasks_total",
+        "started", "finished", "tasks_done", "tasks_total", "all_runs_hash",
     }  # fmt: skip
+    assert row["all_runs_hash"] is True, "init copied the dashboard that honors #all-runs"
     assert index_from_js(root) == index
 
     assert mt("phase", "brainstorm").code == 0
@@ -75,6 +76,12 @@ def test_run_summary_of_an_old_run_without_keys():
     assert s["id"] == "old" and s["title"] == "Old"
     assert s["phase"] is None and s["started"] is None and s["final_status"] is None
     assert (s["tasks_done"], s["tasks_total"]) == (0, 0)
+    assert s["all_runs_hash"] is False, "its copied dashboard predates #all-runs"
+
+
+@pytest.mark.parametrize(("value", "want"), [(True, True), (False, False), (None, False), ("yes", False), (1, False)])
+def test_run_summary_all_runs_hash_only_when_true(value, want):
+    assert MT.run_summary(Path("/x/r"), {"all_runs_hash": value})["all_runs_hash"] is want
 
 
 def test_index_js_is_ascii_and_escapes_markup():
@@ -134,6 +141,7 @@ def test_old_run_without_keys_is_indexed(mt, git_repo, isolate):
     MT.save(old, {"title": "Old run"})
     row = read_index(root)["old-run"]
     assert row["title"] == "Old run" and row["phase"] is None and row["tasks_total"] == 0
+    assert row["all_runs_hash"] is False
 
 
 def test_busy_lock_only_warns(mt, git_repo, isolate, monkeypatch, run_state):
@@ -195,6 +203,21 @@ def test_init_warns_when_index_html_cannot_be_written(mt, git_repo, isolate, mon
     assert "cannot copy index.html: disk full" in run_state(Path(info["state_dir"]))["warnings"]
 
 
+def test_init_without_the_dashboard_copy_leaves_all_runs_hash_unset(mt, git_repo, isolate, monkeypatch, run_state):
+    real = MT.shutil.copyfile
+
+    def fail(src: Any, dst: Any) -> Any:
+        if Path(dst).name == "dashboard.html":
+            raise OSError("disk full")
+        return real(src, dst)
+
+    monkeypatch.setattr(MT.shutil, "copyfile", fail)
+    info = init(mt, git_repo)
+    run = Path(info["state_dir"])
+    assert "all_runs_hash" not in run_state(run)
+    assert read_index(isolate.state_home)[run.name]["all_runs_hash"] is False
+
+
 # ---------------------------------------------------------------- the page
 
 NODE_HARNESS = r"""
@@ -208,6 +231,7 @@ globalThis.document = {
   getElementById: id => (id === 'app' ? app : null), createElement: () => ({ remove() {} }), querySelectorAll: () => [],
 };
 globalThis.setInterval = () => 0;
+if (process.argv[4] === 'agterm') globalThis.agterm = { request: () => Promise.resolve({}) };
 (0, eval)(script);
 (0, eval)(input);
 process.stdout.write(JSON.stringify({ html: app.innerHTML, appended }));
@@ -220,7 +244,7 @@ def page_script() -> str:
     return m.group(1)
 
 
-def run_index_page(tmp_path: Path, index_js: str) -> dict[str, Any]:
+def run_index_page(tmp_path: Path, index_js: str, agterm: bool = False) -> dict[str, Any]:
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
@@ -229,7 +253,11 @@ def run_index_page(tmp_path: Path, index_js: str) -> dict[str, Any]:
     script.write_text(page_script())
     inp.write_text(index_js)
     r = subprocess.run(
-        [node, str(harness), str(script), str(inp)], capture_output=True, text=True, check=False, timeout=30
+        [node, str(harness), str(script), str(inp), *(["agterm"] if agterm else [])],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
     )
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout)
@@ -239,7 +267,7 @@ def summary(rid: str, **kw: Any) -> dict[str, Any]:
     s: dict[str, Any] = {
         "id": rid, "title": rid.title(), "repo": "~/workspace/api", "branch": "main", "phase": "exec",
         "activity": "Task 2", "now_kind": "", "error": None, "final_status": None, "started": 1000.0,
-        "finished": None, "tasks_done": 2, "tasks_total": 5,
+        "finished": None, "tasks_done": 2, "tasks_total": 5, "all_runs_hash": True,
     }  # fmt: skip
     s.update(kw)
     return s
@@ -294,3 +322,51 @@ def test_page_of_a_real_index(mt, git_repo, isolate, tmp_path):
     html = run_index_page(tmp_path, (isolate.state_home / "index.js").read_text())["html"]
     assert rows(html) == [f"{run.name}/dashboard.html#all-runs"]
     assert "Real run" in html and "Brainstorm" in html
+
+
+def stale(html: str) -> list[str]:
+    return re.findall(
+        r'<div class="row stale"[^>]*><span class="project">[^<]*</span><span class="title">([^<]*)<', html
+    )
+
+
+@pytest.mark.parametrize("agterm", [False, True])
+def test_page_opens_a_pre_all_runs_dashboard_only_in_a_browser(tmp_path, agterm):
+    # a dashboard copied before #all-runs ignores the hash; in agterm it would close or focus the session its
+    # state names, so the index opens nothing for it there
+    index = {
+        "new": summary("new", started=3000.0),
+        "old": summary("old", started=2000.0, all_runs_hash=False),
+        "older": {k: v for k, v in summary("older", started=1000.0).items() if k != "all_runs_hash"},
+    }
+    html = run_index_page(tmp_path, MT.index_js(index), agterm=agterm)["html"]
+    if agterm:
+        assert rows(html) == ["new/dashboard.html#all-runs"]
+        assert stale(html) == ["Old", "Older"]
+        assert "old/dashboard.html" not in html and "older/dashboard.html" not in html
+        assert "predates All runs" in html
+    else:
+        assert rows(html) == [
+            "new/dashboard.html#all-runs",
+            "old/dashboard.html#all-runs",
+            "older/dashboard.html#all-runs",
+        ]
+        assert not stale(html)
+
+
+def test_page_in_agterm_escapes_a_stale_row(tmp_path):
+    evil = "<img src=x onerror=alert(1)>"
+    index = {"x": summary("x", title=evil, repo='"><b>', all_runs_hash=False)}
+    html = run_index_page(tmp_path, MT.index_js(index), agterm=True)["html"]
+    assert "<img" not in html and '"><b>' not in html
+    assert stale(html) == ["&lt;img src=x onerror=alert(1)&gt;"]
+
+
+def test_page_in_agterm_of_a_real_index(mt, git_repo, isolate, tmp_path):
+    run = init_run(mt, git_repo, "Real run")
+    old = isolate.state_home / "old-run"
+    old.mkdir()
+    MT.save(old, {"title": "Old run", "started": 1.0})
+    html = run_index_page(tmp_path, (isolate.state_home / "index.js").read_text(), agterm=True)["html"]
+    assert rows(html) == [f"{run.name}/dashboard.html#all-runs"]
+    assert stale(html) == ["Old run"]

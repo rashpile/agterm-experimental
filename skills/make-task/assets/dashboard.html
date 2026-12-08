@@ -25,7 +25,8 @@
   file:// and in agterm the entry is not drawn while state_dir is empty.
   The index opens a run's dashboard as <run>/dashboard.html#all-runs, in the index's own overlay. In agterm
   such a page acts on no session: it draws no Close, Expand, Agent or "All runs", their clicks do nothing
-  and it never polls `tree`; its file buttons stay. In a browser the hash changes nothing.
+  and it never polls `tree`; its file buttons stay. In a browser the hash changes nothing. A dashboard copied
+  before this mode ignores the hash, so in agterm the index opens nothing for a run without all_runs_hash.
 -->
 <style>
   .page {

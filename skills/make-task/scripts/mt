@@ -110,11 +110,14 @@ Without window.agterm (a plain browser) the page draws the file buttons, the pla
 http(s), a file:// path otherwise) and leaves out Changes, Close, Expand and Agent.
 "All runs" opens the page of all runs: in a browser a link to / over http(s) and to
 ../index.html under file://; in agterm an overlay of the state root's index.html (--js), whose
-run rows load <id>/dashboard.html#all-runs, a dashboard that acts on no session.
+run rows load <id>/dashboard.html#all-runs, a dashboard that acts on no session. init sets
+the state's all_runs_hash once it has copied that dashboard; in agterm the index draws a run
+without it (started before, so its copied dashboard ignores the hash and would act on the
+session it names) as a row that opens nothing.
 
 Run index: every save() of a run dir directly under the state root puts the run's summary
 (run_summary: id, title, repo, branch, phase, activity, now_kind, error, final_status,
-started, finished, tasks_done, tasks_total) into <root>/index.json and index.js
+started, finished, tasks_done, tasks_total, all_runs_hash) into <root>/index.json and index.js
 (`window.mtIndex(<json>)`), under a non-blocking flock on <root>/index.lock (given up after
 INDEX_LOCK_WAIT s), writing only when the index changed. A missing or broken index.json is
 rebuilt from every <root>/*/state.json; entries whose state.json is gone are dropped. init
@@ -532,6 +535,7 @@ def run_summary(run: Path, state: dict[str, Any]) -> dict[str, Any]:
         "finished": state.get("finished"),
         "tasks_done": sum(1 for t in tasks if t.get("status") == "done"),
         "tasks_total": len(tasks),
+        "all_runs_hash": state.get("all_runs_hash") is True,
     }
 
 
@@ -1085,6 +1089,8 @@ def cmd_init(args: argparse.Namespace) -> int:
     pages_failed = False
     try:
         shutil.copyfile(ASSETS / "dashboard.html", run / "dashboard.html")
+        # this copy honors #all-runs; a run started before it does not, so the index links it only in a browser
+        state["all_runs_hash"] = True
     except OSError as e:
         state["warnings"].append(f"cannot copy dashboard.html: {e}")
         pages_failed = True

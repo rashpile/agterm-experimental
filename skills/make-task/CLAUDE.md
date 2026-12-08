@@ -50,7 +50,9 @@ and has its home paths scrubbed.
   `window.agterm`. Without it, file buttons are links and the agterm-only buttons are left out; in agterm the
   markup and behaviour stay as they were (`test_agterm.py` covers both). A dashboard loaded with
   `#all-runs` (a row of the index, opened in agterm by "All runs") acts on no session: a new control that
-  calls `session.*` or changes focus is left out and does nothing in that mode.
+  calls `session.*` or changes focus is left out and does nothing in that mode. Only dashboards copied
+  since that mode honor the hash: `mt init` marks them with the state's `all_runs_hash`, and in agterm the
+  index opens nothing for a run without it.
 - A javascript page cannot `fetch()` a `file://` URL, so `mt` writes its data as scripts the pages re-inject
   every 1.5 s: `state.js` (`window.mtState(<json>)`) and `artifacts/<id>.js` (`window.mtArtifact("<id>", {...})`).
   `artifact_payload` is the one builder per artifact id and `write_artifact_data` the one writer (new
