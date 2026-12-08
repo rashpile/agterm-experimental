@@ -1214,7 +1214,8 @@ Two other ways to watch a run, inside agterm or not; neither writes anything int
   addresses in `<config root>/serve.json`, for example `{"listen": ["10.0.0.2"], "port": 8733}` (all keys
   optional; `"autostart": false` turns the start off). An address that is not up yet (WireGuard off) is
   retried every 30 s. In a browser the dashboard's file buttons open the viewer pages as links; Changes,
-  Close, Expand and Agent are agterm-only.
+  Close, Expand and Agent are agterm-only. The dashboard's "All runs" opens the page of all runs, in a
+  browser and in agterm.
 - **Terminal.** `mt --run <state_dir> watch` draws the run as text in a terminal pane and redraws it when
   it changes (Ctrl+C stops it); `mt --run <state_dir> watch --once` prints one frame. In Rex (outside
   agterm) `mt init` opens it in a block beside the agent and closes the block an earlier run opened from

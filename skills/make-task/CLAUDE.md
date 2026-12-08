@@ -48,7 +48,9 @@ and has its home paths scrubbed.
   `index.js`, `window.mtIndex(<json>)`, which `save()` writes).
 - `dashboard.html` runs in agterm and in a plain browser (`mt serve` or `file://`), told apart by
   `window.agterm`. Without it, file buttons are links and the agterm-only buttons are left out; in agterm the
-  markup and behaviour stay as they were (`test_agterm.py` covers both).
+  markup and behaviour stay as they were (`test_agterm.py` covers both). A dashboard loaded with
+  `#all-runs` (a row of the index, opened in agterm by "All runs") acts on no session: a new control that
+  calls `session.*` or changes focus is left out and does nothing in that mode.
 - A javascript page cannot `fetch()` a `file://` URL, so `mt` writes its data as scripts the pages re-inject
   every 1.5 s: `state.js` (`window.mtState(<json>)`) and `artifacts/<id>.js` (`window.mtArtifact("<id>", {...})`).
   `artifact_payload` is the one builder per artifact id and `write_artifact_data` the one writer (new

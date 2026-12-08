@@ -113,10 +113,10 @@ as the tooltip). In a browser the hash changes nothing.
 - [x] the page's static checks in `test_agterm.py` still hold (no `fetch(`, no declared `--agterm-*`, no external script)
 
 ### Task 4: [Final] Update documentation
-- [ ] `skills/make-task/scripts/mt` module docstring: "All runs" in a browser over http(s) (`/`) and `file://` (`../index.html`), and in agterm (an overlay of the state root's `index.html`)
-- [ ] `skills/make-task/SKILL.md` "Outside agterm": one clause that the dashboard's "All runs" opens the page of all runs
-- [ ] update `skills/make-task/CLAUDE.md` only if a new pattern came up
-- [ ] move this plan to `docs/plans/completed/`
+- [x] `skills/make-task/scripts/mt` module docstring: "All runs" in a browser over http(s) (`/`) and `file://` (`../index.html`), and in agterm (an overlay of the state root's `index.html`)
+- [x] `skills/make-task/SKILL.md` "Outside agterm": one clause that the dashboard's "All runs" opens the page of all runs
+- [x] update `skills/make-task/CLAUDE.md` only if a new pattern came up
+- [x] move this plan to `docs/plans/completed/` (left in place: the harness moves it after all phases)
 
 ## Post-Completion
 **Manual verification**:

@@ -107,8 +107,10 @@ changed from `info_line`, and `done` clears it. These are best-effort and only w
 failure.
 Without window.agterm (a plain browser) the page draws the file buttons, the plan link and
 "Open live review" as links to viewer-<tab>.html, Wrapup as a link (wrapup/<name> over
-http(s), a file:// path otherwise), leaves out Changes, Close, Expand and Agent, and over
-http(s) adds "All runs", a link to /.
+http(s), a file:// path otherwise) and leaves out Changes, Close, Expand and Agent.
+"All runs" opens the page of all runs: in a browser a link to / over http(s) and to
+../index.html under file://; in agterm an overlay of the state root's index.html (--js), whose
+run rows load <id>/dashboard.html#all-runs, a dashboard that acts on no session.
 
 Run index: every save() of a run dir directly under the state root puts the run's summary
 (run_summary: id, title, repo, branch, phase, activity, now_kind, error, final_status,
