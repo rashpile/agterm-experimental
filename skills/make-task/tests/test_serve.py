@@ -399,6 +399,74 @@ def test_wrapup_files_come_from_the_wrapup_page_dir(served, tmp_path):
     assert request(srv.port, "/no-such-run/wrapup/index.html").status == 404
 
 
+WRAPUP_BACK = f'<nav class="mt-back"><a href="/{RUN}/dashboard.html">← Dashboard</a><a href="/">All runs</a></nav>'
+
+
+def test_wrapup_page_gets_a_way_back_the_file_does_not(served, tmp_path):
+    srv, _ = served
+    wrap = tmp_path / "wrapups" / "task"
+    page = '<!doctype html><html><head><title>w</title></head>\n<BODY class="x">\n<h1>Done</h1></body></html>'
+    (wrap / "index.html").write_text(page)
+    (wrap / "more.htm").write_text("<!doctype html><title>more</title><body><p>x</p></body>")
+    r = request(srv.port, f"/{RUN}/wrapup/index.html")
+    body = r.body.decode()
+    assert r.status == 200 and int(r.headers["content-length"]) == len(r.body)
+    before, sep, after = body.partition(WRAPUP_BACK)
+    assert sep, body
+    assert before == page.split("\n<h1>")[0] + MT.WRAPUP_BACK_STYLE, "right after <body>"
+    assert after == MT.WRAPUP_BACK_SCRIPT + "\n<h1>Done</h1></body></html>"
+    # an iPad home-screen app does not match `display-mode: standalone`: the script marks the links as theme.js does
+    assert ".mt-back.mt-standalone{padding-top:calc(env(safe-area-inset-top" in before, "clears the iPad controls"
+    assert "navigator.standalone===true" in after and "display-mode: standalone" in after
+    assert (wrap / "index.html").read_text() == page, "the file on disk stays as it is"
+    head = request(srv.port, f"/{RUN}/wrapup/index.html", method="HEAD")
+    assert head.status == 200 and head.headers["content-length"] == r.headers["content-length"] and head.body == b""
+    assert WRAPUP_BACK in request(srv.port, f"/{RUN}/wrapup/more.htm").body.decode(), "any HTML page of the wrapup"
+
+    (wrap / "index.html").write_text("<!doctype html><title>bare</title><p>no body tag</p>")
+    body = request(srv.port, f"/{RUN}/wrapup/index.html").body.decode()
+    assert body.endswith(WRAPUP_BACK + MT.WRAPUP_BACK_SCRIPT), "no <body> or </head>: at the end, still inside the parsed body"
+    (wrap / "index.html").write_text("<!doctype html><head><title>t</title></head><p>x</p>")
+    body = request(srv.port, f"/{RUN}/wrapup/index.html").body.decode()
+    assert "</head><style>" in body and body.endswith(WRAPUP_BACK + MT.WRAPUP_BACK_SCRIPT + "<p>x</p>"), "after </head> without a <body> tag"
+
+    for page, start in [
+        ('<head><script>var s = "<body>";</script><!-- <body> --></head><body><p>x</p>', "<p>x</p>"),
+        ('<head></head><body data-x="a>b" class=\'c>d\'><p>x</p>', "<p>x</p>"),
+        ("<head></head><body-wrap><body><p>x</p>", "<p>x</p>"),
+    ]:
+        (wrap / "index.html").write_text(page)
+        body = request(srv.port, f"/{RUN}/wrapup/index.html").body.decode()
+        assert body.count(WRAPUP_BACK) == 1 and body.endswith(WRAPUP_BACK + MT.WRAPUP_BACK_SCRIPT + start), page
+        assert body.replace(MT.WRAPUP_BACK_STYLE + WRAPUP_BACK + MT.WRAPUP_BACK_SCRIPT, "") == page, page
+
+
+def test_only_wrapup_html_gets_the_way_back(served):
+    srv, _ = served
+    assert request(srv.port, f"/{RUN}/wrapup/img/a.svg").body == b"<svg/>"
+    own = {"Referer": f"http://127.0.0.1:{srv.port}/{RUN}/wrapup/index.html"}
+    assert request(srv.port, f"/{RUN}/wrapup/app.js", headers=own).body == b"window.mtState({});\n"
+    assert b"mt-back" not in request(srv.port, f"/{RUN}/dashboard.html").body
+    assert b"mt-back" not in request(srv.port, "/").body
+
+
+def test_wrapup_way_back_quotes_the_run_id(tmp_path):
+    root = (tmp_path / "state").resolve()
+    run = root / 'a b"<x>'
+    run.mkdir(parents=True)
+    wrap = (tmp_path / "w").resolve()
+    wrap.mkdir()
+    (wrap / "index.html").write_text("<body></body>")
+    (run / "state.json").write_text(json.dumps({"artifacts": [{"id": "wrapup", "html": str(wrap / "index.html")}]}))
+    srv = MT.MtServe(root, ["127.0.0.1"], 0, log=lambda text: None)
+    srv.start()
+    try:
+        body = request(srv.port, "/a%20b%22%3Cx%3E/wrapup/index.html").body.decode()
+    finally:
+        srv.stop()
+    assert '<a href="/a%20b%22%3Cx%3E/dashboard.html">← Dashboard</a>' in body, body
+
+
 def test_logs_failures_only(tmp_path):
     root = tmp_path / "state"
     root.mkdir()

@@ -413,49 +413,68 @@ def test_payload_that_does_not_load_shows_not_yet_until_it_does(tmp_path):
 def test_before_state_js_loads(tmp_path):
     out = run_viewer(tmp_path, [SNAP, {"fail": "state.js"}, SNAP])
     before, failed = out["snaps"]
-    back = f'<nav class="back"><a href="dashboard.html">{BACK}</a></nav>'  # no state_dir yet: no "All runs"
+    menu = f'<nav class="tabs">{DASH_TAB}</nav>'  # the way back before the run's tabs can be drawn
     assert (
-        before["head"] == back + '<p class="empty">Loading run state…</p>'
+        before["head"] == '<p class="empty">Loading run state…</p>' + menu
         and before["pane"] == '<p class="empty">Loading…</p>'
     )
-    assert failed["head"] == back + '<p class="empty">state.js not loading</p>', "a way back even without state"
+    assert failed["head"] == '<p class="empty">state.js not loading</p>' + menu, "a way back even without state"
     assert before["title"] == "make-task · Design"
     out = run_viewer(tmp_path, [SNAP, {"fail": "state.js"}, SNAP], agterm=True)
     assert [s["head"] for s in out["snaps"]] == ['<p class="empty">Loading run state…</p>',
                                                  '<p class="empty">state.js not loading</p>']  # fmt: skip
 
 
-# ---------------------------------------------------------------- the way back in a browser
+# ---------------------------------------------------------------- the run's menu in a browser
 
-BACK = "← Dashboard"
-
-
-def nav(head: str) -> list[tuple[str, str]]:
-    m = re.search(r'<nav class="back">(.*?)</nav>', head)
-    return re.findall(r'<a href="([^"]*)">([^<]*)</a>', m.group(1)) if m else []
+DASH_TAB = '<a class="file" href="dashboard.html">Dashboard</a>'
 
 
-def test_viewer_nav_over_http_links_the_dashboard_and_the_index(tmp_path):
+def menu(head: str) -> list[str]:
+    """The labels of the tabs row, in order."""
+    m = re.search(r'<nav class="tabs">(.*?)</nav>', head, re.DOTALL)
+    assert m, head
+    return re.findall(r'<(?:a|button) [^>]*>([^<]*)<', m.group(1))
+
+
+def all_runs(head: str) -> list[str]:
+    """The hrefs of the "All runs" links in the header."""
+    return re.findall(r'<a class="open" href="([^"]*)">All runs</a>', head)
+
+
+def test_viewer_menu_starts_with_the_dashboard(tmp_path):
+    for protocol in ("http:", "file:"):
+        head = run_viewer(tmp_path, [state_step(base_state()), SNAP], protocol=protocol)["snaps"][0]["head"]
+        assert menu(head) == ["Dashboard", "Design", "Plan", "Progress log", "Review", "Stats"], protocol
+        assert f'<nav class="tabs">{DASH_TAB}<button' in head, "a link to the dashboard, first"
+        assert "← Dashboard" not in head and 'class="back"' not in head, "no line above the title"
+        assert head.startswith("<h1>"), protocol
+
+
+def test_viewer_all_runs_over_http_sits_in_the_where_line(tmp_path):
     for protocol in ("http:", "https:"):
         for state_dir in ("/state/run", ""):
             head = run_viewer(tmp_path, [state_step(base_state(state_dir=state_dir)), SNAP], protocol=protocol)
             head = head["snaps"][0]["head"]
-            assert nav(head) == [("dashboard.html", BACK), ("/", "All runs")], (protocol, state_dir)
-            assert head.index('<nav class="back">') < head.index("<h1>"), "above the title"
+            assert all_runs(head) == ["/"], (protocol, state_dir)
+            where = re.search(r'<div class="where">(.*?)</div>', head, re.DOTALL).group(1)
+            assert '<span><a class="open" href="/">All runs</a></span>' in where, "beside the run's place, not a tab"
 
 
-def test_viewer_nav_under_file_links_the_state_roots_index(tmp_path):
+def test_viewer_all_runs_under_file_links_the_state_roots_index(tmp_path):
     for state_dir in ("/state/run", "/state/run/"):
         head = run_viewer(tmp_path, [state_step(base_state(state_dir=state_dir)), SNAP])["snaps"][0]["head"]
-        assert nav(head) == [("dashboard.html", BACK), ("../index.html", "All runs")], state_dir
+        assert all_runs(head) == ["../index.html"], state_dir
     head = run_viewer(tmp_path, [state_step(base_state(state_dir="")), SNAP])["snaps"][0]["head"]
-    assert nav(head) == [("dashboard.html", BACK)], "no run dir named: no All runs, as the dashboard does"
+    assert all_runs(head) == [], "no run dir named: no All runs, as the dashboard does"
+    assert menu(head)[0] == "Dashboard"
 
 
-def test_viewer_in_agterm_draws_no_nav(tmp_path):
+def test_viewer_in_agterm_draws_no_dashboard_tab_and_no_links(tmp_path):
     for protocol in ("http:", "file:"):
         snap = run_viewer(tmp_path, [state_step(base_state()), SNAP], agterm=True, protocol=protocol)["snaps"][0]
-        assert '<nav class="back">' not in snap["head"] and "href=" not in snap["head"], protocol
+        assert "href=" not in snap["head"] and "All runs" not in snap["head"], protocol
+        assert menu(snap["head"]) == ["Design", "Plan", "Progress log", "Review", "Stats"], protocol
         assert snap["head"].startswith("<h1>Persist sessions</h1>"), "the agterm header as before"
 
 

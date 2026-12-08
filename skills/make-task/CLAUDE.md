@@ -54,10 +54,14 @@ and has its home paths scrubbed.
   calls `session.*` or changes focus is left out and does nothing in that mode. Only dashboards copied
   since that mode honor the hash: `mt init` marks them with the state's `all_runs_hash`, and in agterm the
   index opens nothing for a run without it.
-- Browser navigation stays in one window (a home-screen web app has no browser UI to go back with): the
-  dashboard opens viewer pages with no `target`, only Wrapup and the Changes form get `target="_blank"`
-  (their pages have no way back); the viewer's header links "← Dashboard" (`dashboard.html`) and "All runs" (`/` over http(s),
-  `../index.html` under `file://`); index rows carry no `target`. None of this is drawn in agterm.
+- Browser navigation stays in one window (a home-screen web app has no browser UI to go back with). The
+  tabs row is the run's menu on both pages: "Dashboard" first (on the dashboard its current tab, in the
+  viewer a link to `dashboard.html`), then the viewer's tabs; the dashboard adds Changes and Wrapup after
+  them. "All runs" (`/` over http(s), `../index.html` under `file://`) sits in the `.where` line, not in
+  the menu. The dashboard opens viewer pages with no `target`, and Wrapup too over http(s): `mt serve`
+  puts "← Dashboard" and "All runs" into the HTML pages of the `/<run>/wrapup/` route (`wrapup_way_back`;
+  the file stays as it is). Only Wrapup under `file://` and the Changes form get `target="_blank"`; index
+  rows carry no `target`. None of this is drawn in agterm.
 - Colors come from the shared `assets/theme.css` and `assets/theme.js` (`mt init` writes them into the run
   dir and the state root, plus `icon.png` into the root). A page never declares the palette: it links
   `theme.css` and loads `theme.js` in `<head>` (doc pages through `../`) and uses `--bg`, `--fg`, `--run`,

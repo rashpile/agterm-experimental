@@ -112,11 +112,13 @@ sets `blocked`. The session info line under the sidebar row shows the running ph
 always sends it (a skipped phase leaves it), `plan`, `refresh` and `review start` only when it
 changed from `info_line`, and `done` clears it. These are best-effort and only warn on
 failure.
-Without window.agterm (a plain browser) the page draws the file buttons, the plan link and
-"Open live review" as links to viewer-<tab>.html in the same window, Wrapup as a link in a
-new one (wrapup/<name> over http(s), a file:// path otherwise) and leaves out Close, Expand
-and Agent. Over http(s) Changes is a form that POSTs to <run>/changes in a new window (`mt serve` starts
-or reuses the session and redirects to it); under file:// it is not drawn. The viewer's header then links back to dashboard.html and to all runs.
+Without window.agterm (a plain browser) the page starts the file buttons row with "Dashboard" as
+the current tab, draws the file buttons, the plan link and "Open live review" as links to
+viewer-<tab>.html in the same window, Wrapup as a link to wrapup/<name> in the same window over
+http(s) (serve puts a way back into it) and to its file:// path in a new one otherwise, and leaves
+out Close, Expand and Agent. Over http(s) Changes is a form that POSTs to <run>/changes in a new window
+(`mt serve` starts or reuses the session and redirects to it); under file:// it is not drawn. The
+viewer's tabs row then starts with a "Dashboard" link to dashboard.html, and its header links to all runs.
 "All runs" opens the page of all runs: in a browser a link to / over http(s) and to
 ../index.html under file://; in agterm an overlay of the state root's index.html (--js), whose
 run rows load <id>/dashboard.html#all-runs, a dashboard that acts on no session. init sets
@@ -157,7 +159,8 @@ this host (the other page can drop both). The pages load their scripts same-orig
 sends that Referer; other files (mt's probe of /.mt-serve) need no header. Routes (query string
 dropped): /.mt-serve, the marker {"mt_serve": 1, "pid", "listen": [bound addresses],
 "port", "post_changes": true}; / → index.html; /<run>/wrapup/<rel> → a file in the directory of the page
-`artifact wrapup` registered; anything else a file under the root. A dot segment, `..`, a
+`artifact wrapup` registered, an HTML one with "← Dashboard" (/<run>/dashboard.html) and "All runs" (/)
+put after its <body> tag (wrapup_way_back; the file stays as it is); anything else a file under the root. A dot segment, `..`, a
 directory, a missing file or a real path outside its base is 404. Content-Type comes from
 SERVE_TYPES (.js, .mjs, .json, .html, .htm, .css, .png), else the mimetypes guess, else
 application/octet-stream. Responses carry
@@ -5693,6 +5696,42 @@ def serve_script(path: str) -> bool:
     return serve_content_type(path).split(";", 1)[0].strip() in SERVE_SCRIPT_TYPES
 
 
+# what `mt serve` puts into an HTML page it serves from a run's wrapup/ route: that page (the wrapup companion's,
+# outside the run dir) has no way back to the dashboard. The file on disk stays as it is; agterm opens the file.
+# In a home-screen web app on an iPad the links start below iPadOS's window controls, as theme.css does; the page
+# has no theme.js, so the script after the links marks them as theme.js marks <html> (navigator.standalone, where
+# `display-mode: standalone` does not match, or that media query elsewhere).
+WRAPUP_BACK_STYLE = (
+    "<style>.mt-back{display:flex;gap:14px;flex-wrap:wrap;margin:0;padding:10px 16px 6px;"
+    "font:12.5px/1.45 -apple-system,system-ui,sans-serif}"
+    ".mt-back a{color:inherit;opacity:.7;text-decoration:underline;text-underline-offset:3px}"
+    ".mt-back a:hover{opacity:1}"
+    ".mt-back.mt-standalone{padding-top:calc(env(safe-area-inset-top, 0px) + 32px)}</style>"
+)
+WRAPUP_BACK_SCRIPT = (
+    "<script>try{if(navigator.standalone===true||matchMedia('(display-mode: standalone)').matches)"
+    "document.currentScript.previousElementSibling.classList.add('mt-standalone')}catch(e){}</script>"
+)
+# a quoted attribute value may hold ">"; "<body-x>" is another element
+HTML_BODY_TAG = re.compile(rb"""<body(?=[\s/>])(?:"[^"]*"|'[^']*'|[^'">])*>""", re.IGNORECASE)
+HTML_HEAD_END = re.compile(rb"</head\s*>", re.IGNORECASE)
+
+
+def wrapup_way_back(data: bytes, run_id: str) -> bytes:
+    """A wrapup HTML page with "← Dashboard" (/<run>/dashboard.html) and "All runs" (/) put right after its <body>
+    tag, looked for after </head> when there is one (not in a head script or comment); without a <body> tag after
+    </head>, without that at the end (a browser still puts it in the body). quote() leaves nothing in the href
+    to escape; html_escape is there in case that changes."""
+    href = html_escape(f"/{urllib.parse.quote(run_id)}/dashboard.html")
+    snippet = (
+        f'{WRAPUP_BACK_STYLE}<nav class="mt-back"><a href="{href}">← Dashboard</a><a href="/">All runs</a></nav>'
+        f"{WRAPUP_BACK_SCRIPT}"
+    ).encode()
+    head = HTML_HEAD_END.search(data)
+    m = HTML_BODY_TAG.search(data, head.end() if head else 0) or head
+    return data[: m.end()] + snippet + data[m.end() :] if m else data + snippet
+
+
 def contained_file(base: str | Path, parts: list[str]) -> str | None:
     """The real path of base/parts when it is a regular file whose real path stays under base's; else None."""
     real_base = os.path.realpath(base)
@@ -5919,6 +5958,20 @@ class ServeHandler(http.server.BaseHTTPRequestHandler):
         if path is None:
             self.fail(404)
             return
+        run_id = mt.wrapup_page_run(raw)
+        if run_id is not None and serve_content_type(path).startswith("text/html"):
+            try:
+                body = wrapup_way_back(Path(path).read_bytes(), run_id)
+            except OSError:
+                self.fail(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", serve_content_type(path))
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+            return
         try:
             f = open(path, "rb")  # noqa: SIM115 - closed below
         except OSError:
@@ -6049,6 +6102,12 @@ class MtServe:
         art = next((a for a in arts or [] if isinstance(a, dict) and a.get("id") == "wrapup"), None)
         page = (art.get("html") or art.get("source")) if art else None
         return os.path.dirname(page) if isinstance(page, str) and os.path.isabs(page) else None
+
+    @staticmethod
+    def wrapup_page_run(raw: str) -> str | None:
+        """The run id when a request path (query dropped) is on a run's wrapup/ route, else None."""
+        parts = urllib.parse.unquote(raw[1:], errors="replace").split("/")
+        return parts[0] if len(parts) >= 3 and parts[1] == "wrapup" else None
 
     def resolve(self, raw: str) -> str | None:
         """The file a request path (query dropped) names, or None (404): `/` is <root>/index.html,

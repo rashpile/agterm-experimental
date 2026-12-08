@@ -1479,8 +1479,8 @@ def wrapup_state() -> dict[str, Any]:
     return s
 
 
-def wrapup_link(html: str) -> tuple[str, str]:
-    m = re.search(r'<a class="file" href="([^"]*)" target="_blank" title="([^"]*)">Wrapup<', html)
+def wrapup_link(html: str, target: str = "") -> tuple[str, str]:
+    m = re.search(rf'<a class="file" href="([^"]*)"{target} title="([^"]*)">Wrapup<', html)
     assert m, html
     return m.group(1), m.group(2)
 
@@ -1489,16 +1489,40 @@ def test_browser_wrapup_link_over_http_and_file(tmp_path):
     href, title = wrapup_link(browser(tmp_path, wrapup_state(), "http:")["html"])
     assert href == "wrapup/index%20page.html", "mt serve's wrapup/ route, by the page's file name"
     assert title == "~/tasks/&quot;x&quot;"
-    href, _ = wrapup_link(browser(tmp_path, wrapup_state(), "file:")["html"])
+    href, _ = wrapup_link(browser(tmp_path, wrapup_state(), "file:")["html"], ' target="_blank"')
     assert href == "file:///tasks/p%20%22q%22/%3Cx%3E%26y%20%231/index%20page.html", "each segment encoded"
 
 
-def test_browser_only_wrapup_opens_in_a_new_window(tmp_path):
-    # a viewer page links back to the dashboard; Wrapup's page has no way back
+def test_browser_wrapup_opens_in_a_new_window_only_under_file(tmp_path):
+    # over http(s) mt serve puts a way back into Wrapup's page; its file:// page has none
+    s = with_pages(wrapup_state(), "design", "plan")
+
+    def targets(html: str) -> list[tuple[str, str]]:
+        return re.findall(r'<a [^>]*target="([^"]*)"[^>]*>([^<]*)<', html)
+
+    for protocol in ("http:", "https:"):
+        assert targets(browser(tmp_path, s, protocol)["html"]) == [], protocol
+    assert targets(browser(tmp_path, s, "file:")["html"]) == [("_blank", "Wrapup")]
+
+
+DASH_CUR = '<span class="file cur" aria-current="page">Dashboard</span>'
+
+
+def files_row(html: str) -> list[str]:
+    m = re.search(r'<nav class="files">(.*?)</nav>', html, re.DOTALL)
+    assert m, html
+    return re.findall(r'<(?:a|button|span) [^>]*class="file[^"]*"[^>]*>([^<]*)<', m.group(1))
+
+
+def test_browser_menu_starts_with_the_dashboard_as_the_current_tab(tmp_path):
     s = with_pages(wrapup_state(), "design", "plan")
     for protocol in ("http:", "file:"):
         html = browser(tmp_path, s, protocol)["html"]
-        assert re.findall(r'<a [^>]*target="([^"]*)"[^>]*>([^<]*)<', html) == [("_blank", "Wrapup")], protocol
+        assert f'<nav class="files">{DASH_CUR}' in html, protocol
+        tabs = ["Dashboard", "Design", "Plan", "Progress log", "Review", "Stats"]
+        assert files_row(html)[: len(tabs)] == tabs, "the viewer's menu, the dashboard first"
+    html = run_page(tmp_path, js(s))["html"]
+    assert "Dashboard" not in html and 'class="file cur"' not in html, "agterm keeps its row"
 
 
 def test_browser_open_live_review_is_a_link(tmp_path):

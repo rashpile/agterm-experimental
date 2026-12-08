@@ -30,10 +30,13 @@
   --agterm-* variables when they are there, its neutral light/dark palette otherwise; the page declares no
   colours. Without window.agterm (and only when theme.js loaded) the header's `.where` line ends with the
   theme toggle, mtTheme.button(); its click calls mtTheme.cycle().
-  Without window.agterm (a browser, over `mt serve` or file://) the page is read-only: the file buttons,
-  the plan link and "Open live review" are links to viewer-<tab>.html in the same window (the viewer links
-  back), Wrapup links to its page in a new one (target="_blank": that page has no way back; wrapup/<name>
-  over http(s), a file:// URL otherwise), and Close, Expand and Agent are not drawn. Over http(s) Changes
+  Without window.agterm (a browser, over `mt serve` or file://) the page is read-only: the file buttons
+  row is the run's menu, the viewer's tabs row with more after it: it starts with "Dashboard", this page,
+  drawn as the current tab; the file buttons, the plan link and "Open live review" are links to
+  viewer-<tab>.html in the same window (its tabs row starts with a link back), Wrapup links to its page:
+  over http(s) wrapup/<name> in the same window (mt serve puts a way back into that page), under file://
+  its file:// URL in a new one (target="_blank": that page has no way back). Close, Expand and Agent are
+  not drawn. Over http(s) Changes
   is a <form method="post" action="changes" target="_blank"> around a button styled like the others (mt
   serve's POST /<run>/changes starts or reuses the plannotator session and redirects the new window to
   it), the page's one write; disabled with its hint while the artifact has no command. Under file://
@@ -91,6 +94,7 @@
   a.file { text-decoration: none; display: inline-block; }
   form.post { display: contents; }
   .file:hover { border-color: var(--run); }
+  .file.cur { border-color: var(--run); background: color-mix(in srgb, var(--run) 16%, transparent); font-weight: 600; cursor: default; }
   .file:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
   .file .ago { color: var(--dim); font-size: 11.5px; margin-left: 6px; }
   .file .live { color: var(--run); font-size: 11.5px; margin-left: 6px; }
@@ -359,9 +363,11 @@
     const html = String(a.html);
     return overHttp() ? `wrapup/${encodeURIComponent(html.replace(/^.*\//, ''))}` : `file://${pathUrl(html)}`;
   }
-  // a viewer page opens in the same window (its header links back); Wrapup's page has no way back, so it
-  // opens in a new one
-  const targetAttr = id => (PAGE.includes(id) ? ' target="_blank"' : '');
+  // a viewer page opens in the same window (its tabs row links back), and so does Wrapup's page over http(s)
+  // (mt serve puts a way back into it); its file:// page has none, so it opens in a new one
+  const targetAttr = id => (PAGE.includes(id) && !overHttp() ? ' target="_blank"' : '');
+  // a browser only: the run's menu starts with this page, as the viewer's tabs row starts with a link here
+  const DASH_TAB = '<span class="file cur" aria-current="page">Dashboard</span>';
   // a link in text into an artifact (text is already escaped)
   const openLink = (id, text) => (inAgterm() ? `<a class="open" data-open="${id}"${tipAttr(id)}>${text}</a>`
     : `<a class="open" href="${esc(fileHref(id, artifact(id)))}"${targetAttr(id)}>${text}</a>`);
@@ -452,7 +458,7 @@
           <h1>${esc(s.title)}</h1></div>
         <div class="where"><span><code>${esc(s.repo)}</code></span><span>branch <code>${esc(s.branch || '—')}</code></span>
           ${s.worktree ? '<span class="tree">worktree</span>' : '<span>in place</span>'}${profileSpans}${allRuns}${theme}</div>
-        <nav class="files">${files.map(fileButton).join('')}</nav>
+        <nav class="files">${agt ? '' : DASH_TAB}${files.map(fileButton).join('')}</nav>
       </header>
       <div class="now ${esc(kind)}"><span>${icon}</span>
         <span class="text">${esc(text)}${final}</span><span class="clock" id="clock">${fmtDur(elapsed)}</span></div>

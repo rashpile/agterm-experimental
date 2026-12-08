@@ -31,10 +31,12 @@
   injected --agterm-* variables when they are there, its neutral light/dark palette otherwise; the page
   declares no colours. Without window.agterm (and only when theme.js loaded) the header's `.where` line
   ends with the theme toggle, mtTheme.button(); its click calls mtTheme.cycle().
-  Without window.agterm (a browser, over `mt serve` or file://) the dashboard opens this page in its own
-  window, so a nav line above the title links back: "← Dashboard" to dashboard.html beside this page, and
-  "All runs" to `/` over http(s), to `../index.html` (the state root's) under file://, left out under
-  file:// while state_dir is empty, as the dashboard does. In agterm the page is an overlay and draws no nav.
+  Without window.agterm (a browser, over `mt serve` or file://) the dashboard opens this page in the same
+  window, so the tabs row is the run's menu as on the dashboard: it starts with "Dashboard", a link to
+  dashboard.html beside this page (drawn alone while the state has not loaded), and the `.where` line holds
+  "All runs", `/` over http(s), `../index.html` (the state root's) under file://, left out under file://
+  while state_dir is empty, as the dashboard does. In agterm the page is an overlay over the dashboard and
+  draws neither.
 -->
 <style>
   * { box-sizing: border-box; }
@@ -56,10 +58,9 @@
   .where { color: var(--dim); font-size: 12.5px; display: flex; gap: 14px; flex-wrap: wrap; }
   .where code { color: var(--fg); }
   .where .tree { color: var(--run); }
-  /* the way back (a browser only): the dashboard and the page of all runs, above the title */
-  .back { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; margin: 0 0 8px; }
-  .back a { color: var(--dim); text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
-  .back a:hover { color: var(--fg); text-decoration-color: var(--run); }
+  /* "All runs" in the .where line (a browser only), as in the dashboard */
+  a.open { color: inherit; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+  a.open:hover { color: var(--fg); text-decoration-color: var(--run); }
 
   /* tabs: the dashboard's file buttons, the current one framed */
   .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 0; padding-bottom: 12px; border-bottom: 1px solid var(--faint); }
@@ -67,6 +68,7 @@
     font: inherit; font-size: 12.5px; color: var(--fg); background: var(--wash); cursor: pointer;
     border: 1px solid var(--faint); border-radius: 6px; padding: 3px 11px;
   }
+  a.file { text-decoration: none; display: inline-block; }
   .file:hover { border-color: var(--run); }
   .file:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
   .file .ago { color: var(--dim); font-size: 11.5px; margin-left: 6px; }
@@ -339,28 +341,33 @@
       ` title="${esc(a ? (a.hint || a.source || '') : 'not yet')}">${esc(label)}${badge(id)}</button>`;
   }
 
-  // the way back in a browser: the dashboard beside this page, and "All runs" as the dashboard draws it
-  // (`/` over http(s); the state root's index.html under file://, not while state_dir is empty)
-  function backNav() {
+  // a browser only: the run's menu starts with the dashboard beside this page, and "All runs" sits in the
+  // .where line as the dashboard draws it (`/` over http(s); the state root's index.html under file://, not
+  // while state_dir is empty)
+  const dashTab = () => (window.agterm ? '' : '<a class="file" href="dashboard.html">Dashboard</a>');
+  function allRuns() {
     if (window.agterm) return '';
     const p = window.location && window.location.protocol;
     const root = String((state && state.state_dir) || '').replace(/\/+$/, '').replace(/\/[^/]*$/, '');
     const runs = p === 'http:' || p === 'https:' ? '/' : root ? '../index.html' : '';
-    return `<nav class="back"><a href="dashboard.html">← Dashboard</a>` +
-      `${runs ? `<a href="${runs}">All runs</a>` : ''}</nav>`;
+    return runs ? `<span><a class="open" href="${runs}">All runs</a></span>` : '';
   }
 
   function renderHead() {
-    if (!state) { head.innerHTML = `${backNav()}<p class="empty">${esc(stateNote)}</p>`; return; }
+    if (!state) {
+      const dash = dashTab();
+      head.innerHTML = `<p class="empty">${esc(stateNote)}</p>${dash ? `<nav class="tabs">${dash}</nav>` : ''}`;
+      return;
+    }
     const s = state;
     const profileSpans = (s.profile_name ? `<span>profile <code>${esc(s.profile_name)}</code></span>` : '') +
       (s.autonomy ? `<span>autonomy <code>${esc(s.autonomy)}</code></span>` : '');
     // the theme toggle: a browser only, and only when theme.js loaded (a run started before it has none)
     const theme = !window.agterm && window.mtTheme ? window.mtTheme.button() : '';
-    head.innerHTML = `${backNav()}<h1>${esc(s.title)}</h1>
+    head.innerHTML = `<h1>${esc(s.title)}</h1>
       <div class="where"><span><code>${esc(s.repo)}</code></span><span>branch <code>${esc(s.branch || '—')}</code></span>
-        ${s.worktree ? '<span class="tree">worktree</span>' : '<span>in place</span>'}${profileSpans}${theme}</div>
-      <nav class="tabs">${TABS.map(tabButton).join('')}</nav>`;
+        ${s.worktree ? '<span class="tree">worktree</span>' : '<span>in place</span>'}${profileSpans}${allRuns()}${theme}</div>
+      <nav class="tabs">${dashTab()}${TABS.map(tabButton).join('')}</nav>`;
   }
 
   // an item the user can expand, closed (or `first`) until the user toggles it; the toggle is kept in
@@ -777,7 +784,7 @@
       if (rs.some(r => r.round === n)) { pinned = n === followed(rs) ? null : n; renderPane(); }
       return;
     }
-    // in-page links (the table of contents, footnotes) scroll; only the browser's nav links navigate
+    // in-page links (the table of contents, footnotes) scroll; only the menu's links (Dashboard, All runs) navigate
     const link = e.target.closest('a[href^="#"]');
     if (link) {
       e.preventDefault();
