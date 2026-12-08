@@ -5459,6 +5459,7 @@ def finished_patch(run: Path, state: dict[str, Any]) -> Path:
     if not r.stdout.strip():
         raise MtError(f"the run's diff is empty: {base[:12]} and {head[:12]} hold the same tree")
     path = changes_patch_path(run)
+    path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(path, r.stdout)
     return path
 
