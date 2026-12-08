@@ -199,7 +199,7 @@
       change introduced
 
 ### Task 5: [Final] Update documentation
-- [ ] update `skills/make-task/CLAUDE.md` only if a new rule for editing the skill came up (for example "the
+- [x] update `skills/make-task/CLAUDE.md` only if a new rule for editing the skill came up (for example "the
       finalizer's base rules live in SKILL.md addenda, not in the template copy")
 
 ## Post-Completion
