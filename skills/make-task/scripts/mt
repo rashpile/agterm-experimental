@@ -99,8 +99,11 @@ created_split), shows the split when none is shown (created_split records a spli
 opens the page with `--cwd <run> --js --chromeless` over the pane the agent does not run in,
 and hands the focus back. Any failing agtermctl call there leaves `agterm: false` and init
 goes on.
-Its file buttons open viewer-<tab>.html over the session (Changes opens revdiff, Wrapup the
-page `artifact wrapup PATH` registered, as it is). While a
+Its file buttons open viewer-<tab>.html over the session (Wrapup the page `artifact wrapup PATH`
+registered, as it is). Changes runs the changes artifact's `command`, `mt --run <run> changes open
+--agterm`, in a command overlay: it starts or reuses the run's plannotator session and opens it as a page
+companion. set_changes stores plannotator's path in state `plannotator`; without plannotator the artifact
+has no command and the button stays disabled with the hint "plannotator is not installed". While a
 round is live (live_round's rule, repeated in the page's script) Review shows `live` and
 the round's row in the phase rail gets a compact block from its `live` summary.
 `phase` and `activity` (not `--wait`) re-assert the sidebar status `active`, `fail`
@@ -111,8 +114,9 @@ changed from `info_line`, and `done` clears it. These are best-effort and only w
 failure.
 Without window.agterm (a plain browser) the page draws the file buttons, the plan link and
 "Open live review" as links to viewer-<tab>.html in the same window, Wrapup as a link in a
-new one (wrapup/<name> over http(s), a file:// path otherwise) and leaves out Changes, Close,
-Expand and Agent; the viewer's header then links back to dashboard.html and to all runs.
+new one (wrapup/<name> over http(s), a file:// path otherwise) and leaves out Close, Expand
+and Agent. Over http(s) Changes is a form that POSTs to <run>/changes in a new window (`mt serve` starts
+or reuses the session and redirects to it); under file:// it is not drawn. The viewer's header then links back to dashboard.html and to all runs.
 "All runs" opens the page of all runs: in a browser a link to / over http(s) and to
 ../index.html under file://; in agterm an overlay of the state root's index.html (--js), whose
 run rows load <id>/dashboard.html#all-runs, a dashboard that acts on no session. init sets
@@ -455,7 +459,7 @@ ID_RULE = "letters, digits, '.', '_' and '-', starting with a letter or digit"
 ARTIFACT_IDS = ("design", "plan", "progress", "review", "stats", "changes", "wrapup")
 # artifacts whose source is itself the page the dashboard opens: never rendered, never copied
 PAGE_IDS = ("wrapup",)
-# the viewer's tabs, in order: every artifact but changes, which stays revdiff
+# the viewer's tabs, in order: every artifact but changes (a plannotator session) and wrapup (its own page)
 VIEWER_TABS = ("design", "plan", "progress", "review", "stats")
 VIEWER_BODY = re.compile(r'<body data-tab="[^"]*">')
 # assets init writes beside the pages: the shared theme into each run dir, the theme and the home-screen icon
@@ -1126,7 +1130,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         "rex_watch_block": None,
         "state_dir": str(run),
         **profile,
-        "revdiff": shutil.which("revdiff") is not None,
+        "plannotator": shutil.which("plannotator"),
         "warnings": warnings,
         "started": now(),
         "finished": None,
@@ -1220,7 +1224,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         "serve",
         "dashboard_urls",
         *PROFILE_STATE_KEYS,
-        "revdiff",
+        "plannotator",
         "warnings",
     )
     print(json.dumps({k: state[k] for k in out_keys}, ensure_ascii=False))
@@ -2132,18 +2136,28 @@ def sync_plan_quietly(run: Path, state: dict[str, Any]) -> None:
     render_changed(run, state)
 
 
-def set_changes(state: dict[str, Any], toplevel: str, base: str, hint: str | None = None) -> None:
-    """Register the Changes button: revdiff of BASE against the tree, run in TOPLEVEL."""
-    revdiff = shutil.which("revdiff")
+def set_changes(run: Path, state: dict[str, Any], toplevel: str, base: str, hint: str | None = None) -> None:
+    """Register the Changes button: a plannotator review of BASE against the tree in TOPLEVEL.
+
+    Stores plannotator's path (this runs in the agent's shell, whose PATH finds it; an agterm overlay has the
+    GUI PATH) in state `plannotator`. `command` is `mt changes open --agterm` for this run, the command an
+    agterm dashboard runs in an overlay (an old run's copied dashboard does the same); None without
+    plannotator, which leaves the button disabled with the hint.
+    """
+    binary = shutil.which("plannotator")
+    state["plannotator"] = binary
     arts = state.setdefault("artifacts", [])
     art = next((a for a in arts if a.get("id") == "changes"), None)
     if art is None:
         art = {"id": "changes"}
         arts.append(art)
+    command = shlex.join(
+        [sys.executable, str(Path(__file__).resolve()), "--run", str(run), "changes", "open", "--agterm"]
+    )
     art.update(
-        hint=hint or (f"revdiff {base[:12]}" if revdiff else "revdiff is not installed"),
+        hint=hint or (f"plannotator review {base[:12]}" if binary else "plannotator is not installed"),
         html=None,
-        command=f"{shlex.quote(revdiff)} {shlex.quote(base)}" if revdiff else None,
+        command=command if binary else None,
         cwd=toplevel,
         source=None,
         mtime=0,
@@ -2151,11 +2165,11 @@ def set_changes(state: dict[str, Any], toplevel: str, base: str, hint: str | Non
     )
 
 
-def changes_early(state: dict[str, Any], toplevel: str) -> None:
+def changes_early(run: Path, state: dict[str, Any], toplevel: str) -> None:
     """Once review_base is set (Exec step 1), Changes shows the task's work in progress; register it once."""
     base = state.get("review_base")
     if base and not any(a.get("id") == "changes" for a in state.get("artifacts", [])):
-        set_changes(state, toplevel, base)
+        set_changes(run, state, toplevel, base)
 
 
 def cmd_plan(args: argparse.Namespace) -> int:
@@ -2179,7 +2193,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
         register_artifact(state, "progress", progress, "progress log")
     sync_plan(state, toplevel)
     render_changed(run, state)
-    changes_early(state, toplevel)
+    changes_early(run, state, toplevel)
     add_event(state, f"Plan {plan_rel}")
     sync_phase_info(state)
     save(run, state)
@@ -2194,7 +2208,7 @@ def cmd_refresh(args: argparse.Namespace) -> int:
     state["branch"] = git("branch", "--show-current", cwd=toplevel, check=False) or None
     sync_plan(state, toplevel)
     render_changed(run, state)
-    changes_early(state, toplevel)
+    changes_early(run, state, toplevel)
     sync_phase_info(state)
     save(run, state)
     return 0
@@ -2228,7 +2242,7 @@ def cmd_artifact(args: argparse.Namespace) -> int:
     state = load(run)
     if aid == "changes":
         toplevel = cwd_toplevel(state)
-        set_changes(state, toplevel, state.get("review_base") or merge_base(state, toplevel), args.hint)
+        set_changes(run, state, toplevel, state.get("review_base") or merge_base(state, toplevel), args.hint)
     else:
         src = Path(os.path.abspath(args.path))
         if not src.is_file():
@@ -6556,7 +6570,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "artifact",
-        help="register (and render) an artifact; `artifact changes` registers revdiff, "
+        help="register (and render) an artifact; `artifact changes` registers the plannotator review of the run's diff, "
         "`artifact wrapup PAGE.html` a finished HTML page shown as it is",
     )
     p.add_argument("id", metavar="ID", help=f"one of: {', '.join(ARTIFACT_IDS)}")

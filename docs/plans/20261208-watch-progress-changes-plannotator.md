@@ -221,19 +221,19 @@
 - Modify: `skills/make-task/tests/test_state.py`
 - Modify: `skills/make-task/tests/test_viewer.py` (where it names revdiff)
 
-- [ ] `set_changes`: stores the plannotator path in state `plannotator`; hint `plannotator review <base[:12]>`
+- [x] `set_changes`: stores the plannotator path in state `plannotator`; hint `plannotator review <base[:12]>`
       or `plannotator is not installed`; `command` = the shell-quoted `<python> <mt> --run <run> changes open
       --agterm` (None without plannotator); drop revdiff; `cmd_init` output key `revdiff` → `plannotator`;
       update the docstring "Dashboard:" paragraph, the `VIEWER_TABS` comment and the `artifact changes` help text
-- [ ] dashboard: in a browser over http(s) Changes is a `<form method="post" action="changes" target="_blank">`
+- [x] dashboard: in a browser over http(s) Changes is a `<form method="post" action="changes" target="_blank">`
       whose submit button looks like the other file buttons (enabled when the artifact has a `command`, disabled
       with its hint otherwise); under `file://` it is not drawn; in agterm it keeps opening the artifact's
       command overlay; update the header comment and code comments (no revdiff left); no `fetch(` added
-- [ ] write tests: browser over http draws the form (method post, action `changes`, target `_blank`), disabled
+- [x] write tests: browser over http draws the form (method post, action `changes`, target `_blank`), disabled
       without a command; under `file://` no Changes; in agterm a click sends `session.overlay.open` with the
       `changes open --agterm` command; the static checks still pass
-- [ ] update tests that named revdiff (`test_artifacts.py`, `test_state.py`, `test_viewer.py`, init output)
-- [ ] run tests - must pass before next task
+- [x] update tests that named revdiff (`test_artifacts.py`, `test_state.py`, `test_viewer.py`, init output)
+- [x] run tests - must pass before next task
 
 ### Task 6: Orchestrator steps and docs; acceptance checks
 

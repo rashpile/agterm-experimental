@@ -220,6 +220,7 @@ def test_ensure_refuses_a_missing_tree(mt, git_repo, isolate):
 
 def test_ensure_refuses_a_missing_plannotator(mt, git_repo, monkeypatch):
     run = changes_run(mt, git_repo)
+    edit_state(run, plannotator=None)  # init stored the stub's path; this run found none
     plain_path(monkeypatch)
     with pytest.raises(MT.MtError, match="plannotator is not installed"):
         MT.changes_ensure(run)

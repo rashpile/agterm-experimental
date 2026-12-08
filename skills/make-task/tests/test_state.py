@@ -61,7 +61,9 @@ def test_init_creates_run_dir_pointer_and_json_line(mt, git_repo, isolate, run_s
     assert info["start_cwd"] == str(git_repo)
     assert info["agterm"] is False
     assert "renderer" not in info
-    assert info["revdiff"] is (MT.shutil.which("revdiff") is not None)
+    assert "revdiff" not in info
+    assert info["plannotator"] == MT.shutil.which("plannotator"), "the path, for overlays without the agent's PATH"
+    assert info["plannotator"], "conftest's stub is on PATH"
 
     state = run_state(run)
     assert state["state_dir"] == str(run)

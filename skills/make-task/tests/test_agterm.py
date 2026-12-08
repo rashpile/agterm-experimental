@@ -655,6 +655,8 @@ def test_dashboard_declares_no_agterm_variables_and_loads_state_js():
         "only the local theme script; state.js is injected at runtime"
     )
     assert len(re.findall(r"<script[^>]*\bsrc=", text)) == 1
+    assert "revdiff" not in text, "Changes is a plannotator session"
+    assert len(re.findall(r'method="post"', page_script())) == 1, "the page's one write: the Changes form"
 
 
 NODE_HARNESS = r"""
@@ -743,6 +745,10 @@ def run_page(
     return json.loads(r.stdout)
 
 
+# the changes artifact's command as set_changes writes it
+CHANGES_CMD = "/usr/bin/python3 /skill/scripts/mt --run /state/run changes open --agterm"
+
+
 def base_state(**kw: Any) -> dict[str, Any]:
     s: dict[str, Any] = {
         "title": "Persist sessions",
@@ -784,7 +790,7 @@ def base_state(**kw: Any) -> dict[str, Any]:
         "artifacts": [
             {"id": "plan", "hint": "docs/plans/x.md", "html": "/state/run/artifacts/plan.html", "updated": 1300},
             {"id": "design", "hint": "design.md", "html": None, "source": "/state/run/design.md", "updated": 0},
-            {"id": "changes", "hint": "revdiff abc", "html": None, "command": "revdiff abc", "cwd": "/wt"},
+            {"id": "changes", "hint": "plannotator review abc", "html": None, "command": CHANGES_CMD, "cwd": "/wt"},
         ],
         "events": [{"t": "10:00:00", "text": "make-task started"}],
         "unresolved": [],
@@ -1044,9 +1050,9 @@ def viewer_open(tab: str, run: str = "/state/run") -> list[Any]:
     return ["session.overlay.open", {"args": args}]
 
 
-REVDIFF_OPEN = [
+CHANGES_OPEN = [
     "session.overlay.open",
-    {"args": {"command": "revdiff abc", "cwd": "/wt", "sizePercent": 90, "follow": True}},
+    {"args": {"command": CHANGES_CMD, "cwd": "/wt", "sizePercent": 90, "follow": True}},
 ]
 
 
@@ -1058,7 +1064,7 @@ def test_page_artifact_clicks(tmp_path):
         ["[data-open]", {"open": "review"}],
     ]
     out = run_page(tmp_path, js(base_state()), clicks)
-    assert out["requests"] == [viewer_open("plan"), REVDIFF_OPEN], (
+    assert out["requests"] == [viewer_open("plan"), CHANGES_OPEN], (
         "design has no html yet and no review round exists, so their clicks do nothing"
     )
 
@@ -1083,7 +1089,7 @@ def test_page_file_buttons_open_the_viewer_on_their_tab(tmp_path):
     s = with_pages(base_state(state_dir="/state/run/"), *tabs)  # a trailing slash is not doubled
     clicks = [["[data-open]", {"open": t}] for t in [*tabs, "changes"]]
     out = run_page(tmp_path, js(s), clicks)
-    assert out["requests"] == [*(viewer_open(t) for t in tabs), REVDIFF_OPEN], "Changes stays revdiff"
+    assert out["requests"] == [*(viewer_open(t) for t in tabs), CHANGES_OPEN], "Changes runs its command"
     html = out["html"]
     for t in tabs:
         assert f'data-open="{t}"' in html
@@ -1326,12 +1332,59 @@ def test_browser_file_buttons_are_links_to_the_viewer(tmp_path):
         assert re.search(rf'<a class="file" href="viewer-{tab}.html" title="{tab}.md">{label}<', html), "same window"
     assert re.search(r'<button type="button" class="file" disabled title="not yet">Progress log</button>', html)
     assert "data-open=" not in html
-    assert ">Changes<" not in html, "revdiff runs in a terminal"
     for gone in ("data-close", "data-expand", "data-agent", 'class="actions"'):
         assert gone not in html, gone
     assert '<a class="open" href="viewer-plan.html">plan.md</a>' in html, "the plan phase's link"
-    assert "target=" not in html, "the viewer links back, so it opens in the same window"
+    assert "<a " in html and not re.search(r"<a [^>]*target=", html), (
+        "the viewer links back, so it opens in the same window"
+    )
     assert out["requests"] == [] and out["trees"] == 0, "nothing is sent and agterm is never polled"
+
+
+CHANGES_FORM = re.compile(
+    r'<form class="post" method="post" action="changes" target="_blank">'
+    r'<button type="submit" class="file" title="([^"]*)">Changes</button></form>'
+)
+
+
+def test_browser_changes_is_a_post_form_over_http(tmp_path):
+    for protocol in ("http:", "https:"):
+        out = browser(tmp_path, base_state(), protocol, clicks=[["[data-open]", {"open": "changes"}]])
+        assert CHANGES_FORM.findall(out["html"]) == ["plannotator review abc"], protocol
+        assert out["requests"] == [], "the browser posts the form itself; nothing goes to agterm"
+
+
+def test_browser_changes_disabled_without_a_command(tmp_path):
+    s = base_state()
+    s["artifacts"] = [a for a in s["artifacts"] if a["id"] != "changes"] + [
+        {"id": "changes", "hint": "plannotator is not installed", "html": None, "command": None, "cwd": "/wt"}
+    ]
+    html = browser(tmp_path, s)["html"]
+    assert "<form" not in html
+    assert '<button type="button" class="file" disabled title="plannotator is not installed">Changes</button>' in html
+    s["artifacts"] = [a for a in s["artifacts"] if a["id"] != "changes"]
+    html = browser(tmp_path, s)["html"]
+    assert "<form" not in html
+    assert '<button type="button" class="file" disabled title="not yet">Changes</button>' in html
+
+
+def test_browser_changes_not_drawn_under_file(tmp_path):
+    html = browser(tmp_path, base_state(), "file:")["html"]
+    assert ">Changes<" not in html and "<form" not in html, "no mt serve to post to"
+
+
+def test_agterm_changes_runs_the_command_set_changes_wrote(tmp_path):
+    # set_changes finds conftest's stub plannotator on PATH, so the artifact gets its command
+    s = base_state()
+    s["artifacts"] = [a for a in s["artifacts"] if a["id"] != "changes"]
+    MT.set_changes(Path("/state/run"), s, "/wt", "abcdef0123456789")
+    art = next(a for a in s["artifacts"] if a["id"] == "changes")
+    out = run_page(tmp_path, js(s), [["[data-open]", {"open": "changes"}]])
+    assert out["requests"] == [
+        ["session.overlay.open", {"args": {"command": art["command"], "cwd": "/wt", "sizePercent": 90, "follow": True}}]
+    ]
+    assert art["command"].endswith("--run /state/run changes open --agterm")
+    assert "<form" not in out["html"], "agterm keeps the command overlay"
 
 
 RUNS_OPEN = [

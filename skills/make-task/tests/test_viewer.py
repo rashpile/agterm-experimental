@@ -76,7 +76,9 @@ def test_viewer_declares_no_agterm_variables_and_loads_scripts_only():
     assert not re.search(r"\bfetch\(", script), "a javascript page cannot fetch file:// URLs"
     assert script_srcs(text) == ["theme.js"], "only the local theme script; the data scripts are injected at runtime"
     assert len(MT.VIEWER_BODY.findall(text)) == 1 and '<body data-tab="design">' in text
-    assert "'changes'" not in script and "revdiff" not in text, "Changes stays revdiff, outside the viewer"
+    assert "'changes'" not in script and "revdiff" not in text and "plannotator" not in text, (
+        "Changes is a plannotator session, outside the viewer"
+    )
 
 
 INDEX = TESTS.parent / "assets" / "index.html"

@@ -819,43 +819,57 @@ def feature_branch(repo: Path) -> tuple[str, str]:
 
 
 @pytest.fixture
-def revdiff(isolate, monkeypatch) -> Path:
-    """A fake revdiff in a directory with a space, first on PATH."""
-    path = write_exec(isolate.tmp / "my bin" / "revdiff", "#!/bin/sh\nexit 0\n")
+def plannotator(isolate, monkeypatch) -> Path:
+    """A plannotator in a directory with a space, first on PATH (set_changes only looks it up)."""
+    path = write_exec(isolate.tmp / "my bin" / "plannotator", "#!/bin/sh\nexit 1\n")
     monkeypatch.setenv("PATH", f"{path.parent}{os.pathsep}{os.environ['PATH']}")
     return path
 
 
-def test_changes_uses_merge_base(mt, git_repo, run_state, revdiff):
+def open_command(run: Path) -> list[str]:
+    """The changes artifact's command, split: `mt --run <run> changes open --agterm` with mt's interpreter."""
+    mt_path = str(Path(MT.__file__).resolve())
+    return [MT.sys.executable, mt_path, "--run", str(run), "changes", "open", "--agterm"]
+
+
+def test_changes_uses_merge_base(mt, git_repo, run_state, plannotator):
     base, _ = feature_branch(git_repo)
     run = init_run(mt, git_repo)
     r = mt("artifact", "changes", cwd=git_repo / "src")
     assert r.code == 0, r.err
-    art = artifact(run_state(run), "changes")
+    state = run_state(run)
+    art = artifact(state, "changes")
     assert art["cwd"] == str(git_repo)
-    assert shlex.split(art["command"]) == [str(revdiff), base]
-    assert art["command"] == f"'{revdiff}' {base}"
+    assert shlex.split(art["command"]) == open_command(run)
     assert art["html"] is None and art["source"] is None and art["updated"] > 0
-    assert art["hint"] == f"revdiff {base[:12]}"
+    assert art["hint"] == f"plannotator review {base[:12]}"
+    assert state["plannotator"] == str(plannotator), "the agent's PATH finds it; an agterm overlay would not"
 
 
-def test_changes_prefers_review_base(mt, git_repo, run_state, revdiff):
+def test_changes_command_is_shell_quoted(tmp_path, plannotator):
+    run = tmp_path / "state dir" / "it's a run"
+    state: dict = {}
+    MT.set_changes(run, state, "/wt", "abc")
+    assert shlex.split(state["artifacts"][0]["command"]) == open_command(run)
+
+
+def test_changes_prefers_review_base(mt, git_repo, run_state, plannotator):
     _, head = feature_branch(git_repo)
     run = init_run(mt, git_repo)
     assert mt("set", f"review_base={head}").code == 0
     assert mt("artifact", "changes", "--hint", "Changes", cwd=git_repo).code == 0
     art = artifact(run_state(run), "changes")
-    assert shlex.split(art["command"]) == [str(revdiff), head] and art["hint"] == "Changes"
+    assert shlex.split(art["command"]) == open_command(run) and art["hint"] == "Changes"
 
     # registering again updates the one entry
     assert mt("set", "review_base=HEAD~1").code == 0
     assert mt("artifact", "changes", cwd=git_repo).code == 0
     state = run_state(run)
     assert [a["id"] for a in state["artifacts"]] == ["changes"]
-    assert shlex.split(artifact(state, "changes")["command"])[1] == "HEAD~1"
+    assert artifact(state, "changes")["hint"] == "plannotator review HEAD~1"
 
 
-def test_changes_appear_once_review_base_is_set(mt, git_repo, run_state, revdiff):
+def test_changes_appear_once_review_base_is_set(mt, git_repo, run_state, plannotator):
     base, _ = feature_branch(git_repo)
     run = init_run(mt, git_repo)
     plan = git_repo / "plan.md"
@@ -866,7 +880,8 @@ def test_changes_appear_once_review_base_is_set(mt, git_repo, run_state, revdiff
     assert mt("set", f"review_base={base}").code == 0
     assert mt("refresh", cwd=git_repo).code == 0
     art = artifact(run_state(run), "changes")
-    assert shlex.split(art["command"]) == [str(revdiff), base] and art["cwd"] == str(git_repo)
+    assert shlex.split(art["command"]) == open_command(run) and art["cwd"] == str(git_repo)
+    assert art["hint"] == f"plannotator review {base[:12]}"
 
     # later refreshes keep the entry as registered; `mt artifact changes` still updates it
     updated = art["updated"]
@@ -874,18 +889,22 @@ def test_changes_appear_once_review_base_is_set(mt, git_repo, run_state, revdiff
     assert artifact(run_state(run), "changes")["updated"] == updated
 
 
-def test_changes_without_revdiff(mt, git_repo, run_state, monkeypatch):
+def test_changes_without_plannotator(mt, git_repo, run_state, monkeypatch):
     which = MT.shutil.which
-    monkeypatch.setattr(MT.shutil, "which", lambda name, *a, **kw: None if name == "revdiff" else which(name, *a, **kw))
+    monkeypatch.setattr(
+        MT.shutil, "which", lambda name, *a, **kw: None if name == "plannotator" else which(name, *a, **kw)
+    )
     feature_branch(git_repo)
     run = init_run(mt, git_repo)
     assert mt("artifact", "changes", cwd=git_repo).code == 0
-    art = artifact(run_state(run), "changes")
+    state = run_state(run)
+    art = artifact(state, "changes")
     assert art["command"] is None and art["cwd"] == str(git_repo)
-    assert "not installed" in art["hint"]
+    assert art["hint"] == "plannotator is not installed"
+    assert state["plannotator"] is None
 
 
-def test_changes_in_worktree_runs_there(mt, git_repo, run_state, revdiff):
+def test_changes_in_worktree_runs_there(mt, git_repo, run_state, plannotator):
     base, _ = feature_branch(git_repo)
     git(git_repo, "checkout", "-q", "main")
     wt = git_repo.parent / "wt"
@@ -893,7 +912,7 @@ def test_changes_in_worktree_runs_there(mt, git_repo, run_state, revdiff):
     run = init_run(mt, wt)
     assert mt("artifact", "changes", cwd=wt).code == 0
     art = artifact(run_state(run), "changes")
-    assert art["cwd"] == str(wt) and shlex.split(art["command"])[1] == base
+    assert art["cwd"] == str(wt) and art["hint"] == f"plannotator review {base[:12]}"
     # from the main checkout the worktree check refuses
     r = mt("artifact", "changes", cwd=git_repo)
     assert r.code == 1 and "worktree" in r.err
@@ -970,7 +989,7 @@ def test_artifact_without_run(mt, git_repo):
     assert r.code == 1 and "no active run" in r.err
 
 
-def test_changes_without_merge_base(mt, git_repo, run_state, revdiff):
+def test_changes_without_merge_base(mt, git_repo, run_state, plannotator):
     run = init_run(mt, git_repo)
     git(git_repo, "checkout", "-q", "--orphan", "lonely")
     (git_repo / "x").write_text("x\n")
@@ -981,7 +1000,7 @@ def test_changes_without_merge_base(mt, git_repo, run_state, revdiff):
     assert run_state(run)["artifacts"] == []
 
 
-def test_changes_falls_back_to_origin_default(mt, git_repo, run_state, revdiff, tmp_path):
+def test_changes_falls_back_to_origin_default(mt, git_repo, run_state, plannotator, tmp_path):
     """No local default branch (only origin/main): the merge-base comes from origin/<default>."""
     bare = tmp_path / "origin.git"
     git(tmp_path, "init", "-q", "--bare", str(bare))
@@ -992,7 +1011,7 @@ def test_changes_falls_back_to_origin_default(mt, git_repo, run_state, revdiff, 
     git(git_repo, "branch", "-q", "-D", "main")
     run = init_run(mt, git_repo)
     assert mt("artifact", "changes", cwd=git_repo).code == 0
-    assert artifact(run_state(run), "changes")["command"].endswith(shlex.quote(base))
+    assert artifact(run_state(run), "changes")["hint"] == f"plannotator review {base[:12]}"
 
 
 def test_wrapup_registers_the_page_as_it_is(mt, git_repo, run_state, tmp_path):

@@ -21,7 +21,10 @@
   state.js as `window.mtState(<json>);` and the page re-injects it every 1.5 s.
   The file buttons open the viewer on their tab over the whole session: viewer-<tab>.html, which mt init
   writes beside this page, with {html, cwd: <run>, javascript: true, sizePercent: 85, follow: true};
-  Changes opens revdiff. A button is enabled once its artifact has a page, Review also while a round is
+  Changes runs its artifact's command, `mt --run <run> changes open --agterm`, as a command overlay
+  ({command, cwd, sizePercent: 90, follow: true}): that starts or reuses the run's plannotator session and
+  opens it as a page companion. A button is enabled once its artifact has a page (Changes: a command),
+  Review also while a round is
   live (it then shows `● live`, and a compact block from the round's state summary sits under its row).
   Colors come from theme.css beside this page (mt init writes it with theme.js): agterm's injected
   --agterm-* variables when they are there, its neutral light/dark palette otherwise; the page declares no
@@ -30,7 +33,11 @@
   Without window.agterm (a browser, over `mt serve` or file://) the page is read-only: the file buttons,
   the plan link and "Open live review" are links to viewer-<tab>.html in the same window (the viewer links
   back), Wrapup links to its page in a new one (target="_blank": that page has no way back; wrapup/<name>
-  over http(s), a file:// URL otherwise), and Changes, Close, Expand and Agent are not drawn.
+  over http(s), a file:// URL otherwise), and Close, Expand and Agent are not drawn. Over http(s) Changes
+  is a <form method="post" action="changes" target="_blank"> around a button styled like the others (mt
+  serve's POST /<run>/changes starts or reuses the plannotator session and redirects the new window to
+  it), the page's one write; disabled with its hint while the artifact has no command. Under file://
+  Changes is not drawn.
   The header's "All runs" opens the page of all runs: over http(s) a link to `/`; under file:// a link to
   `../index.html` (the state root's index.html, beside the run dirs); in agterm a click opens that
   <root>/index.html with {html, cwd: <root>, javascript: true, sizePercent: 85, follow: true}, a refusal
@@ -82,6 +89,7 @@
     border: 1px solid var(--faint); border-radius: 6px; padding: 2px 9px;
   }
   a.file { text-decoration: none; display: inline-block; }
+  form.post { display: contents; }
   .file:hover { border-color: var(--run); }
   .file:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
   .file .ago { color: var(--dim); font-size: 11.5px; margin-left: 6px; }
@@ -305,7 +313,8 @@
   }
 
   // artifacts open over the whole session as a wide floating panel; the dashboard keeps its pane.
-  // The viewer's tabs open the viewer on that tab; Changes opens revdiff; Wrapup opens its own page as it is.
+  // The viewer's tabs open the viewer on that tab; Changes runs its command (`mt changes open --agterm`,
+  // the plannotator session as a page companion); Wrapup opens its own page as it is.
   const FILES = [['design', 'Design'], ['plan', 'Plan'], ['progress', 'Progress log'], ['review', 'Review'],
                  ['stats', 'Stats'], ['changes', 'Changes'], ['wrapup', 'Wrapup']];
   const VIEWER = ['design', 'plan', 'progress', 'review', 'stats'];
@@ -366,6 +375,12 @@
       : !a || !num(a.updated) ? ''  // Review before review.md has a page
       : state && state.finished ? `<span class="ago">${esc(stamp(a.updated))}</span>`
       : `<span class="ago" data-ago="${num(a.updated)}">${ago(a.updated)}</span>`;
+    // a browser over http(s): the one POST, to mt serve's <run>/changes, answered with a redirect to the
+    // plannotator session in the new window
+    if (!inAgterm() && id === 'changes') {
+      return `<form class="post" method="post" action="changes" target="_blank">` +
+        `<button type="submit" class="file" title="${esc(hint)}">${esc(label)}${when}</button></form>`;
+    }
     if (!inAgterm()) {
       return `<a class="file" href="${esc(fileHref(id, a))}"${targetAttr(id)} title="${esc(hint)}">${esc(label)}${when}</a>`;
     }
@@ -418,7 +433,7 @@
     // a run started before profiles has neither key; show nothing rather than an empty label
     const profileSpans = (s.profile_name ? `<span>profile <code>${esc(s.profile_name)}</code></span>` : '') +
       (s.autonomy ? `<span>autonomy <code>${esc(s.autonomy)}</code></span>` : '');
-    // a browser can carry out none of Close, Expand, Agent or Changes (revdiff runs in a terminal)
+    // a browser can carry out none of Close, Expand or Agent
     const agt = inAgterm(), detached = fromIndex();
     const actions = agt && !detached ? `<span class="actions"><button type="button" class="close" data-close="1" title="Close the dashboard" aria-label="Close">X</button>${s.dashboard_pane ? expandButton() + agentButton() : ''}</span>` : '';
     // "All runs": `/` over http(s) (mt serve's index); beside the run dirs under file:// and in agterm
@@ -426,7 +441,8 @@
       : detached || !runsRoot() ? ''
       : agt ? `<span><a class="open" data-runs="1"${tipAttr('runs')}>All runs</a></span>`
       : '<span><a class="open" href="../index.html">All runs</a></span>';
-    const files = agt ? FILES : FILES.filter(([id]) => id !== 'changes');
+    // Changes needs mt serve's POST route in a browser: not drawn under file://
+    const files = agt || overHttp() ? FILES : FILES.filter(([id]) => id !== 'changes');
     // the theme toggle: a browser only, and only when theme.js loaded (a run started before it has none)
     const theme = !agt && window.mtTheme ? window.mtTheme.button() : '';
 
