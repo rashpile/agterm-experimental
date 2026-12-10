@@ -323,7 +323,7 @@ def test_question_rule_tables_match_mt_presets_and_gates() -> None:
 
 @pytest.mark.parametrize(("doc", "text"), [("SKILL.md", TEXT), ("profiles.md", PROFILES_TEXT)])
 def test_no_card_is_left(doc: str, text: str) -> None:
-    """Questions are `AskUserQuestion`s in the terminal: no floating card, no `mt ask`, no `MT_NO_CARDS`."""
+    """Questions are asked in the terminal: no floating card, no `mt ask`, no `MT_NO_CARDS`."""
     assert not re.search(r"\bcards?\b", text, re.IGNORECASE), f"{doc} still names a card"
     assert "mt ask" not in text, f"{doc} still names `mt ask`"
     assert "MT_NO_CARDS" not in text, f"{doc} still names MT_NO_CARDS"
@@ -807,3 +807,22 @@ def test_profiles_md_contracts_match_mt() -> None:
     for name in MT.REVIEW_CONTRACT_SCRIPTS:
         assert f"`{name}`" in review_contract, f"the review contract does not list {name}"
     assert "`requires: [revmux]`" in review_contract
+
+
+def test_brainstorm_questions_go_in_chat_and_stand_on_their_own() -> None:
+    """Brainstorm questions are chat text that restates the task; later ones stay `AskUserQuestion`s."""
+    questions = section(TEXT, "### Questions")
+    bullets = {b.split("**")[1]: b for b in re.split(r"\n- ", questions) if b.startswith("**")}
+    chat = bullets["During Brainstorm, a chat question"]
+    for q in ("brainstorm question", "`Scenarios`", "design-section", "preflight", "worktree", "`design` gate"):
+        assert q in chat, f"{q} is not a chat question"
+    assert "Never an `AskUserQuestion` here" in chat
+    menu = bullets["After Brainstorm, one `AskUserQuestion`"]
+    for q in ("`plan`", "`review-round`", "error question", "leftovers question"):
+        assert q in menu, f"{q} is not an AskUserQuestion"
+    rules = section(TEXT, "#### Chat questions")
+    assert "`<project> · <task title> · brainstorm`" in rules
+    assert "The task in one or two sentences" in rules
+    assert "restate it" in rules
+    assert "ask the question again in\nfull" in rules
+    assert "ends the message and the turn" in rules

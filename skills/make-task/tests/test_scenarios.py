@@ -256,7 +256,7 @@ def test_outside_agterm_two_runs_share_the_pointer_and_run_flag_keeps_them_apart
     assert second != first, "the second run took over current-default"
     for args in (("phase", "brainstorm"), ("assume", "x", "--why", "y"), ("phase", "plan")):
         assert mt("--run", str(first), *args).code == 0
-    # a question is an AskUserQuestion in the terminal: the wait is marked, then the answer recorded
+    # a question waits in the terminal: the wait is marked, then the answer recorded
     assert mt("--run", str(first), "activity", "Waiting for your answer · Q?", "--wait").code == 0
     assert run_state(first)["now_kind"] == "wait"
     assert mt("--run", str(first), "decide", "Q?", "b").code == 0

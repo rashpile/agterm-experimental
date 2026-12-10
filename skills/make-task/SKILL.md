@@ -1,6 +1,6 @@
 ---
 name: make-task
-description: Run one development task end to end in this session — brainstorm, plan, automatic plan review, task-by-task execution in subagents, a revmux review-fix loop, leftovers question, finalize and stats — through a profile that holds a copy of each phase's companion skill and sets how autonomous the run is (by default it asks the user only during brainstorm), with a live agterm dashboard; every question is an AskUserQuestion in the terminal. `--profile=<name>` picks the profile, `--update` checks its copies against their sources. Triggers on "make-task", "/make-task", "make a task", "run the full dev workflow", "brainstorm, plan, execute and review", "take this from idea to reviewed branch".
+description: Run one development task end to end in this session — brainstorm, plan, automatic plan review, task-by-task execution in subagents, a revmux review-fix loop, leftovers question, finalize and stats — through a profile that holds a copy of each phase's companion skill and sets how autonomous the run is (by default it asks the user only during brainstorm), with a live agterm dashboard; brainstorm questions are asked in chat, each one restating the task, and later questions as an AskUserQuestion. `--profile=<name>` picks the profile, `--update` checks its copies against their sources. Triggers on "make-task", "/make-task", "make a task", "run the full dev workflow", "brainstorm, plan, execute and review", "take this from idea to reviewed branch".
 allowed-tools: Agent, AskUserQuestion, EnterWorktree, TaskCreate, TaskUpdate, Bash, Read, Write, Edit, Glob, Grep
 ---
 
@@ -288,8 +288,8 @@ starts a new attempt; `end` on an `ended` key is harmless (it only re-reads the 
    warnings, each prefixed `profile <name>: ` (a review `requires` command missing on PATH among them),
    and one for a review phase the profile skips (step 3 handles both). Inside agterm it opens the
    dashboard over the other pane, replacing an earlier run's dashboard left there; when that fails it
-   reports `agterm: false` and the run goes on without it. Questions do not depend on agterm: every one
-   is an `AskUserQuestion` in the terminal (Questions).
+   reports `agterm: false` and the run goes on without it. Questions do not depend on agterm: they are
+   asked in the terminal, in chat during brainstorm and as an `AskUserQuestion` after it (Questions).
    Init also makes sure `mt serve` answers (Outside agterm): `serve` is `running`, `started`, `off` or
    `failed`, and `dashboard_urls` lists the browser addresses of this run's dashboard (empty unless
    `running` or `started`). Non-empty → tell the user in one line, the `127.0.0.1` address first and the
@@ -350,36 +350,68 @@ leftovers question.
 
 ### Questions
 
-Every question the run asks (a brainstorm question, the `Scenarios` question, the preflight question, the
-worktree question, a gate, an error question, the leftovers question) is one `AskUserQuestion`, one at a
-time, with the options listed where it is asked:
+The run asks one question at a time, with the options listed where it is asked. The phase decides the
+form:
 
-- **Text.** The question carries a short context: what is at stake and the recommendation (the worktree
-  question lists the dirty paths). Long material is named by its artifact, registered before the question
-  so the dashboard opens it: `mt artifact design <state_dir>/design.md` before the `design` gate (and, under
-  `interactive`, `mt artifact design <state_dir>/design-draft.md` with the design written so far before
-  each design-section question), `mt artifact plan <absolute plan path>` before the `plan` gate, and the
-  Review view, which `mt review start` registers, for the `review-round` gate and the leftovers question.
-- **Options.** 2–4 options. An option's pro and con become its description. The recommended option comes
-  first and its label ends in "(Recommended)". There is no delegate option: the user picks an option or
-  types an answer in "Other".
+- **During Brainstorm, a chat question** (Chat questions): a brainstorm question, the `Scenarios`
+  question, a design-section question, the preflight question, the worktree question and the `design` gate.
+  Never an `AskUserQuestion` here.
+- **After Brainstorm, one `AskUserQuestion`** (Menu questions): the `plan` and `review-round` gates, an
+  error question and the leftovers question.
+
+For both forms:
+
+- **Long material** is named by its artifact, registered before the question so the dashboard opens it:
+  `mt artifact design <state_dir>/design.md` before the `design` gate (and, under `interactive`,
+  `mt artifact design <state_dir>/design-draft.md` with the design written so far before each
+  design-section question), `mt artifact plan <absolute plan path>` before the `plan` gate, and the Review
+  view, which `mt review start` registers, for the `review-round` gate and the leftovers question.
+- **Options.** 2–4 options, each with its pro and con. The recommended option comes first and is marked
+  as recommended. There is no delegate option: the user picks an option or answers in their own words.
 - **Before and after.** Before it, `mt activity "Waiting for your answer · <topic>" --wait`, except before
-  an error question (`mt fail` already shows the error). After it, `mt decide "<question>" "<answer>"`,
+  an error question (`mt fail` already shows the error). After the answer, `mt decide "<question>" "<answer>"`,
   then a normal `mt activity` (after an error question, the Errors row's next step).
 - **Gates.** A gate's question is its exact title, and `mt decide` records `Approve`, `Revise` or the
-  typed text, so "a gate has passed" (Gates) reads the decisions as it always did.
-- **"Other".** Typed text answers a brainstorm question, the `Scenarios` question (edits by example
-  number), a gate (the change wanted) and the leftovers question. For every other question, an "Other"
-  answer that maps to no option asks the same question again.
-- **One option.** An error question with one option (`stop`, `keep`) is not asked (`AskUserQuestion`
-  needs two): the run takes that option and says why in its report.
+  user's text, so "a gate has passed" (Gates) reads the decisions as it always did.
+- **Own words.** The user's own text answers a brainstorm question, the `Scenarios` question (edits by
+  example number), a design-section question, a gate (the change wanted) and the leftovers question. For
+  every other question, text that maps to no option asks the same question again.
+- **One option.** An error question with one option (`stop`, `keep`) is not asked: the run takes that
+  option and says why in its report.
+
+#### Chat questions
+
+The user moves between sessions and projects and comes back to this one without its context. A chat
+question stands on its own, in this order:
+
+1. First line: the project, the task title and the phase, `<project> · <task title> · brainstorm`.
+2. The task in one or two sentences, as the user would describe it.
+3. What this question decides, in the user's words. A term from the code, a concept doc or an earlier
+   answer is explained where it first appears, or replaced by what it means. Nothing points back to an
+   earlier message ("as above", "the option we discussed"): restate it.
+4. A concrete case: the starting state, the action, and what each option makes happen. A design-section
+   question gives the section's text here; the `Scenarios` question and the `design` gate give the
+   numbered scenarios; the worktree question lists the dirty paths.
+5. The options, numbered.
+6. Last line: the question itself and how to answer (an option number, or own words).
+
+Write it in the language the user writes in. The question ends the message and the turn: nothing after it,
+no second question. The user's next message is the answer. A reply that settles it → `mt decide`
+(Before and after). A reply that asks back or settles nothing → answer it, then ask the question again in
+full, in the same form; nothing is recorded until it is settled.
+
+#### Menu questions
+
+An `AskUserQuestion` carries a short context in its question text: what is at stake and the
+recommendation. An option's pro and con become its description, the recommended option's label ends in
+"(Recommended)", and "Other" takes the user's own words.
 
 ### Gates
 
 A gate is a question the run asks at a fixed point when `<gates>` names it, at any autonomy level. Its
 title is fixed: `Gate: design`, `Gate: plan`, `Gate: review-round <n>` (round `<n>`). Its options are
-"Approve (Recommended)" and "Revise"; typed text is the change the user wants. "Revise" without text → ask
-the same gate again, its "Revise" description now asking for the change as typed text. "Approve" → go on.
+"Approve (Recommended)" and "Revise"; the user's own text is the change they want. "Revise" without text → ask
+the same gate again, now asking for the change in the user's words. "Approve" → go on.
 Each answer is recorded with `mt decide "<the gate's title>" "<Approve, Revise or the text>"`. A gate
 **has passed** when the last entry in `decisions` with its title is `Approve`, or `assumptions` hold
 `<its title> → Approve` (a delegated answer, which older make-task versions recorded); Recovery shows a
@@ -532,7 +564,7 @@ Inputs: the user's task text (the invocation without `--profile` and `--update`)
    profile's `## brainstorm` section. Every question goes through the Question rule for `<autonomy>`:
    asked as Questions says, one at a time, and only for the classes the preset asks. Under `interactive`
    the design is validated section by section before step 5, whatever the copy says: sections of 200–300
-   words, each one a question shaped like a gate (Gates: "Approve" / "Revise", typed text), its question
+   words, each one a question shaped like a gate (Gates: "Approve" / "Revise", own words), its question
    "Design section <k> of <m>: <name>". Before it, write the sections validated so far and this one to
    `<state_dir>/design-draft.md` and run `mt artifact design <state_dir>/design-draft.md`, so the Design
    view shows the section. A revision changes the section and asks its question again.
@@ -547,9 +579,9 @@ Inputs: the user's task text (the invocation without `--profile` and `--update`)
      validated above, so they are asked once, in the gate.
    - otherwise, under an autonomy that asks class 3 (`default`, `interactive`) → the `Scenarios` question
      (Questions), before the preflight question (step 3) and the worktree question (step 4): question
-     `Scenarios`, its text the numbered examples ("this is how the result will look for you"); options
-     "Approve (Recommended)" and "Revise"; typed text is edits by example number (`2: …`). "Revise"
-     without text → ask again, its "Revise" description now asking for the edits as typed text. A revision
+     `Scenarios`, its case the numbered examples ("this is how the result will look for you"); options
+     "Approve (Recommended)" and "Revise"; the user's own text is edits by example number (`2: …`).
+     "Revise" without edits → ask again, now asking for the edits by example number. A revision
      rewrites the examples; the question is asked again only when a revision changed the behavior (a
      wording-only edit is recorded and not asked again). Record each answer with
      `mt decide "Scenarios" "<Approve, Revise or the text>"`; the answer that settles them ("Approve", or
@@ -1396,7 +1428,7 @@ report lists the open user findings, those takes included.
 ## Outside agterm
 
 The flow is the same. `mt init` reports `agterm: false`: no dashboard overlay and no sidebar status.
-Questions are the same `AskUserQuestion`s (Questions). Artifacts are still rendered under
+Questions are asked the same way (Questions). Artifacts are still rendered under
 `<state_dir>/artifacts/` for opening by hand.
 
 Two other ways to watch a run, inside agterm or not; only the browser's Changes button writes into the

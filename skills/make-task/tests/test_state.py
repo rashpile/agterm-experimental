@@ -80,7 +80,7 @@ def test_init_reports_no_cards_outside_agterm(mt, git_repo, run_state):
 
 
 def test_init_reports_no_cards_in_agterm(mt, git_repo, isolate, monkeypatch, run_state):
-    """Questions are AskUserQuestions in the terminal: the dashboard opens, and nothing reports cards."""
+    """Questions are asked in the terminal: the dashboard opens, and nothing reports cards."""
     monkeypatch.setenv("AGTERM_ENABLED", "1")
     monkeypatch.setenv("AGTERM_SESSION_ID", SID)
     monkeypatch.setenv("AGTERM_PANE_ID", PANE_ID)
@@ -694,7 +694,7 @@ def test_activity_wait_and_error_recovery(mt, git_repo, run_state):
 
 
 def test_activity_wait_is_cleared_by_the_next_activity(mt, git_repo, run_state):
-    """A question: `activity --wait` before the AskUserQuestion, `decide` and a normal `activity` after it."""
+    """A question: `activity --wait` before it, `decide` and a normal `activity` after it."""
     run = Path(init(mt, git_repo)["state_dir"])
     mt("phase", "brainstorm")
     assert mt("activity", "Waiting for your answer · Session length", "--wait").code == 0

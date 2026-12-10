@@ -140,14 +140,23 @@ lists all of them. Under `autonomous` the worktree and leftovers questions are a
 
 ## Questions
 
-Every question is an `AskUserQuestion` in the terminal, inside agterm or outside it, also in a remote
-session:
+Every question is asked in the terminal, inside agterm or outside it, also in a remote session. During
+brainstorm it is a plain chat message; after brainstorm (the plan and review gates, an error, the
+leftovers) it is an `AskUserQuestion`.
 
-- 2 to 4 options, the recommended one first and marked "(Recommended)", each described by what it gets you
-  and what it costs
-- a free-text answer through "Other"
-- a short context in the question itself. Long material (the design, the plan, the review's findings) is
-  named by its artifact, which the viewer shows
+A brainstorm question stands on its own, so you can answer it after working in other sessions and projects:
+it opens with the project, the task title and the phase, restates the task in a sentence or two, explains
+every term instead of pointing back to earlier messages, and shows a concrete case of what each option
+makes happen. You answer with an option number or in your own words; a question back gets an answer and
+the question again.
+
+Either way:
+
+- 2 to 4 options, the recommended one first and marked, each described by what it gets you and what it
+  costs
+- an answer in your own words instead of an option
+- long material (the design, the plan, the review's findings) is named by its artifact, which the viewer
+  shows
 
 While a question waits, the dashboard's Now strip says so. Your answer is recorded with the run's
 decisions.
