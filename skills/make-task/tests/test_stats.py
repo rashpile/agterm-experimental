@@ -117,14 +117,14 @@ def test_stats_and_done_write_the_run_metrics_and_its_analytics_entry(
     usage = {"input_tokens": 1000, "output_tokens": 100}
     # the run is live: its messages are at its start, before `stats` looks at the clock
     main = {
-        **assistant("a1", t0, usage),
+        **assistant("a1", t0 + 0.01, usage),
         "message": {"id": "a1", "usage": usage, "model": "m-1", "content": []},
     }
     session = log_run(tmp_path, run, state, [main])
     sub = session.with_suffix("") / "subagents"
     write_jsonl(
         sub / "agent-x.jsonl",
-        [assistant("s1", t0, {"output_tokens": 200}, {"command": "ls"})],
+        [assistant("s1", t0 + 0.01, {"output_tokens": 200}, {"command": "ls"})],
     )
     (sub / "agent-x.meta.json").write_text(json.dumps({"description": "Execute task 1"}))
 
@@ -135,16 +135,10 @@ def test_stats_and_done_write_the_run_metrics_and_its_analytics_entry(
     assert m["tokens"]["session"] == 2500 and m["tokens"]["orchestrator"] == 1500 and m["tokens"]["subagents"] == 1000
     assert m["tokens"]["all"] == 2500 and m["tokens"]["raw"]["output"] == 300
     assert m["models"] == {"m-1": 1500, "unknown": 1000}
-    assert m["agents"] == [
-        {
-            "name": "Execute task N",
-            "count": 1,
-            "tokens": 1000,
-            "time": 0,
-            "turns": 1,
-            "tools": 1,
-        }
-    ]
+    agent = m["agents"][0]
+    assert (agent["name"], agent["count"], agent["tokens"], agent["turns"], agent["tools"]) == ("Execute task N", 1, 1000, 1, 1)
+    assert agent["mix"] == {"search": 1} and agent["cold"] == {"n": 0, "tokens": 0, "turns": 0}, "it edited nothing"
+    assert m["cost"] == {"session": 0, "review": 0, "all": 0, "unpriced": ["m-1", "unknown"]}
     assert m["turns"] == 2 and m["tool_uses"] == 1
     assert {k: m["changes"][k] for k in ("files", "added", "deleted", "commits")} == {
         "files": 1,
@@ -209,8 +203,14 @@ def test_round_usage_weighs_the_reviewers_and_estimates_the_stages(
 
     u = MT.round_usage({"round_dir": str(rd)})
     assert u["tokens_raw"] == 3000 and u["profile"] == "claude-only"
-    assert [a["tokens"] for a in u["agents"]] == [780, None], "100 + 1800*0.1 + 100*5"
+    assert [a["tokens"] for a in u["agents"]] == [780, None], "100 + 1800*0.1 + 100*5: opus-x has no price"
     assert u["estimated_raw"] == 1000 and u["tokens"] == 780 + 390, "the other 1000 raw at 780/2000"
+    assert u["cost"] == 0 and u["v"] == MT.METRICS_SCHEMA
+    manifest["agents"][0]["actual_model"] = "claude-opus-5-5"
+    (rd / "manifest.json").write_text(json.dumps(manifest))
+    priced = MT.round_usage({"round_dir": str(rd)})
+    assert priced["agents"][0]["tokens"] == 100 + 90 + 500, "cache read 0.05 on Opus 5.5"
+    assert priced["tokens"] == 1035 and priced["cost"] == round(690 * 1.5 * 4 / 1e6, 4)
     assert u["agents"][0]["model"] == "opus-x" and u["stages"][0] == {
         "name": "find",
         "duration": 1.5,
@@ -267,3 +267,83 @@ def test_analytics_fills_the_runs_without_metrics_and_keeps_those_whose_logs_are
     out = json.loads(mt("analytics", "--recompute").out)
     assert (out["written"], out["kept"]) == (1, 1)
     assert json.loads((first / "metrics.json").read_text())["tokens"]["session"] == 700
+
+
+def test_tokens_are_weighed_and_priced_by_the_model() -> None:
+    usage = {"input": 1000, "write_5m": 0, "write_1h": 0, "read": 100_000, "output": 100}
+    assert MT.weighed(usage) == 1000 + 10_000 + 500, "an unknown model: cache read 0.1"
+    assert MT.weighed(usage, "claude-opus-5-5") == 1000 + 5000 + 500, "cache read $0.20 of $4"
+    assert MT.weighed(usage, "claude-fable-5-2") == 1000 + 2500 + 500, "cache read $0.20 of $8"
+    assert MT.weighed(usage, "opus") == MT.weighed(usage, "claude-opus-5-5"), "revmux names the alias"
+    assert MT.model_price("claude-opus-5-5-20260101") == MT.MODEL_PRICES["claude-opus-5-5"]
+    assert MT.model_price("claude-opus-5") == MT.MODEL_PRICES["claude-opus-5"] and MT.model_price("gpt-9") is None
+    assert MT.dollars(1_000_000, "claude-fable-5-2") == 8.0 and MT.dollars(5, "<synthetic>") is None
+
+
+def test_a_bash_call_that_only_looks_counts_as_the_search_or_read_it_is() -> None:
+    kind = MT.tool_kind
+    assert (kind("Grep", {}), kind("Edit", {}), kind("Skill", {})) == ("search", "edit", "other")
+    assert kind("Bash", {"command": "rg -n foo src"}) == "search" and kind("Bash", {"command": "cd a && ls"}) == "search"
+    assert kind("Bash", {"command": "sed -n 1,20p f"}) == "read" and kind("Bash", {"command": "git diff HEAD"}) == "read"
+    assert kind("Bash", {"command": "sed -i s/a/b/ f"}) == "bash" and kind("Bash", {"command": "npm test"}) == "bash"
+    assert kind("Bash", None) == "bash"
+
+
+def message(mid: str, t: float, tools: list[str], model: str = "claude-opus-5-5", **usage: int) -> dict[str, Any]:
+    content = [{"type": "tool_use", "name": n, "input": {}} for n in tools]
+    u = {**usage, "output_tokens_details": {"thinking_tokens": usage.get("output_tokens", 0) // 2}}
+    body = {"id": mid, "model": model, "usage": u, "content": content}
+    return {"type": "assistant", "timestamp": at(t), "effort": "high", "message": body}
+
+
+def test_metrics_carry_model_effort_cost_tool_mix_and_the_cold_start(
+    mt: Callable[..., Any], git_repo: Path, tmp_path: Path
+) -> None:
+    run = init_run(mt, git_repo)
+    state = MT.load(run)
+    t0 = state["started"]
+    state["phases"][0].update(started=t0, finished=t0 + 50)
+    state["finished"] = t0 + 100
+    MT.save(run, state)
+    session = log_run(
+        tmp_path,
+        run,
+        state,
+        [
+            message("o1", t0 + 1, ["Agent"], input_tokens=1000, cache_read_input_tokens=20_000),
+            message("o2", t0 + 2, [], input_tokens=1000, cache_read_input_tokens=60_000),
+        ],
+    )
+    sub = session.with_suffix("") / "subagents"
+    failed = {"type": "tool_result", "tool_use_id": "x", "is_error": True, "content": "no"}
+    write_jsonl(
+        sub / "agent-a.jsonl",
+        [
+            message("s1", t0 + 3, ["Grep", "Read"], input_tokens=100),
+            {"type": "user", "timestamp": at(t0 + 4), "message": {"role": "user", "content": [failed]}},
+            message("s2", t0 + 5, ["Read"], input_tokens=200),
+            message("s3", t0 + 6, ["Edit", "Bash"], input_tokens=400, output_tokens=100),
+            message("s4", t0 + 7, ["Grep"], input_tokens=50),
+        ],
+    )
+    (sub / "agent-a.meta.json").write_text(json.dumps({"description": "Execute task 2"}))
+    write_jsonl(sub / "agent-b.jsonl", [message("r1", t0 + 8, ["Read"], "claude-haiku-5-5", input_tokens=1000)])
+    (sub / "agent-b.meta.json").write_text(json.dumps({"description": "Review plan"}))
+
+    assert mt("--run", str(run), "stats").code == 0
+    m = json.loads((run / "metrics.json").read_text())
+    assert (m["model"], m["effort"]) == ("claude-opus-5-5", "high")
+    orch = m["orchestrator"]
+    assert orch["tokens"] == 2000 + 80_000 * 0.05 and orch["mix"] == {"agent": 1}
+    first = next(p for p in m["phases"] if p["name"] == "Brainstorm")
+    assert (first["context_in"], first["context_max"]) == (21_000, 61_000), "the orchestrator's prompt grows"
+    task, review = m["agents"]
+    assert (task["name"], task["model"], task["effort"]) == ("Execute task N", "claude-opus-5-5", "high")
+    assert task["mix"] == {"bash": 1, "edit": 1, "read": 2, "search": 2} and task["errors"] == 1
+    assert task["cold"] == {"n": 1, "tokens": 300, "turns": 2}, "two turns of looking around before the first edit"
+    assert (task["thinking"], task["output"]) == (50, 100)
+    assert review["model"] == "claude-haiku-5-5" and review["cold"]["n"] == 0, "a reviewer edits nothing"
+    assert m["cost"]["unpriced"] == []
+    opus_tokens = 6000 + (100 + 200 + 400 + 500 + 50)
+    assert m["cost"]["session"] == round(opus_tokens * 4 / 1e6 + 1000 * 0.10 / 1e6, 4)
+    assert m["models"] == {"claude-haiku-5-5": 1000, "claude-opus-5-5": opus_tokens}

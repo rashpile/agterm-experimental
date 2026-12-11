@@ -46,9 +46,25 @@ def metrics(i: int, **over: Any) -> dict[str, Any]:
         "wall": 600 + i,
         "waiting": 0,
         "skill": {"rev": "a" * 40},
+        "model": "claude-opus-5-5" if i < 4 else "claude-fable-5-2",
+        "effort": "high",
         "tokens": {"session": 1_000_000 * (i + 1), "orchestrator": 400_000 * (i + 1)},
-        "phases": [{"name": "Execute", "orchestrator": 1000, "subagents": 2000}],
-        "agents": [{"name": "Execute task N", "count": 2, "tokens": 2000, "turns": 10, "tools": 12, "time": 60}],
+        "cost": {"session": 4.0 * (i + 1), "unpriced": ["m-x"] if i == 0 else []},
+        "phases": [{"name": "Execute", "orchestrator": 1000, "subagents": 2000, "wall": 300, "context_in": 200_000}],
+        "agents": [
+            {
+                "name": "Execute task N",
+                "count": 2,
+                "tokens": 2000,
+                "turns": 10,
+                "tools": 12,
+                "time": 60,
+                "model": "claude-opus-5-5",
+                "effort": "high",
+                "mix": {"search": 4, "edit": 6},
+                "cold": {"n": 2, "tokens": 800, "turns": 6},
+            }
+        ],
         "changes": {"added": 90, "deleted": 10, "rework": {"added": 5, "deleted": 0}},
         "review": {"rounds": [{"critical": 0, "major": 1, "minor": 2, "tokens": None, "tokens_raw": 1_000_000}]},
     }
@@ -66,8 +82,12 @@ def test_page_loads_analytics_js_once_and_draws_the_runs(tmp_path: Path) -> None
     assert html.count('class="dot"') == 12, "a dot a run in the timeline and in the scatter"
     assert 'data-href="run-3/dashboard.html#all-runs"' in html
     assert "skill aaaaaaa" in html and "feat: a change" in html, "the skill commit is marked and named"
-    # a round without tokens by kind counts at 0.32 of its raw count, and the page says so
-    assert "Tokens: 1.3M" in html and "In 6 runs a review round's archive is gone" in html
+    # a round without tokens by kind has no ratio to count at here (no round has them), and the page says so
+    assert "Cost: $4.0" in html and "In 6 runs a review round's archive is gone" in html
+    assert '<option value="claude-opus-5-5">opus-5-5 (4)</option>' in html and "fable-5-2 · high" in html
+    assert "before the first edit" in html and re.search(r"n=\d+ · 3 turns", html), "the task agents' cold start"
+    assert "Orchestrator prompt at entry" in html and "200k" in html
+    assert "No price for m-x" in html
     assert "Execute task N" in html and '<th data-sort="projects:runs">Runs ↓</th>' in html
 
 

@@ -143,6 +143,8 @@ def isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Env:
     monkeypatch.setenv("MT_RELEASES_API", (tmp_path / "releases").as_uri())
     # `mt stats` reads Claude Code session logs here, never ~/.claude/projects
     monkeypatch.setenv("MT_CLAUDE_PROJECTS", str(tmp_path / "claude-projects"))
+    # `mt wrapup` creates and grants this pages root, never ~/workspace/tasks
+    monkeypatch.setenv("MT_WRAPUP_PAGES", str(tmp_path / "wrapup-pages"))
 
     bindir = tmp_path / "bin"
     # a profile's review phase `requires: [revmux]`; the stub keeps that check quiet (it never runs a review)

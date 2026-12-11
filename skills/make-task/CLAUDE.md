@@ -35,6 +35,8 @@ opens a real pane. A stub `plannotator` that fails is first on `PATH`; a Changes
 
 `metrics.json` is the run's numbers as data (`run_metrics`). When its shape or the meaning of a number changes,
 bump `METRICS_SCHEMA`, so `mt analytics` computes every run again while its logs exist.
+Tokens are weighed and priced per model from `MODEL_PRICES` in `scripts/mt`: when a price changes or a new model
+appears in the logs (the page's footer lists the models without a price), add it there and bump the schema.
 
 The same fixture isolates profiles: `MT_CONFIG_HOME` points under `tmp_path` (`XDG_CONFIG_HOME` is dropped),
 `MT.PROFILE_TEMPLATES` too, and a stub `revmux` is on `PATH`. `mt init` requires `--profile-dir`: use conftest's

@@ -59,7 +59,7 @@ def wait_job(run: Path) -> dict[str, Any]:
     raise AssertionError("the wrapup worker did not finish")
 
 
-def test_done_offers_the_wrapup_and_starting_it_writes_the_page(finished: tuple[Path, Path]) -> None:
+def test_done_offers_the_wrapup_and_starting_it_writes_the_page(finished: tuple[Path, Path], isolate: Env) -> None:
     run, out = finished
     art = wrapup_art(run)
     assert art is not None and art["html"] is None
@@ -76,6 +76,9 @@ def test_done_offers_the_wrapup_and_starting_it_writes_the_page(finished: tuple[
 
     argv = (out / "argv").read_text().splitlines()
     assert argv[:7] == ["-p", "--model", "sonnet", "--effort", "low", "--permission-mode", "acceptEdits"]
+    pages = MT.wrapup_pages_root()
+    assert pages.is_dir() and pages.is_relative_to(isolate.tmp), "created, and never the real ~/workspace/tasks"
+    assert argv[argv.index("--add-dir") + 1] == str(pages), "acceptEdits may write the pages root"
     prompt = (out / "prompt").read_text()
     assert str(Path(MT.load(run)["profile_dir"]) / "companions" / "wrapup" / "SKILL.md") in prompt
     assert "WRAPUP_PAGE: <absolute path" in prompt

@@ -17,8 +17,9 @@
   The numbers of every make-task run on this machine. mt init copies this file into the state root beside
   index.html; mt keeps analytics.js there (`window.mtAnalytics({"schema", "runs": {<id>: metrics.json},
   "skill": {<rev>: {"t", "subject"}}});`), one entry per run, and the page injects it once: the numbers change
-  once a run, so nothing is polled. Tokens are input-equivalent (mt's TOKEN_WEIGHTS); a run's tokens are its
-  session's plus its revmux rounds', a round without tokens by kind counted at REVIEW_RAW of its raw count.
+  once a run, so nothing is polled. Tokens are input-equivalent and dollars come from mt's MODEL_PRICES; a
+  run's tokens and cost are its session's plus its revmux rounds', a round without tokens by kind counted at the
+  median ratio of the rounds that have them (reviewRates).
   Charts are inline SVG the script writes; a mark's data-tip is its tooltip, a dot's data-href the run's
   dashboard. Colours come from theme.css (the page declares none): --s1..--s7 are the chart series.
 -->
@@ -99,9 +100,7 @@
 (function () {
   const app = document.getElementById('app'), tip = document.getElementById('tip');
   let data = null, mode = 'waiting for analytics.js';
-  const view = { project: '', metric: 'tokens', sort: { projects: ['runs', -1], agents: ['share', -1] } };
-  // a revmux round whose archive is gone has only its raw token count: weighed at the median ratio of the others
-  const REVIEW_RAW = 0.32;
+  const view = { project: '', model: '', metric: 'cost', agent: '', sort: { projects: ['runs', -1], agents: ['share', -1], models: ['runs', -1] } };
 
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const num = x => { const n = Number(x); return Number.isFinite(n) ? n : 0; };
@@ -111,22 +110,35 @@
   const mean = a => { a = a.filter(isNum); return a.length ? a.reduce((s, x) => s + x, 0) / a.length : null; };
   const fmtTok = x => !isNum(x) ? '—' : x >= 1e6 ? (x / 1e6).toFixed(1) + 'M' : x >= 1e3 ? Math.round(x / 1e3) + 'k' : String(Math.round(x));
   const fmtMin = s => !isNum(s) ? '—' : s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.round(s % 3600 / 60)}m` : `${Math.round(s / 60)}m`;
+  const fmtUsd = x => !isNum(x) ? '—' : x >= 100 ? '$' + Math.round(x) : x >= 1 ? '$' + x.toFixed(1) : '$' + x.toFixed(2);
+  const shortModel = m => String(m || '—').replace(/^claude-/, '');
   const fmtN = (x, d) => !isNum(x) ? '—' : x.toFixed(d ?? 0);
   const fmtPct = x => !isNum(x) ? '—' : Math.round(x * 100) + '%';
   const day = t => { const d = new Date(t * 1000); return `${d.getDate()} ${d.toLocaleString('en', { month: 'short' })}`; };
   const weekOf = t => { const d = new Date(t * 1000); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return d.getTime() / 1000; };
 
   // ---- the runs as the page uses them
+  // a revmux round whose archive is gone has only its raw token count: weighed and priced at the median ratio of
+  // the rounds that have both
+  function reviewRates(d) {
+    const rounds = Object.values(d.runs || {}).flatMap(m => (m && m.review && m.review.rounds) || []).filter(r => num(r.tokens_raw) > 0);
+    return { tokens: median(rounds.filter(r => isNum(r.tokens)).map(r => r.tokens / r.tokens_raw)) || 0,
+      cost: median(rounds.filter(r => isNum(r.cost)).map(r => r.cost / r.tokens_raw)) || 0 };
+  }
   function runsOf(d) {
+    const rate = reviewRates(d);
     return Object.entries(d.runs || {}).filter(([, m]) => m && typeof m === 'object' && m.started).map(([id, m]) => {
       const tk = m.tokens || {}, rounds = (m.review && m.review.rounds) || [];
-      const review = rounds.reduce((s, r) => s + (isNum(r.tokens) ? r.tokens : num(r.tokens_raw) * REVIEW_RAW), 0);
+      const review = rounds.reduce((s, r) => s + (isNum(r.tokens) ? r.tokens : num(r.tokens_raw) * rate.tokens), 0);
+      const reviewCost = rounds.reduce((s, r) => s + (isNum(r.cost) ? r.cost : num(r.tokens_raw) * rate.cost), 0);
+      const cs = m.cost || {}, cost = isNum(cs.session) ? cs.session + reviewCost : null;
       const ch = m.changes, lines = ch ? num(ch.added) + num(ch.deleted) : null;
       const tokens = isNum(tk.session) ? tk.session + review : null;
       const first = rounds[0];
       return {
         id, title: m.title || id, repo: m.repo || '—', t: num(m.started), status: m.final_status, complete: !!m.complete,
         wall: num(m.wall), waiting: num(m.waiting), session: isNum(tk.session) ? tk.session : null, review, tokens, lines,
+        cost, reviewCost, model: m.model || '', effort: m.effort || '', unpriced: cs.unpriced || [],
         perline: tokens !== null && lines >= 20 ? tokens / lines : null,
         rework: ch && ch.rework && lines ? (num(ch.rework.added) + num(ch.rework.deleted)) / lines : null,
         rounds: rounds.length, first: first ? { critical: num(first.critical), major: num(first.major), minor: num(first.minor) } : null,
@@ -144,7 +156,11 @@
   const tipAttr = s => ` data-tip="${esc(s)}"`;
   const color = i => `var(--s${i})`;
 
+  // the three models with most runs get a colour, in that order whatever the filter shows
+  const topModels = rs => { const all = [...runsOf(data).reduce((m, r) => r.model ? m.set(r.model, (m.get(r.model) || 0) + 1) : m, new Map())]
+    .sort((a, b) => b[1] - a[1]).slice(0, 3).map(e => e[0]); return all.filter(k => rs.some(r => r.model === k)); };
   const METRICS = {
+    cost: { label: 'Cost', get: r => r.cost, fmt: fmtUsd, what: 'dollars at API prices, session and review' },
     tokens: { label: 'Tokens', get: r => r.tokens, fmt: fmtTok, what: 'input-equivalent tokens, session and review' },
     time: { label: 'Time', get: r => r.complete ? r.wall : null, fmt: fmtMin, what: 'wall-clock from init to done' },
     perline: { label: 'Tokens per line', get: r => r.perline, fmt: fmtTok, what: 'tokens per changed line, runs of 20 lines and more' },
@@ -158,6 +174,7 @@
     const sorted = pts.map(p => p.v).sort((a, b) => a - b), cap = sorted[Math.floor((sorted.length - 1) * 0.97)] * 1.15;
     const yt = ticks(Math.min(cap, sorted[sorted.length - 1]), 4), top = Math.max(yt[yt.length - 1], cap);
     const x = t => L + (t - t0) / span * (W - L - R), y = v => T + (1 - Math.min(v, top) / top) * (H - T - B);
+    const models = topModels(pts.map(p => p.r)), colOf = r => { const i = models.indexOf(r.model); return i < 0 ? 'var(--dim)' : color(i + 1); };
     let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(m.label)} per run over time">`;
     yt.forEach(v => { s += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${esc(m.fmt(v))}</text>`; });
     for (let w = weekOf(t0) + 7 * 86400; w <= t1; w += 7 * 86400) s += `<text x="${x(w)}" y="${H - 6}" text-anchor="middle">${esc(day(w))}</text>`;
@@ -169,13 +186,15 @@
     });
     // the rolling median of nine runs around each
     const med = pts.map((p, i) => ({ t: p.r.t, v: median(pts.slice(Math.max(0, i - 4), i + 5).map(q => q.v)) }));
-    s += `<path class="line" stroke="${color(1)}" d="${med.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)} ${y(p.v).toFixed(1)}`).join('')}"/>`;
+    s += `<path class="line" stroke="var(--fg)" stroke-opacity="0.55" d="${med.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)} ${y(p.v).toFixed(1)}`).join('')}"/>`;
     pts.forEach(p => {
       const over = p.v > top ? ' (above the chart)' : '';
-      s += `<circle class="dot" cx="${x(p.r.t).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="4.5" fill="${color(1)}" fill-opacity="0.45" ` +
-        `data-href="${esc(encodeURIComponent(p.r.id))}/dashboard.html#all-runs"${tipAttr(`${p.r.title}\n${p.r.repo} · ${day(p.r.t)} · ${p.r.status || 'unfinished'}\n${m.label}: ${m.fmt(p.v)}${over}`)}/>`;
+      s += `<circle class="dot" cx="${x(p.r.t).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="4.5" fill="${colOf(p.r)}" fill-opacity="0.55" ` +
+        `data-href="${esc(encodeURIComponent(p.r.id))}/dashboard.html#all-runs"${tipAttr(`${p.r.title}\n${p.r.repo} · ${day(p.r.t)} · ${p.r.status || 'unfinished'}\n${shortModel(p.r.model)} ${p.r.effort}\n${m.label}: ${m.fmt(p.v)}${over}`)}/>`;
     });
-    return s + '</svg>';
+    const items = models.map((k, i) => [shortModel(k), color(i + 1)]);
+    if (pts.some(p => !models.includes(p.r.model))) items.push(['other', 'var(--dim)']);
+    return (items.length > 1 ? legend(items) : '') + s + '</svg>';
   }
 
   const PHASES = ['Brainstorm', 'Plan', 'Execute', 'Review', 'Finalize', 'Completion', 'Reviewers'];
@@ -241,6 +260,38 @@
     return s + '</svg>';
   }
 
+  function coldChart(runs) {
+    const names = [...runs.reduce((m, r) => { r.agents.forEach(a => { if (a.cold && a.cold.n) m.set(a.name, (m.get(a.name) || 0) + num(a.tokens)); }); return m; }, new Map())]
+      .sort((a, b) => b[1] - a[1]).map(e => e[0]);
+    if (!names.length) return '<p class="empty">No agent that edits files in these runs.</p>';
+    if (!names.includes(view.agent)) view.agent = names[0];
+    const rows = byWeek(runs).map(([w, rs]) => {
+      const g = { n: 0, cold: 0, count: 0, tokens: 0, turns: 0 };
+      rs.forEach(r => r.agents.filter(a => a.name === view.agent && a.cold).forEach(a => { g.n += num(a.cold.n); g.cold += num(a.cold.tokens);
+        g.turns += num(a.cold.turns); g.count += num(a.count); g.tokens += num(a.tokens); }));
+      if (!g.n) return null;
+      const before = g.cold / g.n, each = g.tokens / g.count;
+      return { label: day(w), sub: `n=${g.n} · ${Math.round(g.turns / g.n)} turns`, parts: [{ name: 'before the first edit', v: before, color: color(1) },
+        { name: 'after it', v: Math.max(each - before, 0), color: color(3) }] };
+    }).filter(Boolean);
+    const pick = `<p class="legend"><label>Agent <select data-agent>${names.map(n => `<option value="${esc(n)}"${n === view.agent ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label></p>`;
+    return pick + legend([['before the first edit', color(1)], ['after it', color(3)]]) + columns(rows, fmtTok, 'Tokens of one agent before and after its first edit, per week');
+  }
+
+  function phasesTable(runs) {
+    const names = ['Brainstorm', 'Plan', 'Execute', 'Review', 'Finalize', 'Completion'], rs = runs.filter(r => r.session && r.complete);
+    const of = (r, n) => r.phases.find(p => p.name === n);
+    const rows = names.map(n => ({ name: n,
+      tokens: median(rs.map(r => { const p = of(r, n); return p ? (num(p.orchestrator) + num(p.subagents)) / r.session : null; })),
+      orch: median(rs.map(r => { const p = of(r, n), all = p ? num(p.orchestrator) + num(p.subagents) : 0; return all ? num(p.orchestrator) / all : null; })),
+      wall: median(rs.map(r => { const p = of(r, n); return p && isNum(p.wall) && r.wall ? p.wall / r.wall : null; })),
+      ctxIn: median(rs.map(r => (of(r, n) || {}).context_in)), ctxMax: median(rs.map(r => (of(r, n) || {}).context_max)) }));
+    const cols = [['name', 'Phase', v => v], ['tokens', 'Share of session tokens', fmtPct], ['orch', 'Of them the orchestrator', fmtPct], ['wall', 'Share of time', fmtPct],
+      ['ctxIn', 'Orchestrator prompt at entry', fmtTok], ['ctxMax', 'Largest prompt', fmtTok]];
+    return `<div class="scroll"><table><thead><tr>${cols.map(c => `<th>${esc(c[1])}</th>`).join('')}</tr></thead><tbody>` +
+      rows.map(r => `<tr>${cols.map(c => `<td>${esc(c[2](r[c[0]]))}</td>`).join('')}</tr>`).join('') + '</tbody></table></div>';
+  }
+
   function scatter(runs) {
     const pts = runs.filter(r => r.tokens !== null && r.lines >= 1);
     if (pts.length < 2) return '<p class="empty">Not enough runs with tokens and a diff.</p>';
@@ -274,18 +325,22 @@
   }
   const summary = rs => ({
     runs: rs.length, clean: rs.filter(r => r.complete).length ? rs.filter(r => r.status === 'clean').length / rs.filter(r => r.complete).length : null,
-    tokens: median(rs.map(r => r.tokens)), wall: median(rs.filter(r => r.complete).map(r => r.wall)),
+    cost: median(rs.map(r => r.cost)), tokens: median(rs.map(r => r.tokens)), wall: median(rs.filter(r => r.complete).map(r => r.wall)),
     rounds: mean(rs.filter(r => r.rounds).map(r => r.rounds)), lines: median(rs.map(r => r.lines)), perline: median(rs.map(r => r.perline)),
     rework: median(rs.map(r => r.rework)), counted: rs.filter(r => r.tokens !== null).length,
   });
   const SUMMARY_COLS = [
-    { key: 'runs', label: 'Runs' }, { key: 'clean', label: 'Clean', fmt: fmtPct }, { key: 'tokens', label: 'Tokens', fmt: fmtTok },
+    { key: 'runs', label: 'Runs' }, { key: 'clean', label: 'Clean', fmt: fmtPct }, { key: 'cost', label: 'Cost', fmt: fmtUsd }, { key: 'tokens', label: 'Tokens', fmt: fmtTok },
     { key: 'counted', label: 'With tokens' }, { key: 'perline', label: 'Per line', fmt: fmtTok }, { key: 'wall', label: 'Time', fmt: fmtMin },
     { key: 'rounds', label: 'Rounds', fmt: v => fmtN(v, 1) }, { key: 'lines', label: 'Diff', fmt: v => fmtN(v) }, { key: 'rework', label: 'Rework', fmt: fmtPct },
   ];
   function projectsTable(all) {
     const by = new Map(); all.forEach(r => { if (!by.has(r.repo)) by.set(r.repo, []); by.get(r.repo).push(r); });
     return table('projects', [{ key: 'name', label: 'Project' }, ...SUMMARY_COLS], [...by.entries()].map(([name, rs]) => ({ name, ...summary(rs) })));
+  }
+  function modelsTable(runs) {
+    const by = new Map(); runs.filter(r => r.model).forEach(r => { const k = `${shortModel(r.model)} · ${r.effort || '?'}`; if (!by.has(k)) by.set(k, []); by.get(k).push(r); });
+    return table('models', [{ key: 'name', label: 'Orchestrator model · effort' }, ...SUMMARY_COLS], [...by.entries()].map(([name, rs]) => ({ name, ...summary(rs) })));
   }
   function skillTable(runs) {
     const by = new Map(); runs.forEach(r => { if (!by.has(r.rev)) by.set(r.rev, []); by.get(r.rev).push(r); });
@@ -297,15 +352,26 @@
       rows.map(r => `<tr>${cols.map(c => `<td>${esc(c.fmt ? c.fmt(r[c.key]) : r[c.key])}</td>`).join('')}</tr>`).join('') + '</tbody></table></div>';
   }
   function agentsTable(runs) {
-    const by = new Map();
-    runs.forEach(r => r.agents.forEach(a => { const g = by.get(a.name) || { name: a.name, count: 0, tokens: 0, turns: 0, tools: 0, time: 0 };
-      ['count', 'tokens', 'turns', 'tools', 'time'].forEach(k => { g[k] += num(a[k]); }); by.set(a.name, g); }));
-    const total = [...by.values()].reduce((s, g) => s + g.tokens, 0) || 1;
-    const rows = [...by.values()].filter(g => g.count).map(g => ({ name: g.name, count: g.count, each: g.tokens / g.count, turns: g.turns / g.count,
-      tools: g.tools / g.count, time: g.time / g.count, share: g.tokens / total }));
-    return table('agents', [{ key: 'name', label: 'Agent' }, { key: 'count', label: 'Launches' }, { key: 'each', label: 'Tokens each', fmt: fmtTok },
-      { key: 'turns', label: 'Turns', fmt: v => fmtN(v) }, { key: 'tools', label: 'Tool uses', fmt: v => fmtN(v) }, { key: 'time', label: 'Time each', fmt: fmtMin },
-      { key: 'share', label: 'Share of agent tokens', fmt: fmtPct }], rows.sort((a, b) => b.share - a.share).slice(0, 14));
+    const by = new Map(), top = c => { const e = [...c.entries()].sort((a, b) => b[1] - a[1])[0]; return e ? e[0] : ''; };
+    runs.forEach(r => r.agents.forEach(a => {
+      const g = by.get(a.name) || { name: a.name, count: 0, tokens: 0, turns: 0, tools: 0, time: 0, errors: 0, thinking: 0, output: 0, coldN: 0, cold: 0,
+        mix: {}, models: new Map(), efforts: new Map() };
+      ['count', 'tokens', 'turns', 'tools', 'time', 'errors', 'thinking', 'output'].forEach(k => { g[k] += num(a[k]); });
+      g.coldN += num(a.cold && a.cold.n); g.cold += num(a.cold && a.cold.tokens);
+      Object.entries(a.mix || {}).forEach(([k, v]) => { g.mix[k] = (g.mix[k] || 0) + num(v); });
+      if (a.model) g.models.set(a.model, (g.models.get(a.model) || 0) + num(a.count));
+      if (a.effort) g.efforts.set(a.effort, (g.efforts.get(a.effort) || 0) + num(a.count));
+      by.set(a.name, g); }));
+    const total = [...by.values()].reduce((s, g) => s + g.tokens, 0) || 1, per = (g, k) => num(g.mix[k]) / g.count;
+    const rows = [...by.values()].filter(g => g.count).map(g => ({ name: g.name, count: g.count, model: shortModel(top(g.models)), effort: top(g.efforts) || '—',
+      each: g.tokens / g.count, cold: g.coldN ? g.cold / g.coldN : null, turns: g.turns / g.count, search: per(g, 'search'), read: per(g, 'read'),
+      edit: per(g, 'edit'), bash: per(g, 'bash'), errors: g.errors / g.count, thinking: g.output ? g.thinking / g.output : null, share: g.tokens / total }));
+    const one = v => fmtN(v, 1);
+    return table('agents', [{ key: 'name', label: 'Agent' }, { key: 'count', label: 'Launches' }, { key: 'model', label: 'Model' }, { key: 'effort', label: 'Effort' },
+      { key: 'each', label: 'Tokens each', fmt: fmtTok }, { key: 'cold', label: 'Before first edit', fmt: fmtTok }, { key: 'turns', label: 'Turns', fmt: v => fmtN(v) },
+      { key: 'search', label: 'Search', fmt: one }, { key: 'read', label: 'Read', fmt: one }, { key: 'edit', label: 'Edit', fmt: one }, { key: 'bash', label: 'Run', fmt: one },
+      { key: 'errors', label: 'Failed calls', fmt: one }, { key: 'thinking', label: 'Thinking', fmt: fmtPct }, { key: 'share', label: 'Share', fmt: fmtPct }],
+      rows.sort((a, b) => b.share - a.share).slice(0, 14));
   }
 
   // ---- the page
@@ -320,28 +386,38 @@
     if (!all.length) { app.innerHTML = heading() + '<p class="empty">No run has numbers yet. `mt analytics` computes them for the runs so far.</p>' + `<footer>${esc(mode)}</footer>`; return; }
     const projects = [...all.reduce((m, r) => m.set(r.repo, (m.get(r.repo) || 0) + 1), new Map())].sort((a, b) => b[1] - a[1]);
     if (view.project && !projects.some(p => p[0] === view.project)) view.project = '';
-    const runs = view.project ? all.filter(r => r.repo === view.project) : all, s = summary(runs);
-    const orch = median(runs.filter(r => r.session).map(r => r.orchestrator / r.session));
+    const models = [...all.reduce((m, r) => r.model ? m.set(r.model, (m.get(r.model) || 0) + 1) : m, new Map())].sort((a, b) => b[1] - a[1]);
+    if (view.model && !models.some(p => p[0] === view.model)) view.model = '';
+    const inProject = view.project ? all.filter(r => r.repo === view.project) : all;
+    const runs = view.model ? inProject.filter(r => r.model === view.model) : inProject, s = summary(runs);
+    if (!runs.length) { view.project = view.model = ''; return render(); }
     const estimated = runs.filter(r => r.tokens !== null && r.estimated).length;
+    const unpriced = [...new Set(runs.flatMap(r => r.unpriced))].filter(m => m !== '<synthetic>');
     app.innerHTML = heading() +
       `<div class="filters"><label>Project <select data-project>` +
         `<option value="">All projects (${all.length})</option>` +
         projects.map(([p, n]) => `<option value="${esc(p)}"${p === view.project ? ' selected' : ''}>${esc(p)} (${n})</option>`).join('') +
+      `</select></label><label>Model <select data-model><option value="">All models</option>` +
+        models.map(([p, n]) => `<option value="${esc(p)}"${p === view.model ? ' selected' : ''}>${esc(shortModel(p))} (${n})</option>`).join('') +
       `</select></label><span>${esc(day(runs[0].t))} – ${esc(day(runs[runs.length - 1].t))} · ${s.counted} of ${runs.length} runs have tokens</span></div>` +
-      `<div class="tiles">${tile(s.runs, 'runs')}${tile(fmtPct(s.clean), 'finished clean')}${tile(fmtTok(s.tokens), 'tokens, median')}` +
-        `${tile(fmtMin(s.wall), 'time, median')}${tile(fmtTok(s.perline), 'tokens per line')}${tile(fmtN(s.rounds, 1), 'review rounds, mean')}` +
-        `${tile(fmtPct(orch), 'orchestrator share')}${tile(fmtPct(s.rework), 'rewritten in review')}</div>` +
+      `<div class="tiles">${tile(s.runs, 'runs')}${tile(fmtPct(s.clean), 'finished clean')}${tile(fmtUsd(s.cost), 'cost, median')}` +
+        `${tile(fmtTok(s.tokens), 'tokens, median')}${tile(fmtMin(s.wall), 'time, median')}${tile(fmtTok(s.perline), 'tokens per line')}` +
+        `${tile(fmtN(s.rounds, 1), 'review rounds, mean')}${tile(fmtPct(s.rework), 'rewritten in review')}</div>` +
       `<section class="card"><div class="cardhead"><h2>Runs over time</h2>${seg('metric', Object.entries(METRICS).map(([k, m]) => [k, m.label]), view.metric)}</div>` +
-        `<p class="sub">One dot a run (${esc(METRICS[view.metric].what)}); the line is the median of nine runs around each; a dashed line is a commit of the skill.</p>${timeline(runs)}</section>` +
+        `<p class="sub">One dot a run (${esc(METRICS[view.metric].what)}); the line is the median of nine runs around each; a dashed line is a commit of the skill; colour is the orchestrator's model.</p>${timeline(runs)}</section>` +
       `<section class="card"><h2>Where the tokens go</h2><p class="sub">Mean tokens of a finished run by phase, per week. Reviewers are the revmux processes, outside the session.</p>${phaseChart(runs)}</section>` +
+      `<section class="card"><h2>Phases</h2><p class="sub">Medians over finished runs. The orchestrator's prompt is what it carries into each of its turns: it only grows through a run.</p>${phasesTable(runs)}</section>` +
+      `<section class="card"><h2>Before the first edit</h2><p class="sub">Mean tokens of one launch of an agent, split at its first edit of a file: what it spends finding its way. n counts the launches that edited.</p>${coldChart(runs)}</section>` +
       `<section class="card"><h2>Tokens against the size of the change</h2><p class="sub">Both axes are logarithmic. A run above the cloud cost more than its diff explains.</p>${scatter(runs)}</section>` +
       `<div class="two"><section class="card"><h2>What the first review round finds</h2><p class="sub">Mean findings of round 1 by severity, per week: what Execute left behind.</p>${findingsChart(runs)}</section>` +
         `<section class="card"><h2>Review rounds to the end</h2><p class="sub">Finished runs by the number of rounds.</p>${roundsChart(runs)}</section></div>` +
+      `<section class="card"><h2>By model and effort</h2><p class="sub">The orchestrator's; medians, rounds are a mean. Different tasks ran on each, so read a difference as a hint.</p>${modelsTable(runs)}</section>` +
       `<section class="card"><h2>By skill version</h2><p class="sub">Medians of the runs that started after each commit of the skill and before the next one.</p>${skillTable(runs)}</section>` +
       (view.project ? '' : `<section class="card"><h2>By project</h2><p class="sub">Medians; rounds are a mean.</p>${projectsTable(all)}</section>`) +
-      `<section class="card"><h2>Agents</h2><p class="sub">Per launch, over the runs with session logs.</p>${agentsTable(runs)}</section>` +
-      `<footer>Tokens are input-equivalent: cache read 0.1, cache write 1.25 (5 min) or 2 (1 h), output 5 of an input token.` +
-        (estimated ? ` In ${estimated} runs a review round's archive is gone and its tokens are ${REVIEW_RAW} of the raw count.` : '') + ` · ${esc(mode)}</footer>`;
+      `<section class="card"><h2>Agents</h2><p class="sub">Per launch, over the runs with session logs. Search, Read, Edit and Run are tool calls; a shell call that only greps or prints a file counts as Search or Read. Thinking is its share of output tokens.</p>${agentsTable(runs)}</section>` +
+      `<footer>Tokens are input-equivalent, each kind at its price relative to an input token of its model; cost is at API list prices.` +
+        (estimated ? ` In ${estimated} runs a review round's archive is gone: its tokens and cost are the raw count at the other rounds' median ratio.` : '') +
+        (unpriced.length ? ` No price for ${esc(unpriced.map(shortModel).join(', '))}: counted as $0.` : '') + ` · ${esc(mode)}</footer>`;
   }
 
   window.mtAnalytics = function (next) { mode = 'analytics.js loaded'; data = next && typeof next === 'object' ? next : { runs: {} }; render(); };
@@ -366,7 +442,9 @@
       else location.href = el.dataset.href;
     } else if (tip) { tapped = null; tip.style.display = 'none'; }
   });
-  app.addEventListener('change', e => { const el = e.target.closest('[data-project]'); if (el) { view.project = el.value; render(); } });
+  app.addEventListener('change', e => {
+    for (const k of ['project', 'model', 'agent']) { const el = e.target.closest(`[data-${k}]`); if (el) { view[k] = el.value; render(); return; } }
+  });
   let tapped = null;
   function showTip(el, e) {
     if (!tip) return;

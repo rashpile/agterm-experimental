@@ -152,19 +152,29 @@ counted once. It registers the file as the stats artifact and prints {"path", "w
 Metrics: `stats` and `done` also write <run>/metrics.json, the run's numbers as data (run_metrics;
 "schema" is METRICS_SCHEMA): repo, branch, mode, profile, the skill's commit ("skill": {"rev", "dirty",
 "source"}, recorded by init with "companions" {<id>: {"version", "tree"}}; a run without it gets the
-last commit to the skill before its start, source "date"), final status, wall and waiting seconds,
-"tokens" ("session" weighed as in stats.md, split into "orchestrator" and "subagents", "review" for the
-revmux rounds, "all", "raw" by kind), tokens per model, turns, tool uses, phases, agents, tasks, "changes"
-(files, added, deleted, commits from review_base to verified_sha, else reviewed_sha; "rework" from
-loop_start_sha to reviewed_sha) and "review".rounds. A round's cost (round_usage) is read by `review
-result` into the round's state entry as "usage", while the archive exists: manifest.json's tokens (raw,
-every kind summed) per reviewer, and each claude reviewer's tokens by kind from the last `result` record
-of agents/<name>.jsonl, weighed like the session's; the rest of the round's raw tokens (the stages) is
-weighed at those reviewers' ratio ("estimated_raw"). Without the archive only the report's stats.tokens
-is known and "tokens" is null. A run dir right under the state root also puts its metrics into
+last commit to the skill before its start, source "date"), the orchestrator's "model" and "effort", final
+status, wall and waiting seconds, "tokens" ("session" weighed as in stats.md, split into "orchestrator"
+and "subagents", "review" for the revmux rounds, "all", "raw" by kind), "cost" in dollars ("session",
+"review", "all", and "unpriced": the models MODEL_PRICES does not name, counted as 0), tokens per model,
+turns, tool uses, phases (with "context_in" and "context_max", the orchestrator's prompt size at the
+phase's first message and its largest there), tasks, "changes" (files, added, deleted, commits from
+review_base to verified_sha, else reviewed_sha; "rework" from loop_start_sha to reviewed_sha) and
+"review".rounds. Tokens are weighed per model: token_weights takes the cache-read and output rates from
+MODEL_PRICES ($ per million tokens: input, output, cache read), TOKEN_WEIGHTS for a model it does not
+name. "orchestrator" and each of "agents" (one per description, digits as N, with "count" and "time") is a
+fold of its messages (fold_metrics): tokens, turns, tool uses, "errors" (tool results that failed), its
+main "model" and "effort", "thinking" and "output" tokens, "mix" (tool uses by tool_kind: search, read,
+edit, bash, agent, other; a Bash call that only greps, lists or prints a file counts as that) and "cold": over the "n" agents that edited a file, the tokens and turns before
+the first message that did. A round's cost (round_usage) is read by `review result` into the round's
+state entry as "usage", while the archive exists: manifest.json's tokens (raw, every kind summed) per
+reviewer, and each claude reviewer's tokens by kind from the last `result` record of agents/<name>.jsonl,
+weighed and priced by its model; the rest of the round's raw tokens (the stages) is weighed and priced at
+those reviewers' ratio ("estimated_raw"). Without the archive only the report's stats.tokens is known and
+"tokens" and "cost" are null. A run dir right under the state root also puts its metrics into
 <root>/analytics.json and analytics.js (`window.mtAnalytics({"schema", "runs": {<id>: metrics}, "skill":
 {<rev>: {"t", "subject"}}})`, the skill commits the runs name) under a flock on <root>/analytics.lock;
-assets/analytics.html, which init and serve write into the root with the theme files, draws them; a missing or broken analytics.json is rebuilt from every
+assets/analytics.html, which init and serve write into the root with the theme files, draws them; a
+missing or broken analytics.json is rebuilt from every
 <root>/*/metrics.json. `analytics` writes metrics.json for every run under the state root that has none
 or one of another schema (all with --recompute; an unfinished run's numbers end at the last time its
 state records), keeps the file of a run whose session logs are gone, and rebuilds analytics.json and
@@ -176,7 +186,9 @@ dashboard's Wrapup button (agterm) or its POST /<run>/wrapup (mt serve) runs it.
 with no final status or a profile without that companion, else starts `wrapup --worker` detached (output to
 <run>/wrapup.log) unless state `wrapup_job` names a live one, and prints {"status": started|running, "pid"}.
 The worker writes `mt status` to <run>/wrapup-status.json and runs `claude -p --model sonnet --effort low
---permission-mode acceptEdits --allowedTools ...` (WRAPUP_TOOLS: file tools and read-only git and shell)
+--permission-mode acceptEdits --add-dir <pages root> --add-dir <skill dir> --add-dir <run> --allowedTools
+...` (the pages root $MT_WRAPUP_PAGES, else ~/workspace/tasks, created when missing; WRAPUP_TOOLS: file
+tools and read-only git and shell)
 with agent_env (PATH led by state `agent_path`), cwd the main checkout, the prompt on stdin: follow that
 SKILL.md from the run's files (state, design, plan, progress, stats, proof), change nothing in the
 repository, end with `WRAPUP_PAGE: <path>`. An HTML file there becomes the wrapup artifact (the button
@@ -6147,8 +6159,73 @@ def cmd_changes_take(args: argparse.Namespace) -> int:
 
 # ---------------------------------------------------------------- stats (from the session logs, no model)
 
-# what one token of each kind costs relative to an input token: stats.md's "tokens" are weighed by it
+# what one token of each kind costs relative to an input token, for a model MODEL_PRICES does not name:
+# stats.md's and metrics.json's "tokens" are weighed by it
 TOKEN_WEIGHTS = {"input": 1.0, "write_5m": 1.25, "write_1h": 2.0, "read": 0.1, "output": 5.0}
+# $ per million tokens: (input, output, cache read), from platform.claude.com/docs/en/about-claude/pricing as
+# Claude Code's bundled API reference had it on 2026-12-11. A cache write is 1.25 (5 min) or 2 (1 h) of the
+# input price on every model. Haiku's are the prices of prompts up to 100K tokens.
+MODEL_PRICES = {
+    "claude-fable-5-2": (8.0, 40.0, 0.20),
+    "claude-fable-5-1": (10.0, 50.0, 0.25),
+    "claude-opus-5-5": (4.0, 20.0, 0.20),
+    "claude-opus-5": (5.0, 25.0, 0.50),
+    "claude-sonnet-5-5": (2.0, 10.0, 0.10),
+    "claude-sonnet-5": (2.0, 10.0, 0.20),
+    "claude-haiku-5-5": (0.10, 0.50, 0.01),
+}
+MODEL_ALIASES = {
+    "fable": "claude-fable-5-2",
+    "opus": "claude-opus-5-5",
+    "sonnet": "claude-sonnet-5-5",
+    "haiku": "claude-haiku-5-5",
+}
+# a tool's kind in an agent's tool mix; a tool not named here is "other"
+TOOL_KINDS = {
+    **dict.fromkeys(("Grep", "Glob", "LS", "ToolSearch"), "search"),
+    "Read": "read",
+    **dict.fromkeys(("Edit", "Write", "MultiEdit", "NotebookEdit"), "edit"),
+    "Bash": "bash",
+    **dict.fromkeys(("Agent", "Task"), "agent"),
+}
+# a Bash call that only looks around counts as the search or the read it stands for, by its command's first word
+BASH_KINDS = {
+    **dict.fromkeys(("grep", "rg", "find", "fd", "ls", "tree", "ag", "git grep", "git ls-files"), "search"),
+    **dict.fromkeys(("cat", "head", "tail", "wc", "sed -n", "nl", "less", "git show", "git diff", "git log"), "read"),
+}
+
+
+def tool_kind(name: str, tool_input: Any) -> str:
+    """A tool use's kind in the tool mix: TOOL_KINDS, a Bash call by BASH_KINDS (after a leading `cd X &&`), else
+    "other"."""
+    if name != "Bash":
+        return TOOL_KINDS.get(name, "other")
+    command = str(tool_input.get("command") or "") if isinstance(tool_input, dict) else ""
+    words = re.sub(r"^\s*cd\s+\S+\s*(&&|;)\s*", "", command).split()
+    return BASH_KINDS.get(" ".join(words[:2])) or BASH_KINDS.get(words[0] if words else "") or "bash"
+
+
+def model_price(model: Any) -> tuple[float, float, float] | None:
+    """MODEL_PRICES' entry for a model id, an alias (opus) or an id with a suffix; None for any other."""
+    name = MODEL_ALIASES.get(str(model), str(model))
+    if name in MODEL_PRICES:
+        return MODEL_PRICES[name]
+    longest_first = sorted(MODEL_PRICES.items(), key=lambda kv: -len(kv[0]))
+    return next((v for k, v in longest_first if name.startswith(k + "-")), None)
+
+
+def token_weights(model: Any) -> dict[str, float]:
+    """TOKEN_WEIGHTS with the model's own cache-read and output rates when MODEL_PRICES names it."""
+    price = model_price(model)
+    if price is None:
+        return TOKEN_WEIGHTS
+    return {**TOKEN_WEIGHTS, "read": price[2] / price[0], "output": price[1] / price[0]}
+
+
+def dollars(tokens: float, model: Any) -> float | None:
+    """What weighed tokens of a model cost; None for a model MODEL_PRICES does not name."""
+    price = model_price(model)
+    return tokens * price[0] / 1e6 if price else None
 
 
 def claude_projects() -> Path:
@@ -6178,8 +6255,8 @@ def usage_tokens(u: dict[str, Any]) -> dict[str, int]:
     }
 
 
-def weighed(u: dict[str, int]) -> float:
-    return sum(u[k] * w for k, w in TOKEN_WEIGHTS.items())
+def weighed(u: dict[str, int], model: Any = None) -> float:
+    return sum(u[k] * w for k, w in token_weights(model).items())
 
 
 def is_user_prompt(d: dict[str, Any]) -> bool:
@@ -6193,25 +6270,30 @@ def is_user_prompt(d: dict[str, Any]) -> bool:
     return bool(blocks) and not any(c.get("type") == "tool_result" for c in blocks)
 
 
-def read_session_log(path: Path) -> tuple[dict[str, dict[str, Any]], list[float]]:
-    """A session log's assistant messages by id ({"t": first record's time, "usage": last record's, "tools":
-    tool_use blocks, "model"}) and the times of the person's own prompts. Unreadable lines are skipped."""
+def read_session_log(path: Path) -> tuple[dict[str, dict[str, Any]], list[float], list[float]]:
+    """A session log's assistant messages by id, in the log's order ({"t": first record's time, "usage": last
+    record's, "tools": tool_use blocks, "names": their kinds (tool_kind), "model", "effort", "thinking": thinking tokens}),
+    the times of the person's own prompts and the times of the tool results that were errors. Unreadable lines
+    are skipped."""
     try:
         st = path.stat()
     except OSError:
-        return {}, []
+        return {}, [], []
     return parse_session_log(path, st.st_mtime_ns, st.st_size)
 
 
 @functools.lru_cache(maxsize=16)
-def parse_session_log(path: Path, _mtime: int, _size: int) -> tuple[dict[str, dict[str, Any]], list[float]]:
+def parse_session_log(
+    path: Path, _mtime: int, _size: int
+) -> tuple[dict[str, dict[str, Any]], list[float], list[float]]:
     """read_session_log's result for one version of the file (its callers only read it)."""
     msgs: dict[str, dict[str, Any]] = {}
     prompts: list[float] = []
+    errors: list[float] = []
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
-        return msgs, prompts
+        return msgs, prompts, errors
     for line in lines:
         try:
             d = json.loads(line)
@@ -6223,17 +6305,27 @@ def parse_session_log(path: Path, _mtime: int, _size: int) -> tuple[dict[str, di
         if d.get("type") == "assistant":
             m = d.get("message") or {}
             mid = str(m.get("id") or d.get("uuid"))
-            tools = sum(1 for c in m.get("content") or [] if isinstance(c, dict) and c.get("type") == "tool_use")
+            blocks = [c for c in m.get("content") or [] if isinstance(c, dict)]
+            names = [tool_kind(str(c.get("name")), c.get("input")) for c in blocks if c.get("type") == "tool_use"]
+            usage = m.get("usage") or {}
             prev = msgs.get(mid)
             msgs[mid] = {
                 "t": prev["t"] if prev else t,
-                "usage": usage_tokens(m.get("usage") or {}),
-                "tools": (prev["tools"] if prev else 0) + tools,
+                "usage": usage_tokens(usage),
+                "tools": (prev["tools"] if prev else 0) + len(names),
+                "names": (prev["names"] if prev else []) + names,
                 "model": str(m.get("model") or "unknown"),
+                "effort": d.get("effort") if isinstance(d.get("effort"), str) else None,
+                "thinking": int((usage.get("output_tokens_details") or {}).get("thinking_tokens") or 0),
             }
-        elif d.get("type") == "user" and is_user_prompt(d):
-            prompts.append(t)
-    return msgs, prompts
+        elif d.get("type") == "user":
+            content = (d.get("message") or {}).get("content")
+            if is_user_prompt(d):
+                prompts.append(t)
+            elif isinstance(content, list):
+                results = [c for c in content if isinstance(c, dict) and c.get("type") == "tool_result"]
+                errors += [t for c in results if c.get("is_error")]
+    return msgs, prompts, errors
 
 
 def run_session_logs(state: dict[str, Any]) -> list[Path]:
@@ -6318,10 +6410,59 @@ def git_section(state: dict[str, Any]) -> list[str]:
     return out
 
 
+def fold_messages(msgs: Iterable[dict[str, Any]], into: dict[str, Any]) -> None:
+    """Add one agent's messages, in its log's order, to `into` (new_fold's shape): weighed tokens, raw tokens by
+    kind, turns, tool uses and their mix by TOOL_KINDS, thinking and output tokens, weighed tokens per model,
+    turns per effort, and the cold start: the weighed tokens and turns before the first message that edits a
+    file (counted only for an agent that edits one)."""
+    cold_tokens, cold_turns, edited = 0.0, 0, False
+    for m in msgs:
+        w = weighed(m["usage"], m["model"])
+        into["tokens"] += w
+        into["turns"] += 1
+        into["tools"] += m["tools"]
+        into["thinking"] += m["thinking"]
+        into["output"] += m["usage"]["output"]
+        into["models"][m["model"]] = into["models"].get(m["model"], 0.0) + w
+        if m["effort"]:
+            into["efforts"][m["effort"]] = into["efforts"].get(m["effort"], 0) + 1
+        for k in into["raw"]:
+            into["raw"][k] += m["usage"][k]
+        kinds = m["names"]
+        for kind in kinds:
+            into["mix"][kind] = into["mix"].get(kind, 0) + 1
+        if not edited and "edit" in kinds:
+            edited = True
+        elif not edited:
+            cold_tokens += w
+            cold_turns += 1
+    if edited:
+        into["cold"]["n"] += 1
+        into["cold"]["tokens"] += cold_tokens
+        into["cold"]["turns"] += cold_turns
+
+
+def new_fold() -> dict[str, Any]:
+    return {
+        "tokens": 0.0,
+        "turns": 0,
+        "tools": 0,
+        "thinking": 0,
+        "output": 0,
+        "errors": 0,
+        "raw": dict.fromkeys(TOKEN_WEIGHTS, 0),
+        "mix": {},
+        "models": {},
+        "efforts": {},
+        "cold": {"n": 0, "tokens": 0.0, "turns": 0},
+    }
+
+
 def collect_stats(state: dict[str, Any], until: float) -> dict[str, Any]:
     """What the run's session logs say between its start and `until`: raw tokens by kind, weighed tokens per
     phase ([orchestrator, subagents]), per agent description (digits as N) and per model, the orchestrator's
-    and each agent group's turns and tool uses, the time waited for the person's prompts, and the phases' walls."""
+    and each agent group's fold (fold_messages), the orchestrator's prompt size at each phase's first message
+    and its largest there, the time waited for the person's prompts, and the phases' walls."""
     started = float(state.get("started") or 0)
     phases = [p for p in state.get("phases") or [] if p.get("started")]
     # the finalizer's checkpoint ends where Completion (stats, proof, the report) starts; `done` ends the phase
@@ -6337,17 +6478,16 @@ def collect_stats(state: dict[str, Any], until: float) -> dict[str, Any]:
         return "Completion" if phases and t >= phases[-1]["started"] else "Start"
 
     order = ["Start", *(str(p.get("label") or p["id"]) for p in phases), "Completion"]
-    raw = dict.fromkeys(TOKEN_WEIGHTS, 0)
     by_phase: dict[str, list[float]] = {}  # phase -> [orchestrator, subagents]
+    context: dict[str, dict[str, int]] = {}  # phase -> the orchestrator's prompt size: {"in", "max"}
     agents: dict[str, dict[str, Any]] = {}
-    models: dict[str, float] = {}
-    orch = {"tokens": 0.0, "turns": 0, "tools": 0}
-    tools = waiting = 0.0
+    orch = new_fold()
+    waiting = 0.0
     n_agents = 0
     logs = run_session_logs(state)
     seen: set[str] = set()
     for log in logs:
-        msgs, prompts = read_session_log(log)
+        msgs, prompts, errors = read_session_log(log)
         inside = {k: m for k, m in msgs.items() if started <= m["t"] <= until and k not in seen}
         seen |= set(inside)
         times = sorted(m["t"] for m in inside.values())
@@ -6355,19 +6495,18 @@ def collect_stats(state: dict[str, Any], until: float) -> dict[str, Any]:
             before = [t for t in times if t < p]
             if started <= p <= until and before:
                 waiting += p - before[-1]
+        fold_messages(inside.values(), orch)
+        orch["errors"] += sum(1 for t in errors if started <= t <= until)
         for m in inside.values():
-            for k in raw:
-                raw[k] += m["usage"][k]
-            w = weighed(m["usage"])
-            by_phase.setdefault(phase_of(m["t"]), [0.0, 0.0])[0] += w
-            models[m["model"]] = models.get(m["model"], 0.0) + w
-            orch["tokens"] += w
-            orch["turns"] += 1
-            orch["tools"] += m["tools"]
-            tools += m["tools"]
+            name = phase_of(m["t"])
+            by_phase.setdefault(name, [0.0, 0.0])[0] += weighed(m["usage"], m["model"])
+            size = sum(m["usage"][k] for k in ("input", "write_5m", "write_1h", "read"))
+            ctx = context.setdefault(name, {"in": size, "max": size})
+            ctx["max"] = max(ctx["max"], size)
         for meta in sorted((log.with_suffix("") / "subagents").glob("agent-*.meta.json")):
             sub = meta.with_name(meta.name[: -len(".meta.json")] + ".jsonl")
-            smsgs = {k: m for k, m in read_session_log(sub)[0].items() if started <= m["t"] <= until}
+            smsgs, _, serrors = read_session_log(sub)
+            smsgs = {k: m for k, m in smsgs.items() if started <= m["t"] <= until}
             if not smsgs:
                 continue
             try:
@@ -6375,35 +6514,33 @@ def collect_stats(state: dict[str, Any], until: float) -> dict[str, Any]:
             except (OSError, ValueError):
                 desc = "agent"
             n_agents += 1
-            group = agents.setdefault(
-                re.sub(r"\d+", "N", desc), {"count": 0, "tokens": 0.0, "time": 0.0, "turns": 0, "tools": 0}
-            )
+            group = agents.setdefault(re.sub(r"\d+", "N", desc), {"count": 0, "time": 0.0, **new_fold()})
             group["count"] += 1
             ts = [m["t"] for m in smsgs.values()]
             group["time"] += max(ts) - min(ts)
+            fold_messages(smsgs.values(), group)
+            group["errors"] += sum(1 for t in serrors if started <= t <= until)
             for m in smsgs.values():
-                for k in raw:
-                    raw[k] += m["usage"][k]
-                w = weighed(m["usage"])
-                group["tokens"] += w
-                group["turns"] += 1
-                group["tools"] += m["tools"]
-                models[m["model"]] = models.get(m["model"], 0.0) + w
-                by_phase.setdefault(phase_of(m["t"]), [0.0, 0.0])[1] += w
-                tools += m["tools"]
+                by_phase.setdefault(phase_of(m["t"]), [0.0, 0.0])[1] += weighed(m["usage"], m["model"])
     walls = {str(p.get("label") or p["id"]): (p.get("finished") or until) - p["started"] for p in phases}
     if completion is not None and phases:
         walls["Completion"] = until - completion
         walls[str(phases[-1].get("label") or phases[-1]["id"])] = completion - phases[-1]["started"]
+    folds = [orch, *agents.values()]
+    models: dict[str, float] = {}
+    for f in folds:
+        for k, v in f["models"].items():
+            models[k] = models.get(k, 0.0) + v
     return {
         "wall": until - started,
         "waiting": waiting,
-        "raw": raw,
-        "total": weighed(raw),
-        "tools": round(tools),
+        "raw": {k: sum(f["raw"][k] for f in folds) for k in TOKEN_WEIGHTS},
+        "total": sum(f["tokens"] for f in folds),
+        "tools": sum(f["tools"] for f in folds),
         "n_agents": n_agents,
         "logs": len(logs),
         "by_phase": by_phase,
+        "context": context,
         "agents": agents,
         "models": models,
         "orchestrator": orch,
@@ -6430,8 +6567,9 @@ def stats_report(state: dict[str, Any], until: float, data: dict[str, Any] | Non
     else:
         lines += [
             (
-                "Tokens are input-equivalent: each kind at its price relative to an input token (cache read 0.1, "
-                "cache write 1.25 for 5 min and 2 for 1 h, output 5). Raw: input "
+                "Tokens are input-equivalent: each kind at its price relative to an input token of its model (cache "
+                "read 0.05 on Opus 5.5, 0.025 on Fable 5.2, else 0.1; cache write 1.25 for 5 min and 2 for 1 h; "
+                "output 5). Raw: input "
                 f"{tokens_text(raw['input'])}, cache write {tokens_text(raw['write_5m'] + raw['write_1h'])}, "
                 f"cache read {tokens_text(raw['read'])}, output {tokens_text(raw['output'])}."
             ),
@@ -6498,7 +6636,7 @@ def cmd_stats(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------- metrics (the run's numbers as data)
 
 # metrics.json's shape; `mt analytics` computes again every run whose file has another number
-METRICS_SCHEMA = 1
+METRICS_SCHEMA = 2
 
 
 def skill_dir() -> Path:
@@ -6572,9 +6710,10 @@ def read_json_object(path: Path) -> dict[str, Any] | None:
 
 def round_usage(entry: dict[str, Any]) -> dict[str, Any]:
     """What a revmux round cost, from its archive's manifest.json and agents/<name>.jsonl, else from the report's
-    stats: `tokens_raw` (revmux's own count, every kind summed), `tokens` weighed by TOKEN_WEIGHTS (None when no
-    reviewer's log says its tokens by kind), `estimated_raw` (the raw tokens weighed at the known reviewers'
-    ratio: the stages and reviewers without a claude `result` record), the profile, reviewers and stages."""
+    stats: `tokens_raw` (revmux's own count, every kind summed), `tokens` weighed by the reviewer's model and
+    `cost` in dollars (both None when no reviewer's log says its tokens by kind), `estimated_raw` (the raw
+    tokens weighed and priced at the known reviewers' ratio: the stages and the reviewers without a claude
+    `result` record), the profile, reviewers and stages. "v" is the METRICS_SCHEMA it was read with."""
     rd = Path(str(entry.get("round_dir") or ""))
     manifest = read_json_object(rd / "manifest.json") if entry.get("round_dir") else None
     stats: dict[str, Any] = manifest or {}
@@ -6585,31 +6724,39 @@ def round_usage(entry: dict[str, Any]) -> dict[str, Any]:
                 stats = report["stats"]
     total = stats.get("tokens") if isinstance(stats.get("tokens"), (int, float)) else None
     agents = []
-    known_raw = known = 0.0
+    known_raw = known = known_cost = 0.0
     for a in stats.get("agents") or []:
         if not isinstance(a, dict):
             continue
+        model = a.get("actual_model") or a.get("requested_model")
         usage = result_usage(rd / "agents" / f"{a.get('name')}.jsonl")
-        if usage is not None:
+        tokens = weighed(usage, model) if usage is not None else None
+        cost = dollars(tokens, model) if tokens is not None else None
+        if usage is not None and tokens is not None:
             known_raw += sum(usage.values())
-            known += weighed(usage)
+            known += tokens
+            known_cost += cost or 0.0
         agents.append(
             {
                 "name": a.get("name"),
                 "executor": a.get("executor"),
-                "model": a.get("actual_model") or a.get("requested_model"),
+                "model": model,
                 "effort": a.get("effort"),
                 "tokens_raw": a.get("tokens"),
-                "tokens": round(weighed(usage)) if usage is not None else None,
+                "tokens": round(tokens) if tokens is not None else None,
+                "cost": round(cost, 4) if cost is not None else None,
                 "raised": a.get("raised"),
             }
         )
-    tokens = None
+    tokens = cost = None
     if known_raw and total is not None:
-        tokens = round(known + max(total - known_raw, 0) * known / known_raw)
+        scale = 1 + max(total - known_raw, 0) / known_raw
+        tokens, cost = round(known * scale), round(known_cost * scale, 4)
     return {
+        "v": METRICS_SCHEMA,
         "tokens_raw": total,
         "tokens": tokens,
+        "cost": cost,
         "estimated_raw": round(max(total - known_raw, 0)) if tokens is not None and total is not None else None,
         "profile": stats.get("profile"),
         "agents": agents,
@@ -6669,6 +6816,26 @@ def changes_numbers(state: dict[str, Any], live: bool) -> dict[str, Any] | None:
     }
 
 
+def top_key(counts: dict[str, float]) -> str | None:
+    return max(counts, key=lambda k: counts[k]) if counts else None
+
+
+def fold_metrics(f: dict[str, Any]) -> dict[str, Any]:
+    """A fold (fold_messages) as metrics.json carries it: its main model and effort, numbers rounded."""
+    return {
+        "tokens": round(f["tokens"]),
+        "turns": f["turns"],
+        "tools": f["tools"],
+        "errors": f["errors"],
+        "model": top_key({k: v for k, v in f["models"].items() if model_price(k)} or f["models"]),
+        "effort": top_key(f["efforts"]),
+        "thinking": f["thinking"],
+        "output": f["output"],
+        "mix": dict(sorted(f["mix"].items())),
+        "cold": {"n": f["cold"]["n"], "tokens": round(f["cold"]["tokens"]), "turns": f["cold"]["turns"]},
+    }
+
+
 def run_metrics(
     run: Path,
     state: dict[str, Any],
@@ -6678,15 +6845,19 @@ def run_metrics(
     live: bool,
     prev: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """metrics.json for the run: what it was (repo, branch, profile, the skill's commit, companions), how it
-    ended, time, tokens (the session's from `data`, the review rounds' from round_usage), phases, agents,
-    tasks, the branch's changes and the review rounds. `prev`, an earlier metrics.json, gives the skill commit
-    and the changes when the state and git no longer do."""
+    """metrics.json for the run: what it was (repo, branch, profile, the skill's commit, companions, the
+    orchestrator's model and effort), how it ended, time, tokens and dollars (the session's from `data`, the
+    review rounds' from round_usage), phases with the orchestrator's prompt size, agents with their model,
+    effort, tool mix and cold start, tasks, the branch's changes and the review rounds. `prev`, an earlier
+    metrics.json, gives the skill commit and the changes when the state and git no longer do."""
     prev = prev or {}
     started = float(state.get("started") or 0)
     rounds = []
     for r in sorted((r for r in state.get("review") or [] if r.get("finished")), key=lambda r: r.get("round") or 0):
-        usage = r["usage"] if isinstance(r.get("usage"), dict) else round_usage(r)
+        usage = round_usage(r)
+        stored = r.get("usage")
+        if usage["tokens"] is None and isinstance(stored, dict) and stored.get("v") == METRICS_SCHEMA:
+            usage = stored  # read by `review result` while the archive was there
         rounds.append(
             {
                 **{k: r.get(k) for k in ("round", "run", "critical", "major", "minor", "open_questions", "verdict")},
@@ -6697,10 +6868,15 @@ def run_metrics(
             }
         )
     review_tokens = sum(r["tokens"] for r in rounds if r["tokens"] is not None)
-    session = round(data["total"]) if data["logs"] else None
+    review_cost = sum(r["cost"] for r in rounds if r["cost"] is not None)
+    has_logs = bool(data["logs"])
+    session = round(data["total"]) if has_logs else None
+    priced = {m: dollars(v, m) for m, v in data["models"].items()}
+    session_cost = round(sum(c for c in priced.values() if c is not None), 4) if has_logs else None
     tasks = [t for t in state.get("tasks") or [] if isinstance(t, dict)]
     task_walls = [t["finished"] - t["started"] for t in tasks if t.get("started") and t.get("finished")]
     main = state.get("main_checkout") or ""
+    orch = fold_metrics(data["orchestrator"])
     return {
         "schema": METRICS_SCHEMA,
         "id": run.name,
@@ -6713,6 +6889,8 @@ def run_metrics(
         "autonomy": state.get("autonomy"),
         "skill": state.get("skill") or prev.get("skill") or skill_rev_at(started),
         "companions": state.get("companions") or prev.get("companions"),
+        "model": orch["model"] if has_logs else None,
+        "effort": orch["effort"] if has_logs else None,
         "started": started,
         "finished": state.get("finished"),
         "complete": bool(state.get("finished")),
@@ -6723,30 +6901,38 @@ def run_metrics(
         "logs": data["logs"],
         "tokens": {
             "session": session,
-            "orchestrator": round(data["orchestrator"]["tokens"]) if data["logs"] else None,
-            "subagents": round(data["total"] - data["orchestrator"]["tokens"]) if data["logs"] else None,
+            "orchestrator": orch["tokens"] if has_logs else None,
+            "subagents": session - orch["tokens"] if session is not None else None,
             "review": review_tokens,
             "review_rounds_unknown": sum(1 for r in rounds if r["tokens"] is None),
             "all": session + review_tokens if session is not None else None,
-            "raw": data["raw"] if data["logs"] else None,
+            "raw": data["raw"] if has_logs else None,
+        },
+        "cost": {
+            "session": session_cost,
+            "review": round(review_cost, 4),
+            "all": round(session_cost + review_cost, 4) if session_cost is not None else None,
+            "unpriced": sorted(m for m, c in priced.items() if c is None and data["models"][m] > 0),
         },
         "models": {k: round(v) for k, v in sorted(data["models"].items())},
         "turns": data["orchestrator"]["turns"] + sum(g["turns"] for g in data["agents"].values()),
         "tool_uses": data["tools"],
         "n_agents": data["n_agents"],
-        "orchestrator": {k: round(v) for k, v in data["orchestrator"].items()},
+        "orchestrator": orch,
         "phases": [
             {
                 "name": name,
                 "wall": round(data["walls"][name], 1) if name in data["walls"] else None,
                 "orchestrator": round(data["by_phase"].get(name, [0, 0])[0]),
                 "subagents": round(data["by_phase"].get(name, [0, 0])[1]),
+                "context_in": data["context"].get(name, {}).get("in"),
+                "context_max": data["context"].get(name, {}).get("max"),
             }
             for name in data["order"]
             if name in data["by_phase"] or name in data["walls"]
         ],
         "agents": [
-            {"name": name, **{k: round(v, 1) if k == "time" else round(v) for k, v in g.items()}}
+            {"name": name, "count": g["count"], "time": round(g["time"], 1), **fold_metrics(g)}
             for name, g in sorted(data["agents"].items(), key=lambda kv: -kv[1]["tokens"])
         ],
         "tasks": {
@@ -6774,7 +6960,8 @@ def read_metrics(run: Path) -> dict[str, Any] | None:
 def skill_commits(runs: dict[str, Any]) -> dict[str, Any]:
     """{rev: {"t": commit time, "subject"}} for the skill commits the runs name, so the page can mark and name
     them; {} when git cannot say."""
-    revs = sorted({m["skill"]["rev"] for m in runs.values() if isinstance(m.get("skill"), dict) and m["skill"].get("rev")})
+    skills = [m["skill"] for m in runs.values() if isinstance(m.get("skill"), dict)]
+    revs = sorted({s["rev"] for s in skills if s.get("rev")})
     if not all(re.fullmatch(r"[0-9a-f]{7,64}", r) for r in revs) or not revs:
         return {}
     out = git("log", "--no-walk", "--format=%H%x09%ct%x09%s", *revs, cwd=skill_dir(), check=False) or ""
@@ -6888,6 +7075,11 @@ WRAPUP_MODEL = "sonnet"
 WRAPUP_EFFORT = "low"
 # seconds the worker gives claude before it ends it
 WRAPUP_TIMEOUT = 1800
+
+
+def wrapup_pages_root() -> Path:
+    """Where the wrapup skill writes its pages: $MT_WRAPUP_PAGES, else ~/workspace/tasks."""
+    return Path(os.environ.get("MT_WRAPUP_PAGES") or Path.home() / "workspace" / "tasks")
 WRAPUP_LINE = re.compile(r"^WRAPUP_PAGE:[ \t]*(\S.*?)[ \t]*$", re.MULTILINE)
 # what the headless claude may do without asking: read and write files, and the read-only git and shell calls
 # the wrapup skill makes
@@ -6974,7 +7166,7 @@ def wrapup_start(run: Path) -> dict[str, Any]:
         return {"status": "started", "pid": proc.pid}
 
 
-def wrapup_prompt(run: Path, state: dict[str, Any], skill: Path, status_file: Path) -> str:
+def wrapup_prompt(run: Path, state: dict[str, Any], skill: Path, status_file: Path, pages: Path) -> str:
     sd = Path(state.get("state_dir") or run)
     main = state.get("main_checkout") or ""
     files = [
@@ -6995,6 +7187,7 @@ resolve against {skill.parent}. Facts it would look up:
 - date: {datetime.now().astimezone().strftime("%Y-%m-%d")}
 - the task's branch: {state.get("branch") or "none recorded"}; its title: {state.get("title") or ""}
 - the repository: {main or "not recorded"}. Read it, change nothing in it: no edits, no git command that writes.
+- the page's folder goes under {pages}, which this session may write.
 
 What the task did comes from these files; read the ones that exist:
 {lines}
@@ -7025,12 +7218,20 @@ def wrapup_claude(run: Path, state: dict[str, Any]) -> Path:
     status_file.write_text(status.stdout, encoding="utf-8")
     main = state.get("main_checkout")
     cwd = main if isinstance(main, str) and os.path.isdir(main) else str(run)
+    pages = wrapup_pages_root()
+    try:
+        pages.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise MtError(f"cannot create {pages}: {e}") from e
+    # acceptEdits writes only inside the working directories: the pages root, and the skill's dir its assets
+    # are copied from, join the main checkout
     argv = [claude, "-p", "--model", WRAPUP_MODEL, "--effort", WRAPUP_EFFORT, "--permission-mode", "acceptEdits"]
+    argv += ["--add-dir", str(pages), "--add-dir", str(skill.parent), "--add-dir", str(run)]
     argv += ["--allowedTools", *WRAPUP_TOOLS]
     try:
         r = subprocess.run(
             argv,
-            input=wrapup_prompt(run, state, skill, status_file),
+            input=wrapup_prompt(run, state, skill, status_file, pages),
             capture_output=True,
             text=True,
             cwd=cwd,
