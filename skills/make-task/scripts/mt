@@ -36,6 +36,7 @@ Usage:
                                 [--deferred ID=REASON ...] [--confirming]
     mt [--run DIR] review verify-final
     mt [--run DIR] done --status S [--note N]
+    mt [--run DIR] wrapup
     mt proof show PNG
     mt [--run DIR] revmux aside --state-dir DIR --toplevel DIR
     mt [--run DIR] revmux put-back --state-dir DIR --toplevel DIR
@@ -105,7 +106,8 @@ opens the page with `--cwd <run> --js --chromeless` over the pane the agent does
 and hands the focus back. Any failing agtermctl call there leaves `agterm: false` and init
 goes on.
 Its file buttons open viewer-<tab>.html over the session (Wrapup the page `artifact wrapup PATH`
-registered, as it is). Changes runs the changes artifact's `command`, `mt --run <run> changes open
+registered, as it is; a finished run without one runs the wrapup artifact's `command`, below). Changes runs
+the changes artifact's `command`, `mt --run <run> changes open
 --agterm`, in a command overlay: it starts or reuses the run's plannotator session and opens it as a page
 companion. set_changes stores plannotator's path in state `plannotator`; without plannotator the artifact
 has no command and the button stays disabled with the hint "plannotator is not installed". While a
@@ -133,6 +135,19 @@ the state's all_runs_hash once it has copied that dashboard; in agterm the index
 without it (started before, so its copied dashboard ignores the hash and would act on the
 session it names) as a row that opens nothing.
 
+Wrapup: `done` with a status other than stopped gives the wrapup artifact a `command`, `mt --run <run>
+wrapup`, while no page is registered and the profile has companions/wrapup/SKILL.md (offer_wrapup); the
+dashboard's Wrapup button (agterm) or its POST /<run>/wrapup (mt serve) runs it. `wrapup` refuses a run
+with no final status or a profile without that companion, else starts `wrapup --worker` detached (output to
+<run>/wrapup.log) unless state `wrapup_job` names a live one, and prints {"status": started|running, "pid"}.
+The worker writes `mt status` to <run>/wrapup-status.json and runs `claude -p --model sonnet --effort low
+--permission-mode acceptEdits --allowedTools ...` (WRAPUP_TOOLS: file tools and read-only git and shell)
+with agent_env (PATH led by state `agent_path`), cwd the main checkout, the prompt on stdin: follow that
+SKILL.md from the run's files (state, design, plan, progress, stats, proof), change nothing in the
+repository, end with `WRAPUP_PAGE: <path>`. An HTML file there becomes the wrapup artifact (the button
+then opens it); `wrapup_job` records running, done (with the page) or failed (with the error, the
+button's tooltip).
+
 Theme: init writes assets/theme.css and theme.js into the run dir and theme.css, theme.js and
 icon.png (the home-screen icon) into the state root; a failure only warns. Every page
 (dashboard, viewer, index, and the doc pages through ../theme.css and ../theme.js) links them
@@ -153,7 +168,7 @@ index.html, the root's theme files and icon, and a rebuilt index.js when they ar
 (ensure_root_pages), so / answers before any init of this version. Any index failure only warns.
 
 Serve: `serve` serves the state root over HTTP, read only (GET and HEAD, else 405) except for
-one route, POST /<run>/changes (below), one ThreadingHTTPServer per address, on 127.0.0.1 and the listen addresses of
+two routes, POST /<run>/changes and POST /<run>/wrapup (below), one ThreadingHTTPServer per address, on 127.0.0.1 and the listen addresses of
 <config root>/serve.json ({"listen": [IPv4 ...], "port": 8733, "autostart": true}, every
 key optional; 0.0.0.0, IPv6 and non-IP values are config errors). 127.0.0.1 not bound →
 exit 1; another address not bound → a stderr line and a retry every 30 s. A Host header
@@ -166,7 +181,7 @@ listen address, older browsers), an Origin or Referer naming another host, excep
 this host (the other page can drop both). The pages load their scripts same-origin, which
 sends that Referer; other files (mt's probe of /.mt-serve) need no header. Routes (query string
 dropped): /.mt-serve, the marker {"mt_serve": 1, "pid", "listen": [bound addresses],
-"port", "post_changes": true, "changes_js": true}; /<run>/changes.js, `window.mtChanges(<{"port", "remote"} or null>);`, the
+"port", "post_changes": true, "changes_js": true, "post_wrapup": true}; /<run>/changes.js, `window.mtChanges(<{"port", "remote"} or null>);`, the
 run's Changes session while session.json names a live pid whose port answers (changes_live); / → index.html;
 /<run>/wrapup/<rel> → a file in the directory of the page
 `artifact wrapup` registered, an HTML one with "← Dashboard" (/<run>/dashboard.html) and "← All runs" (/)
@@ -187,7 +202,9 @@ serve.json's listen and close the session). Every refusal after the path shape i
 is the Host (missing or other → 403); Sec-Fetch-Site, when sent, same-origin (else 403, the
 navigation exemption does not apply); <x> a direct child dir of the root holding state.json,
 no dot segment (404); a body up to SERVE_POST_MAX bytes, read and discarded (larger → 413, a
-chunked one 411, a bad Content-Length 400).
+chunked one 411, a bad Content-Length 400). POST /<run>/wrapup (the dashboard's Wrapup form) passes
+the same checks, runs wrapup_start for the run and answers 303 with Location /<run>/dashboard.html, or
+409 with the MtError text.
 init (ensure_server) probes the marker on 127.0.0.1:<port> and,
 when nothing answers, starts `serve` detached with this interpreter, output to
 <root>/serve.log, and waits up to SERVE_START_WAIT s: it stores and prints `serve` (off
@@ -1819,6 +1836,8 @@ def cmd_done(args: argparse.Namespace) -> int:
         note = f" · {args.note}" if args.note else ""
         add_event(state, f"Run finished: {status}{note}" if first else f"Final status: {status}{note}")
     sync_phase_info(state, clear=True)
+    if status != "stopped":
+        offer_wrapup(run, state)
     save(run, state)
     set_status(state, "completed")
     return 0
@@ -5559,14 +5578,21 @@ def plannotator_bin(state: dict[str, Any]) -> str | None:
     return shutil.which("plannotator")
 
 
-def plannotator_env(state: dict[str, Any], port: int, remote: bool) -> dict[str, str]:
-    """plannotator's environment: this process's, PATH led by the agent shell's (state `agent_path`, so an agterm
-    overlay's GUI PATH still reaches claude and codex), and the PLANNOTATOR_ settings."""
+def agent_env(state: dict[str, Any]) -> dict[str, str]:
+    """This process's environment with PATH led by the agent shell's (state `agent_path`), so a command started
+    from an agterm overlay or `mt serve`, whose PATH is the GUI's, still reaches claude and codex."""
     env = dict(os.environ)
     stored = state.get("agent_path")
     if isinstance(stored, str) and stored:
         dirs = stored.split(os.pathsep) + env.get("PATH", "").split(os.pathsep)
         env["PATH"] = os.pathsep.join(dict.fromkeys(d for d in dirs if d))
+    return env
+
+
+def plannotator_env(state: dict[str, Any], port: int, remote: bool) -> dict[str, str]:
+    """plannotator's environment: agent_env (its guided review looks up claude and codex on PATH) and the
+    PLANNOTATOR_ settings."""
+    env = agent_env(state)
     env.update(PLANNOTATOR_REMOTE="1" if remote else "0", PLANNOTATOR_BROWSER="none", PLANNOTATOR_PORT=str(port))
     return env
 
@@ -6074,6 +6100,208 @@ def cmd_changes_take(args: argparse.Namespace) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- wrapup (on demand)
+
+# the model and effort `mt wrapup` writes the page with: a page about finished work, written from files
+WRAPUP_MODEL = "sonnet"
+WRAPUP_EFFORT = "low"
+# seconds the worker gives claude before it ends it
+WRAPUP_TIMEOUT = 1800
+WRAPUP_LINE = re.compile(r"^WRAPUP_PAGE:[ \t]*(\S.*?)[ \t]*$", re.MULTILINE)
+# what the headless claude may do without asking: read and write files, and the read-only git and shell calls
+# the wrapup skill makes
+WRAPUP_TOOLS = (
+    "Read",
+    "Write",
+    "Edit",
+    "Glob",
+    "Grep",
+    "Bash(git rev-parse:*)",
+    "Bash(git log:*)",
+    "Bash(git show:*)",
+    "Bash(git diff:*)",
+    "Bash(date:*)",
+    "Bash(ls:*)",
+    "Bash(mkdir:*)",
+    "Bash(cp:*)",
+)
+
+
+def wrapup_skill(state: dict[str, Any]) -> Path | None:
+    """The run's profile's wrapup companion, <profile_dir>/companions/wrapup/SKILL.md, when it is a file."""
+    pd = state.get("profile_dir")
+    skill = Path(pd) / "companions" / "wrapup" / "SKILL.md" if isinstance(pd, str) and pd else None
+    return skill if skill is not None and skill.is_file() else None
+
+
+def wrapup_command(run: Path) -> str:
+    return shlex.join([sys.executable, str(Path(__file__).resolve()), "--run", str(run), "wrapup"])
+
+
+def offer_wrapup(run: Path, state: dict[str, Any]) -> None:
+    """A finished run's Wrapup button: while no page is registered and the profile has a wrapup companion, the
+    wrapup artifact carries `command`, `mt --run <run> wrapup`, which writes the page on demand."""
+    arts = state.setdefault("artifacts", [])
+    art = next((a for a in arts if a.get("id") == "wrapup"), None)
+    if (art is not None and art.get("html")) or wrapup_skill(state) is None:
+        return
+    if art is None:
+        art = {"id": "wrapup", "html": None, "source": None, "mtime": 0, "updated": 0}
+        arts.append(art)
+    art.update(command=wrapup_command(run), cwd=str(run), hint=f"write the page ({WRAPUP_MODEL}, effort {WRAPUP_EFFORT})")
+
+
+@contextlib.contextmanager
+def wrapup_lock(run: Path) -> Iterator[None]:
+    """Hold the flock on <run>/wrapup.lock for the block."""
+    fd = os.open(run / "wrapup.lock", os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def set_wrapup_job(run: Path, **job: Any) -> None:
+    """Replace state `wrapup_job` ({"status": running|done|failed, "pid", "started", "finished", "page",
+    "error"}), which the dashboard reads."""
+    state = load(run)
+    state["wrapup_job"] = job
+    save(run, state)
+
+
+def wrapup_start(run: Path) -> dict[str, Any]:
+    """Start the wrapup worker (`wrapup --worker`, detached, output appended to <run>/wrapup.log) unless one is
+    running; {"status": "started"|"running", "pid"}. An MtError when the run has not finished or its profile has
+    no wrapup companion."""
+    with wrapup_lock(run):
+        state = load(run)
+        if not state.get("final_status"):
+            raise MtError("wrapup: the run has not finished; `mt done` sets its final status")
+        if wrapup_skill(state) is None:
+            raise MtError(f"wrapup: profile {state.get('profile_dir')} has no companions/wrapup/SKILL.md")
+        job = state.get("wrapup_job") or {}
+        pid = job.get("pid")
+        if job.get("status") == "running" and isinstance(pid, int) and pid_alive(pid):
+            return {"status": "running", "pid": pid}
+        argv = [sys.executable, str(Path(__file__).resolve()), "--run", str(run), "wrapup", "--worker"]
+        with open(run / "wrapup.log", "ab") as log:
+            proc = subprocess.Popen(
+                argv, cwd=run, start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log
+            )
+        set_wrapup_job(run, status="running", pid=proc.pid, started=now())
+        return {"status": "started", "pid": proc.pid}
+
+
+def wrapup_prompt(run: Path, state: dict[str, Any], skill: Path, status_file: Path) -> str:
+    sd = Path(state.get("state_dir") or run)
+    main = state.get("main_checkout") or ""
+    files = [
+        ("the run's state (`mt status`)", status_file),
+        ("design", sd / "design.md"),
+        ("plan", state.get("plan_path") or ""),
+        ("progress log", state.get("progress_path") or ""),
+        ("stats", sd / "stats.md"),
+        ("proof", sd / "proof.md"),
+    ]
+    lines = "\n".join(f"- {name}: {path}" for name, path in files if path)
+    return f"""You are the wrapup subagent: you write the wrapup page of a finished make-task run yourself. No
+human is available: ask nothing.
+
+Read {skill} and follow it from its `## Steps` step 2; the files below are step 1's facts. Its relative paths
+resolve against {skill.parent}. Facts it would look up:
+- project: {Path(main).name if main else Path(run).name}
+- date: {datetime.now().astimezone().strftime("%Y-%m-%d")}
+- the task's branch: {state.get("branch") or "none recorded"}; its title: {state.get("title") or ""}
+- the repository: {main or "not recorded"}. Read it, change nothing in it: no edits, no git command that writes.
+
+What the task did comes from these files; read the ones that exist:
+{lines}
+
+When the page is written, end your reply with exactly one line:
+WRAPUP_PAGE: <absolute path of the page's index.html>
+"""
+
+
+def wrapup_claude(run: Path, state: dict[str, Any]) -> Path:
+    """Run `claude -p` with WRAPUP_MODEL and WRAPUP_EFFORT on the wrapup prompt (stdin) in the main checkout;
+    return the page its WRAPUP_PAGE line names. Its output goes to <run>/wrapup.log. An MtError when claude is
+    not on the agent's PATH, fails, times out, names no page, or names one that is not an HTML file."""
+    skill = wrapup_skill(state)
+    if skill is None:
+        raise MtError(f"profile {state.get('profile_dir')} has no companions/wrapup/SKILL.md")
+    env = agent_env(state)
+    claude = shutil.which("claude", path=env.get("PATH"))
+    if claude is None:
+        raise MtError("claude is not on the agent's PATH")
+    status = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve()), "--run", str(run), "status"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    status_file = run / "wrapup-status.json"
+    status_file.write_text(status.stdout, encoding="utf-8")
+    main = state.get("main_checkout")
+    cwd = main if isinstance(main, str) and os.path.isdir(main) else str(run)
+    argv = [claude, "-p", "--model", WRAPUP_MODEL, "--effort", WRAPUP_EFFORT, "--permission-mode", "acceptEdits"]
+    argv += ["--allowedTools", *WRAPUP_TOOLS]
+    try:
+        r = subprocess.run(
+            argv,
+            input=wrapup_prompt(run, state, skill, status_file),
+            capture_output=True,
+            text=True,
+            cwd=cwd,
+            env=env,
+            timeout=WRAPUP_TIMEOUT,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as e:
+        raise MtError(f"claude did not finish within {WRAPUP_TIMEOUT} s") from e
+    except OSError as e:
+        raise MtError(f"cannot run claude: {e}") from e
+    with open(run / "wrapup.log", "a", encoding="utf-8") as log:
+        log.write(r.stdout + r.stderr)
+    found = WRAPUP_LINE.findall(r.stdout)
+    if r.returncode != 0 or not found:
+        raise MtError(f"claude exited {r.returncode} without a WRAPUP_PAGE line; see {run / 'wrapup.log'}")
+    page = Path(found[-1]).expanduser()
+    if not page.is_absolute() or page.suffix.lower() not in (".html", ".htm") or not page.is_file():
+        raise MtError(f"claude named {page}, which is not an HTML file")
+    return page.resolve()
+
+
+def wrapup_worker(run: Path) -> int:
+    """`wrapup --worker`: write the page with wrapup_claude, register it as the wrapup artifact (the dashboard's
+    Wrapup button then opens it) and record the job's end in state `wrapup_job`."""
+    state = load(run)
+    started = (state.get("wrapup_job") or {}).get("started") or now()
+    try:
+        page = wrapup_claude(run, state)
+    except MtError as e:
+        set_wrapup_job(run, status="failed", started=started, finished=now(), error=str(e))
+        print(f"mt: wrapup: {e}", file=sys.stderr)
+        return 1
+    state = load(run)
+    art = register_artifact(state, "wrapup", str(page), tilde(str(page)))
+    warning = render_artifact(run, state, art)
+    if warning:
+        warn(warning)
+    state["wrapup_job"] = {"status": "done", "started": started, "finished": now(), "page": str(page)}
+    add_event(state, "Wrapup page written")
+    save(run, state)
+    return 0
+
+
+def cmd_wrapup(args: argparse.Namespace) -> int:
+    run = resolve_run(args.run)
+    if args.worker:
+        return wrapup_worker(run)
+    print(json.dumps(wrapup_start(run), ensure_ascii=False))
+    return 0
+
+
 # ---------------------------------------------------------------- serve
 
 SERVE_PORT = 8733
@@ -6332,7 +6560,7 @@ class ServeHandler(http.server.BaseHTTPRequestHandler):
             return
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         parts = self.path.split("?", 1)[0].split("#", 1)[0].split("/")
-        if len(parts) != 3 or parts[0] != "" or parts[2] != "changes":
+        if len(parts) != 3 or parts[0] != "" or parts[2] not in ("changes", "wrapup"):
             self.refuse_method()
             return
         if not self.same_origin_post(host):
@@ -6343,6 +6571,9 @@ class ServeHandler(http.server.BaseHTTPRequestHandler):
             self.refuse_changes(404, "there is no such run here", None)
             return
         if not self.discard_body(run):
+            return
+        if parts[2] == "wrapup":
+            self.post_wrapup(run)
             return
         name = host.rsplit(":", 1)[0]
         try:
@@ -6368,6 +6599,25 @@ class ServeHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Location", f"/{urllib.parse.quote(run.name)}/dashboard.html")
         else:
             self.send_header("Location", f"http://{name}:{port}/")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def post_wrapup(self, run: Path) -> None:
+        """POST /<run>/wrapup (the dashboard's Wrapup form): start the run's wrapup worker (MtServe.wrapup) and send
+        the browser back to the dashboard (303), which shows the job until the page is registered; its MtError is a
+        409 with the message."""
+        mt = self.server.mt
+        try:
+            mt.wrapup(run)
+        except MtError as e:
+            self.refuse_changes(409, str(e), run)
+            return
+        except Exception as e:  # noqa: BLE001 - answered and logged, the server keeps running
+            mt.log(f"mt serve: wrapup for {run.name} failed: {e!r}")
+            self.refuse_changes(500, "mt serve failed to start the wrapup; see serve.log", run)
+            return
+        self.send_response(303)
+        self.send_header("Location", f"/{urllib.parse.quote(run.name)}/dashboard.html")
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -6570,10 +6820,12 @@ class MtServe:
         retry: float = SERVE_RETRY,
         log: Callable[[str], None] | None = None,
         changes: Callable[[Path], dict[str, Any]] | None = None,
+        wrapup: Callable[[Path], dict[str, Any]] | None = None,
     ) -> None:
         self.root = os.path.realpath(root)
-        # POST /<run>/changes runs this (tests replace it)
+        # POST /<run>/changes and POST /<run>/wrapup run these (tests replace them)
         self.changes = changes or changes_ensure
+        self.wrapup = wrapup or wrapup_start
         self.listen = [SERVE_LOOPBACK, *(a for a in listen if a != SERVE_LOOPBACK)]
         self.port = port
         self.retry = retry
@@ -6639,7 +6891,7 @@ class MtServe:
     def marker(self) -> dict[str, Any]:
         with self.lock:
             bound = list(self.bound)
-        return {"mt_serve": 1, "pid": os.getpid(), "listen": bound, "port": self.port, "post_changes": True, "changes_js": True}
+        return {"mt_serve": 1, "pid": os.getpid(), "listen": bound, "port": self.port, "post_changes": True, "changes_js": True, "post_wrapup": True}
 
     def allowed_hosts(self) -> set[str]:
         with self.lock:
@@ -7325,6 +7577,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--note", metavar="N", help="closing note shown on the now line and in the timeline")
     p.set_defaults(func=cmd_done)
+
+    p = sub.add_parser(
+        "wrapup",
+        help=f"write a finished run's wrapup page in the background (claude -p, {WRAPUP_MODEL}, effort "
+        f"{WRAPUP_EFFORT}); print {{\"status\": started|running, \"pid\"}}",
+    )
+    p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_wrapup)
 
     p = sub.add_parser("proof", help="the proof's frames: show one in agterm")
     pr = p.add_subparsers(dest="action", required=True, metavar="ACTION")

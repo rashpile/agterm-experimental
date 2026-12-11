@@ -208,6 +208,7 @@ def test_marker_names_the_bound_addresses(served):
         "port": srv.port,
         "post_changes": True,
         "changes_js": True,
+        "post_wrapup": True,
     }
     assert request(srv.port, "/.mt-serve?x=1").status == 200
 
@@ -366,6 +367,7 @@ def test_no_browser_headers_pass_for_pages_and_data(served):
         "port": srv.port,
         "post_changes": True,
         "changes_js": True,
+        "post_wrapup": True,
     }
 
 
@@ -723,6 +725,21 @@ def test_post_changes_refuses_a_body_it_will_not_read(served, changes, header, s
     answer = raw_post(srv.port, head)
     assert answer.split(b"\r\n", 1)[0] == b"HTTP/1.0 " + status + b" " + http.HTTPStatus(int(status)).phrase.encode()
     assert changes.runs is None
+
+
+def test_post_wrapup_starts_it_and_sends_the_window_back_to_the_dashboard(served, changes):
+    srv, root = served
+    started = FakeChanges()
+    srv.wrapup = started
+    r = post(srv.port, f"/{RUN}/wrapup", host=f"{LISTEN}:{srv.port}")
+    assert r.status == 303, r.body
+    assert r.headers["location"] == f"/{RUN}/dashboard.html"
+    assert started.runs == [root / RUN] and changes.runs is None
+    started.error = MT.MtError("wrapup: the run has not finished")
+    r = post(srv.port, f"/{RUN}/wrapup")
+    assert r.status == 409 and "the run has not finished" in r.body.decode()
+    assert post(srv.port, f"/{RUN}/wrapup", Origin="http://evil.example").status == 403
+    assert started.runs == [root / RUN, root / RUN], "a foreign origin starts nothing"
 
 
 def test_post_changes_answers_409_with_the_mterror_as_a_page(served, changes):

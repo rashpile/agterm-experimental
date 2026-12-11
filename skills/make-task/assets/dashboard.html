@@ -23,7 +23,12 @@
   writes beside this page, with {html, cwd: <run>, javascript: true, sizePercent: 85, follow: true};
   Changes runs its artifact's command, `mt --run <run> changes open --agterm`, as a command overlay
   ({command, cwd, sizePercent: 90, follow: true}): that starts or reuses the run's plannotator session and
-  opens it as a page companion. A button is enabled once its artifact has a page (Changes: a command),
+  opens it as a page companion. A finished run's Wrapup with no page yet carries a command too, `mt --run <run>
+  wrapup`: the button reads "Write wrapup" and runs it the same way (it starts a background claude that writes
+  the page and registers it); while state.wrapup_job is running it is disabled and shows "writing…", and a
+  failed job's error is its tooltip. Over http(s) it is a <form method="post" action="wrapup"> (mt serve's
+  POST /<run>/wrapup starts it and redirects back here); under file:// it is disabled.
+  A button is enabled once its artifact has a page (Changes: a command),
   Review also while a round is
   live (it then shows `● live`, and a compact block from the round's state summary sits under its row).
   Colors come from theme.css beside this page (mt init writes it with theme.js): agterm's injected
@@ -333,10 +338,14 @@
   // Review opens from its first round on (mt review start writes the tab's data): live, failed or done,
   // with or without the review.md page that only `mt review result` renders
   const hasRound = id => id === 'review' && list(state && state.review).length > 0;
+  // a finished run's Wrapup without a page carries a command, `mt wrapup`, that writes the page in the background;
+  // state.wrapup_job says while it runs
+  const writing = id => id === 'wrapup' && !!(state && state.wrapup_job && state.wrapup_job.status === 'running');
+  const toWrite = (id, a) => PAGE.includes(id) && !!(a && !a.html && a.command);
   const openable = (id, a) => (VIEWER.includes(id) ? !!((a && a.html) || hasRound(id))
-    : PAGE.includes(id) ? !!(a && a.html) : !!(a && a.command));
+    : PAGE.includes(id) ? !!(a && (a.html || (a.command && !writing(id)))) : !!(a && a.command));
   function openArgs(id, a) {
-    if (PAGE.includes(id)) {
+    if (PAGE.includes(id) && a.html) {
       const html = String(a.html);
       return { html, cwd: String(a.cwd || html.replace(/\/[^/]*$/, '')), javascript: true, sizePercent: 85, follow: true };
     }
@@ -387,7 +396,25 @@
     : `<a class="open" href="${esc(fileHref(id, artifact(id)))}"${targetAttr(id)}>${text}</a>`);
 
   function fileButton([id, label]) {
-    const a = artifact(id), hint = a ? (a.hint || a.source || '') : '';
+    const a = artifact(id);
+    let hint = a ? (a.hint || a.source || '') : '';
+    if (toWrite(id, a)) {
+      const job = (state && state.wrapup_job) || {};
+      if (writing(id)) {
+        return `<button type="button" class="file" disabled title="writing the page">${esc(label)}` +
+          '<span class="live">writing…</span></button>';
+      }
+      label = `Write ${label.toLowerCase()}`;
+      if (job.status === 'failed' && job.error) hint = `last attempt failed: ${job.error}`;
+      // a browser: mt serve's POST <run>/wrapup starts it and sends this window back; under file:// nothing can
+      if (!inAgterm()) {
+        return overHttp()
+          ? `<form class="post" method="post" action="wrapup"><button type="submit" class="file" title="${esc(hint)}">` +
+            `${esc(label)}</button></form>`
+          : `<button type="button" class="file" disabled title="open the dashboard in agterm or through mt serve">${esc(label)}</button>`;
+      }
+      return `<button type="button" class="file" data-open="${esc(id)}" title="${esc(refused[id] || hint)}">${esc(label)}</button>`;
+    }
     if (!openable(id, a)) {
       return `<button type="button" class="file" disabled title="${esc(a ? hint : 'not yet')}">${esc(label)}</button>`;
     }

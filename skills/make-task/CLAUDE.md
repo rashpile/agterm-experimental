@@ -98,10 +98,14 @@ and has its home paths scrubbed.
   `test_theme.py` hold for every page and for `theme.css`/`theme.js`: no declared `--agterm-*` variable
   (agterm injects them; the pages only read them), no `fetch(`, and no `src=` other than the local
   `theme.js` (`../theme.js` in doc pages, whose only script it is).
-- The pages write nothing, with one exception: over http(s) the dashboard's Changes button is a
-  `<form method="post" action="changes?to=dashboard">`, and `mt serve`'s
-  `POST /<run>/changes` is the one route outside its read-only GET/HEAD (`/<run>/changes.js` is a GET it
-  computes, read only). Keep both the only ones; no page sends a request from script (no `fetch(`).
+- The pages write nothing, with two exceptions: over http(s) the dashboard's Changes button is a
+  `<form method="post" action="changes?to=dashboard">` and a finished run's "Write wrapup" button a
+  `<form method="post" action="wrapup">`, and `mt serve`'s `POST /<run>/changes` and `POST /<run>/wrapup` are
+  the only routes outside its read-only GET/HEAD (`/<run>/changes.js` is a GET it computes, read only). Both
+  POSTs pass the same Host, same-origin, run and body checks. Keep these the only ones; no page sends a request
+  from script (no `fetch(`).
+- `mt wrapup` runs a headless `claude -p` (sonnet, effort low) in the background. Tests put a fake `claude` on
+  the run's `agent_path` and never reach the real one.
 - Every string from the state or a payload is escaped; only renderer output (the `html` fields, markdown-it
   with raw HTML off) goes in as HTML.
 - Expanded items, scroll positions, the Progress filter and the picked review round live in the page's

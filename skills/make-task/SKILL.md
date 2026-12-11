@@ -1356,6 +1356,10 @@ here is reported and does not block completion.
    final status nor anything before it. When it leaves an HTML page about the task, register that page:
    `mt artifact wrapup <absolute path of the page>`. The dashboard's Wrapup button, disabled until then,
    opens that file as it is, with its directory as the working directory.
+   Without the section no page is written here: when the final status is not `stopped` and the profile
+   has `companions/wrapup/SKILL.md`, `mt done` turns the Wrapup button into "Write wrapup", which runs
+   `mt --run <state_dir> wrapup` (a background `claude -p` with Sonnet at low effort writes the page from
+   the run's files and registers it). A later `/wrapup` in this session runs the same command.
 7. Final report: final status, the branch and (worktree mode) `worktree_path`, the base the branch started
    from (`base_ref` from `mt status`, "not recorded" when it is null or unset, and whether Exec step 1's
    `mt branch-base` moved it: the run's "Worktree branch moved" event (in the `events` of

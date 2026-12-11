@@ -741,7 +741,7 @@ def test_dashboard_declares_no_agterm_variables_and_loads_state_js():
     )
     assert len(re.findall(r"<script[^>]*\bsrc=", text)) == 1
     assert "revdiff" not in text, "Changes is a plannotator session"
-    assert len(re.findall(r'method="post"', page_script())) == 1, "the page's one write: the Changes form"
+    assert len(re.findall(r'method="post"', page_script())) == 2, "the page's two writes: Changes and Write wrapup"
 
 
 NODE_HARNESS = r"""
@@ -1212,6 +1212,41 @@ def test_page_wrapup_button_opens_its_page_as_it_is(tmp_path):
     del s["artifacts"][-1]["cwd"]  # the page's directory is the fallback
     out = run_page(tmp_path, js(s), [["[data-open]", {"open": "wrapup"}]])
     assert out["requests"] == [["session.overlay.open", {"args": args}]]
+
+
+def to_write_state(job: dict[str, Any] | None = None) -> dict[str, Any]:
+    """A finished run whose Wrapup has no page yet: `mt done` gave it the command that writes one."""
+    s = base_state(finished=1400, final_status="clean")
+    s["artifacts"].append(
+        {"id": "wrapup", "hint": "write the page (sonnet, effort low)", "html": None, "source": None,
+         "command": "/usr/bin/python3 /skill/scripts/mt --run /state/run wrapup", "cwd": "/state/run", "updated": 0}
+    )  # fmt: skip
+    if job is not None:
+        s["wrapup_job"] = job
+    return s
+
+
+def test_page_write_wrapup_runs_its_command_and_shows_the_job(tmp_path):
+    out = run_page(tmp_path, js(to_write_state()), [["[data-open]", {"open": "wrapup"}]])
+    assert 'data-open="wrapup" title="write the page (sonnet, effort low)">Write wrapup</button>' in out["html"]
+    args = {"command": "/usr/bin/python3 /skill/scripts/mt --run /state/run wrapup", "cwd": "/state/run",
+            "sizePercent": 90, "follow": True}  # fmt: skip
+    assert out["requests"] == [["session.overlay.open", {"args": args}]]
+
+    out = run_page(tmp_path, js(to_write_state({"status": "running", "pid": 7})), [["[data-open]", {"open": "wrapup"}]])
+    assert '<button type="button" class="file" disabled title="writing the page">Wrapup<span class="live">writing…' in out["html"]
+    assert out["requests"] == [], "a running job is not started twice"
+
+    out = run_page(tmp_path, js(to_write_state({"status": "failed", "error": "claude exited 1"})))
+    assert 'title="last attempt failed: claude exited 1">Write wrapup</button>' in out["html"]
+
+
+def test_browser_write_wrapup_is_a_post_form_over_http_only(tmp_path):
+    form = ('<form class="post" method="post" action="wrapup"><button type="submit" class="file" '
+            'title="write the page (sonnet, effort low)">Write wrapup</button></form>')  # fmt: skip
+    assert form in browser(tmp_path, to_write_state(), "http:")["html"]
+    html = browser(tmp_path, to_write_state(), "file:")["html"]
+    assert 'action="wrapup"' not in html and re.search(r'<button type="button" class="file" disabled [^>]*>Write wrapup', html)
 
 
 def live_summary(**kw: Any) -> dict[str, Any]:
