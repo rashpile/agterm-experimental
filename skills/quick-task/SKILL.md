@@ -53,7 +53,12 @@ without waiting for approval.
 
 ## 4. Implement
 
-- The project has tests for the touched code → write the failing test first, then the code.
+- A bug fix → first a test that reproduces the bug, then the fix.
+- Any other change → a test only for a failure you can name that a user would see and nothing cheaper
+  shows (lost or corrupted data, a race, a migration, an action on the wrong target, a broken contract).
+  Never test labels, texts, menu contents, constants, versions, mock calls, or the same check once per
+  field, flag or command. No new test is a fine outcome. A test the change breaks on purpose: update
+  it, or delete it when it only restated the old value. The project's own test rules win.
 - A path in the user's dirty paths must be changed → ask before editing it:
   "Edit it, keep it out of the commit (Recommended)" / "Edit it and commit the whole file, your edits
   included" / "Leave it alone".
@@ -71,8 +76,8 @@ One subagent (`Agent`, `general-purpose`, description "Review quick task"), read
 
 - the task text and the plan from step 3;
 - the diff of the task's paths: `git diff HEAD -- <task's paths>` plus the full text of new files;
-- the ask: find correctness bugs, missed edge cases, broken project rules and tests that do not test
-  the change; for each finding give file:line, what goes wrong in a concrete case, and severity
+- the ask: find correctness bugs, missed edge cases, broken project rules, tests that do not test
+  the change and tests that guard no failure a user would see; for each finding give file:line, what goes wrong in a concrete case, and severity
   (`must-fix` / `nit`); do not edit files.
 
 Check each finding against the code. Fix the real `must-fix` ones and the cheap real nits, then run

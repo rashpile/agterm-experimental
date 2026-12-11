@@ -30,7 +30,7 @@ USER_RULES
 STEP 1 - IMPLEMENT:
 - Read the plan's Overview and Context sections to understand the work
 - Implement ALL items in the current Task section (all [ ] checkboxes under it)
-- Write tests for the implementation
+- Write the tests the Task section lists, and no others
 
 STEP 2 - VALIDATE:
 - Run the test and lint commands specified in the plan (e.g., "cargo test", "go test ./...", etc.)

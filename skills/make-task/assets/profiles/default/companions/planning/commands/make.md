@@ -161,26 +161,23 @@ check `docs/plans/` for existing files, then create `docs/plans/yyyymmdd-<task-n
 - **testing approach**: [TDD / Regular - from user preference in planning]
 - complete each task fully before moving to the next
 - make small, focused changes
-- **CRITICAL: every task MUST include new/updated tests** for code changes in that task
-  - tests are not optional - they are a required part of the checklist
-  - write unit tests for new functions/methods
-  - write unit tests for modified functions/methods
-  - add new test cases for new code paths
-  - update existing test cases if behavior changes
-  - tests cover both success and error scenarios
+- **tests guard named failures**: a test only for a failure a user would see that nothing cheaper shows (lost or corrupted data, a race, a migration, an action on the wrong target, a broken contract)
+  - a bug fix starts with a test that reproduces the bug
+  - one or two cases of a table of similar cases
+  - no tests of labels, texts, menu contents, constants, versions, mock calls, or one per field/flag/command
+  - a test a deliberate change breaks: update it, or delete it when it only restated the old value
+  - a task with no new test is fine when it says why
 - **CRITICAL: all tests must pass before starting next task** - no exceptions
 - **CRITICAL: update this plan file when scope changes during implementation**
 - run tests after each change
 - maintain backward compatibility
 
 ## Testing Strategy
-- **unit tests**: required for every task (see Development Approach above)
+- **unit tests**: where a named failure needs one (see Development Approach above)
 - **e2e tests**: if project has UI-based e2e tests (Playwright, Cypress, etc.):
-  - UI changes → add/update e2e tests in same task as UI code
-  - backend changes supporting UI → add/update e2e tests in same task
+  - a change to a user flow the e2e tests cover → update those tests in the same task
   - treat e2e tests with same rigor as unit tests (must pass before next task)
   - store e2e tests alongside unit tests (or in designated e2e directory)
-  - example: if task implements new form field, add e2e test checking form submission
 
 ## Progress Tracking
 - mark completed items with `[x]` immediately when done
@@ -212,12 +209,7 @@ Task structure guidelines:
 - Each task MUST have a **Files:** block listing files to Create/Modify (before checkboxes)
 - Aim for ~5 checkboxes per task (more is OK if logically atomic)
 - **CRITICAL: number ALL tasks with concrete sequential integers** - the two trailing tasks below are shown as "Task N-1" and "Task N" where N is a PLACEHOLDER for the total task count, NOT literal text. Substitute real numbers continuing the sequence from your last implementation task (e.g. with 14 implementation tasks they become "Task 15: Verify acceptance criteria" and "Task 16: ... Update documentation"). NEVER write the literal strings "Task N-1" or "Task N" into the plan.
-- **CRITICAL: Each task MUST end with writing/updating tests before moving to next**
-  - tests are not optional - they are a required deliverable of every task
-  - write tests for all NEW code added in this task
-  - write tests for all MODIFIED code in this task
-  - include both success and error scenarios in tests
-  - list tests as SEPARATE checklist items, not bundled with implementation
+- Tests follow Development Approach: each test is its own checkbox naming the failure it guards; a task with no test checkbox has a `no new test: <why>` line
 
 Example (NOTICE: Files block + tests as separate checklist items):
 
@@ -229,8 +221,7 @@ Example (NOTICE: Files block + tests as separate checklist items):
 
 - [ ] create `src/auth/hash` with HashPassword and VerifyPassword functions
 - [ ] implement bcrypt-based hashing with configurable cost
-- [ ] write tests for HashPassword (success + error cases)
-- [ ] write tests for VerifyPassword (success + error cases)
+- [ ] write test: VerifyPassword rejects a wrong password for a stored hash
 - [ ] run tests - must pass before task 2
 
 ### Task 2: Add user registration endpoint
@@ -243,8 +234,7 @@ Example (NOTICE: Files block + tests as separate checklist items):
 - [ ] create `POST /api/users` handler in `src/api/users`
 - [ ] add input validation (email format, password strength)
 - [ ] integrate with password hashing utility
-- [ ] write tests for handler success case with table-driven cases
-- [ ] write tests for handler error cases (invalid input, missing fields)
+- [ ] write test: a second registration with the same email fails and creates no user
 - [ ] run tests - must pass before task 3
 -->
 
@@ -256,8 +246,7 @@ Example (NOTICE: Files block + tests as separate checklist items):
 
 - [ ] [specific action with file reference - code implementation]
 - [ ] [specific action with file reference - code implementation]
-- [ ] write tests for new/changed functionality (success cases)
-- [ ] write tests for error/edge cases
+- [ ] write test: [the user-visible failure it guards] (or a `no new test: <why>` line)
 - [ ] run tests - must pass before next task
 
 <!-- replace "N-1" and "N" below with the actual next sequential numbers continuing from your last implementation task - do NOT emit the literal letter N -->
@@ -266,7 +255,6 @@ Example (NOTICE: Files block + tests as separate checklist items):
 - [ ] verify edge cases are handled
 - [ ] run full test suite: `<project test command>`
 - [ ] run e2e tests if project has them: `<project e2e test command>`
-- [ ] verify test coverage meets project standard
 
 ### Task N: [Final] Update documentation
 - [ ] update README.md if needed
@@ -355,19 +343,19 @@ no menu under make-task. stop after that line and hand the plan path back to the
 
 1. **after completing code changes in a task**:
    - STOP before moving to next task
-   - add tests for all new functionality
-   - update tests for modified functionality
+   - write the tests the task lists
+   - update a test a deliberate change breaks, or delete it when it only restated the old value
    - run project test command
    - mark completed items with `[x]` in plan file
 
 2. **if tests fail**:
    - fix the failures before proceeding
    - do NOT move to next task with failing tests
-   - do NOT skip test writing
+   - do NOT skip a test the task lists
 
 3. **only proceed to next task when**:
    - all task items completed and marked `[x]`
-   - tests written/updated
+   - the tests the task lists written
    - all tests passing
 
 4. **plan tracking during implementation**:

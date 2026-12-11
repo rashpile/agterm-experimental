@@ -29,6 +29,9 @@ companions:
 - `commands/make.md` key principles "lead with recommendation": "let user decide" became "decide and record the choice as an assumption". Same rule as step 1.
 - `commands/make.md` key principles "explore alternatives" became "approach from the design". Brainstorm explored them; same rule as step 1.5.
 - `commands/make.md` key principles "duplication vs abstraction": decided and recorded as an assumption instead of asking. Same rule as step 1.
+- `commands/make.md` step 2 template, Development Approach, Testing Strategy, task guidelines, examples and execution enforcement: tests guard named user-visible failures instead of "every task MUST include new/updated tests"; a test checkbox names its failure, a task may say `no new test: <why>`, e2e tests change only for a user flow they cover (the per-field e2e example is gone), and the "verify test coverage" checkbox is gone. Same rule as make-task's harness Tests rule.
+- `agents/plan-review.md` key rules, Testing checklist, Testing Assessment and Key Principles: judges tests by the named-failure rule; a task with no test and a reason is not a finding, a test of what the rule excludes is. Same rule as the plan template change.
+- `skills/exec/references/prompts/task.md` STEP 1: writes the tests the Task section lists, and no others, instead of "Write tests for the implementation". Same rule as the plan template change.
 
 ### revmux
 

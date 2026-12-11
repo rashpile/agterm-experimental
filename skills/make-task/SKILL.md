@@ -499,6 +499,13 @@ MAKE-TASK HARNESS RULES (they override anything above that conflicts):
 - This task's commits are the ones after <review_base>. Never squash, reword, reorder or drop
   <review_base> or any commit before it.
 - Never push.
+- Tests: add or change a test only for a failure you can name that a user would see and nothing
+  cheaper shows (lost or corrupted data, a race, a migration, an action on the wrong target, a broken
+  contract another component relies on). A bug fix starts with a test that reproduces the bug. Of a
+  table of similar cases keep one or two. Never test labels, texts, menu contents or order, constants,
+  version numbers, that a mock was called, or the same check once per field, flag or command. A test
+  that a deliberate change breaks: update it, or delete it when it only restated the old value. A task
+  with no new test is fine; its progress entry says why. The project's own test rules win over these.
 ```
 
 ### Fixer addendum
@@ -647,20 +654,23 @@ Inputs: the absolute path of `<state_dir>/design.md`, the assumptions and decisi
 2. Read `<plan_entry>` and follow it (Running a companion) with those inputs, then the profile's
    `## plan` section. Record the testing approach it settles:
    `mt assume "testing approach: <x>" --why "<reason>"`. No commit, whatever the companion's last step
-   says: the plan stays uncommitted until Exec step 1 has its branch. Two changes to the companion's
+   says: the plan stays uncommitted until Exec step 1 has its branch. Three changes to the companion's
    plan template, whatever it says:
    - no separate "Verify acceptance criteria" task: its checks (every requirement implemented, the edge
-     cases, the full test suite, the e2e tests when the project has them, test coverage) go as the last
-     checkboxes of the last task that changes code;
-   - no checkbox that moves the plan to `completed/`: the orchestrator moves it (Completion).
+     cases, the full test suite, the e2e tests when the project has them) go as the last checkboxes of
+     the last task that changes code;
+   - no checkbox that moves the plan to `completed/`: the orchestrator moves it (Completion);
+   - tests by the Tests rule of the Harness addendum: a test checkbox names the failure it guards, and a
+     task with no test checkbox says `no new test: <why>`.
 3. Plan review, when `<plan_reviewer>` is set: Read `<plan_reviewer>`, drop its frontmatter, and run the
    body as one Agent call with `subagent_type: "Plan"` (Claude Code's built-in read-only type: no Edit,
    Write or NotebookEdit tool) and `model: <plan_reviewer_model>` (left out when null or not a model the
    Agent tool takes), without `bypassPermissions`, description "Review plan", prompt: the body, then
    "Review the implementation plan at `<absolute plan path>` against the design at
    `<state_dir>/design.md`. Report findings only; change no files. No human is available: ask no
-   questions." Its Bash tool can still write, so guard the plan: before the call
-   `cp <plan> <state_dir>/plan.before-review.md`; after it, the plan differs from the saved copy (`cmp`) →
+   questions. Judge the plan's tests by these rules, not by the plan template's: " followed by the Tests
+   rule of the Harness addendum (from "add or change"). Its Bash tool can still write, so guard the plan:
+   before the call `cp <plan> <state_dir>/plan.before-review.md`; after it, the plan differs from the saved copy (`cmp`) →
    copy the saved one back and
    `mt assume "reverted the plan reviewer's edit to the plan" --why "the reviewer changes no files"`.
    Compare nothing else (no HEAD or `git status` check): during Plan `<toplevel>` is still the user's

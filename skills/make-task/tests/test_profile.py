@@ -3275,6 +3275,28 @@ TEMPLATE_EDITS = [
         "**Archive housekeeping is skipped under make-task.**",
         True,
     ),
+    # planning: tests guard named failures, not every task
+    ("plan tests guard named failures", "planning/commands/make.md", "**tests guard named failures**", True),
+    ("plan no mandatory tests", "planning/commands/make.md", "every task MUST include new/updated tests", False),
+    ("plan task no mandatory tests", "planning/commands/make.md", "Each task MUST end with writing/updating tests", False),
+    ("plan template no coverage check", "planning/commands/make.md", "verify test coverage meets project standard", False),
+    ("plan example test names failure", "planning/commands/make.md", "write test: [the user-visible failure it guards]", True),
+    ("plan enforcement listed tests", "planning/commands/make.md", "write the tests the task lists", True),
+    ("plan-review tests guard failures", "planning/agents/plan-review.md", "**Tests guard named failures**", True),
+    ("plan-review no mandatory tests", "planning/agents/plan-review.md", "**Tests are mandatory**", False),
+    ("plan-review no coverage count", "planning/agents/plan-review.md", "Missing test specifications", False),
+    (
+        "plan-review no-test reason not a finding",
+        "planning/agents/plan-review.md",
+        "A task with no new test and a stated reason is not a finding",
+        True,
+    ),
+    (
+        "exec task listed tests only",
+        "planning/skills/exec/references/prompts/task.md",
+        "Write the tests the Task section lists, and no others",
+        True,
+    ),
 ]
 
 

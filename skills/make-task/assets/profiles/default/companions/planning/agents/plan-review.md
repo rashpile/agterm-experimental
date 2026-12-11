@@ -36,8 +36,7 @@ Key rules from the plan template:
 - Each task = ONE logical unit (one function, one endpoint, one component)
 - Use specific descriptive names, not generic "[Core Logic]" or "[Implementation]"
 - Aim for ~5 checkboxes per task (more is OK if logically atomic)
-- Each task MUST end with writing/updating tests before moving to next
-- Tests are separate checklist items, not bundled with implementation
+- A test is its own checkbox naming the user-visible failure it guards; a task without one says why
 - "run tests - must pass before next task" present in each task
 
 ## Review Workflow
@@ -82,10 +81,12 @@ Patterns to detect:
 - Excessive layering
 - Complex where simple would work
 
-#### Testing Requirements (Critical)
+#### Testing (Critical)
 Per plan template rules:
-- Every task includes test writing as separate checklist items
-- Tests for success AND error cases specified
+- Each test checkbox names a failure a user would see that nothing cheaper shows (lost data, a race, a migration, the wrong target, a broken contract)
+- A bug fix starts with a test that reproduces the bug
+- Flag tests of labels, texts, menu contents, constants, versions, mock calls, one per field/flag/command, and more than two cases of a similar table
+- A task with no new test and a stated reason is not a finding
 - "run tests - must pass before next task" present
 - Test locations specified (path to test file)
 
@@ -145,10 +146,9 @@ Specific patterns detected that add unnecessary complexity:
 - [plan-review] **Task 4**: Proposes interface for single implementation - defer abstraction until needed
 - [plan-review] **Technical Details**: Custom error type hierarchy when simple wrapped errors suffice
 
-### Testing Coverage Assessment
-- Tasks with proper test requirements: X/Y
-- Missing test specifications: [list tasks]
-- Test-first (TDD) compliance: [yes/partial/no]
+### Testing Assessment
+- Tests that name no failure or test what the rules exclude: [list]
+- Named user-visible failures with no test: [list]
 
 ### Verdict
 **[APPROVE / NEEDS REVISION]**
@@ -164,7 +164,7 @@ Priority fixes before implementation:
 
 1. **Solve the actual problem** - Plans must address the stated problem, not adjacent issues
 2. **YAGNI ruthlessly** - Flag anything "for future flexibility" without current need
-3. **Tests are mandatory** - Every task must include test requirements
+3. **Tests guard named failures** - a test only where a user-visible failure needs one; no test with a reason is valid
 4. **Match existing patterns** - New code should look like it belongs in the codebase
 5. **Simple over clever** - Prefer straightforward solutions
 6. **Ask when unclear** - If plan context is ambiguous, ask user rather than guess
