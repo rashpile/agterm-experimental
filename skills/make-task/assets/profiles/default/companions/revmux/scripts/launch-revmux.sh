@@ -56,7 +56,7 @@ REVMUX_BIN=$(command -v revmux 2>/dev/null || true)
 if [ -z "$REVMUX_BIN" ]; then
     echo "error: revmux not found in PATH" >&2
     echo "install: brew install umputun/apps/revmux (macOS)" >&2
-    echo "     or: go install github.com/umputun/revmux/app@latest (installs as 'app', rename it)" >&2
+    echo "     or: go install github.com/umputun/revmux/app/revmux@latest" >&2
     echo "     or: git clone https://github.com/umputun/revmux.git && cd revmux && make install" >&2
     exit 127
 fi
@@ -95,7 +95,7 @@ if [ "$HAS_AUTO_EXIT" -eq 0 ] && [ "$AUTO_EXIT" != "0" ]; then
     REVMUX_CMD="$REVMUX_CMD $(sq "--auto-exit=$AUTO_EXIT")"
 fi
 
-# **revmux spawns claude and codex itself**, so resolving the revmux binary is not enough: the
+# **revmux spawns claude, codex, agy and opencode itself**, so resolving the revmux binary is not enough: the
 # overlay shell needs a PATH that reaches those too. Overlay backends (agterm, tmux display-popup,
 # kitty @ launch, zellij run) start children from a server or app process whose environment predates
 # the user's shell rc files, so a Homebrew or ~/.local/bin claude is otherwise simply not found and
@@ -105,13 +105,26 @@ fi
 # ANTHROPIC_API_KEY is deliberately NOT forwarded: an `env KEY=VAL` prefix puts the value in the
 # process argv where any `ps` can read it. revmux strips that variable from its children by default
 # anyway, so overlay runs use interactive subscription auth. Use headless mode for key-based auth.
+#
+# OPENCODE_CONFIG and OPENCODE_CONFIG_DIR name a file and a directory opencode loads even with project
+# config off. A relative one means a path from here, so it is anchored before the overlay shell changes
+# directory: left relative, it resolves wherever that shell happens to stand.
 ENV_PREFIX=" $(sq "PATH=$PATH")"
-for _name in HOME XDG_CONFIG_HOME CLAUDE_CONFIG_DIR CODEX_HOME TMPDIR; do
+for _name in HOME XDG_CONFIG_HOME XDG_DATA_HOME CLAUDE_CONFIG_DIR CODEX_HOME OPENCODE_CONFIG OPENCODE_CONFIG_DIR TMPDIR; do
     if [ "${!_name+x}" = x ]; then
-        ENV_PREFIX="$ENV_PREFIX $(sq "${_name}=${!_name}")"
+        _value=${!_name}
+        case "$_name" in
+            OPENCODE_CONFIG | OPENCODE_CONFIG_DIR)
+                case "$_value" in
+                    "" | /*) ;;
+                    *) _value="$PWD/$_value" ;;
+                esac
+                ;;
+        esac
+        ENV_PREFIX="$ENV_PREFIX $(sq "${_name}=${_value}")"
     fi
 done
-unset _name
+unset _name _value
 REVMUX_CMD="/usr/bin/env$ENV_PREFIX $REVMUX_CMD"
 
 # the report is revmux's stdout and nothing else is, so redirecting it captures exactly the report
@@ -164,7 +177,7 @@ write_fifo_rc_cmd() {
 
 # claim this round's sentinel path and arm the cleanup for every artifact the round creates. Every
 # sentinel backend opens with this, so the set of files a round makes and the set its trap removes are
-# stated once rather than eight times - which is how the iTerm2 trap came to name a .pid file nothing
+# stated once rather than nine times - which is how the iTerm2 trap came to name a .pid file nothing
 # on that path ever wrote. LAUNCH_SCRIPT is cleared here so the trap is safe under `set -u` for the
 # backends that never make one, and so it cannot outlive the round that did.
 new_sentinel() {
@@ -278,6 +291,28 @@ OVERLAY_TITLE="rm: ${DIR_NAME}${TITLE_TASK:+ [$TITLE_TASK]}"
 POPUP_W="${REVMUX_POPUP_WIDTH:-90%}"
 POPUP_H="${REVMUX_POPUP_HEIGHT:-90%}"
 
+# rex: a split beside the agent's own block; rex closes the block when revmux exits. Checked before
+# the agterm recovery below: a rex server started from an agterm shell passes AGTERM_* to its blocks,
+# and the recovery can match an agterm session on the same checkout. The split does not take focus,
+# because the reader watches it while typing to the agent. The session and block are explicit so rex
+# never acts on the focused block of another session.
+if [ "${TERM_PROGRAM:-}" = "rex" ] && [ -n "${REX_SESSION:-}" ] && [ -n "${REX_BLOCK:-}" ]; then
+    if ! command -v rex >/dev/null 2>&1; then
+        echo "error: rex session detected but rex CLI not found" >&2
+        exit "$RC_LAUNCH_FAIL"
+    fi
+    new_sentinel
+    # stdout carries the creation result, which must not land in front of the report
+    if ! rex split -s "$REX_SESSION" -b "$REX_BLOCK" --split=right --cwd "$CWD" --label "$OVERLAY_TITLE" \
+            --focus=false --shell=none -- sh -c "$(write_rc_cmd "$SENTINEL")" >/dev/null; then
+        echo "error: rex split failed" >&2
+        exit "$RC_LAUNCH_FAIL"
+    fi
+    await_sentinel "$SENTINEL" || print_report_and_exit "$RC_LAUNCH_FAIL"
+    rc=$(read_rc "$SENTINEL")
+    print_report_and_exit "${rc:-$RC_LAUNCH_FAIL}"
+fi
+
 # the agtermctl belonging to the RUNNING app, which is not always the one on PATH. agterm exports
 # GHOSTTY_BIN_DIR pointing into its own bundle, and a second install earlier in PATH answers
 # `command -v` while $AGTERM_SOCKET still reaches this one. That CLI is then version-skewed against
@@ -340,7 +375,7 @@ recover_agterm_context
 # --block would surface as an exit code in revmux's own 0/1/2 vocabulary - so ask the CLI rather than
 # assume, and fall back to the floating panel every version has.
 agterm_supports_pane_overlay() {
-    "$AGTERMCTL" session overlay open --help 2>/dev/null | grep -q -- '--pane'
+    grep -q -- '--pane' <<<"$("$AGTERMCTL" session overlay open --help 2>/dev/null)"
 }
 
 # the calling session's split state and its own solid background color, read in one tree call and
@@ -411,8 +446,8 @@ agterm_overlay_tint() {
 
 # agterm: `session overlay open --block` runs revmux over the agent's own session and blocks until it
 # exits, returning revmux's exit code directly - so no sentinel file is needed, unlike every backend
-# below. Checked first so an agterm session uses its native overlay even when a multiplexer is also
-# present. --cwd pins the overlay to the launcher's directory instead of the agent session's own.
+# below. Checked after rex so an agterm session uses its native overlay even when a multiplexer is
+# also present. --cwd pins the overlay to the launcher's directory instead of the agent session's own.
 if [ -n "${AGTERM_SESSION_ID:-}" ] && [ -n "$AGTERMCTL" ]; then
     # Mark the session active for the duration. Deliberately `active` and not `blocked --blink`,
     # which is what an interactive tool would set: a review is work in progress, not a prompt waiting
@@ -470,7 +505,7 @@ if [ -n "${AGTERM_SESSION_ID:-}" ] && [ -n "$AGTERMCTL" ]; then
     # report, which is also what revmux writes when it exits 2 on a failed archive write - retrying
     # there would run the whole review a second time.
     if [ "$rc" -ne 0 ] && [ "${AGTERM_GEOMETRY[0]}" = "--pane" ] &&
-        printf '%s' "$AGTERM_ERR" | grep -qE 'pane overlay already open|pane not visible'; then
+        grep -qE 'pane overlay already open|pane not visible' <<<"$AGTERM_ERR"; then
         rc=0
         agt session overlay open "$REVMUX_CMD" --target "$AGTERM_SESSION_ID" \
             --cwd "$CWD" --size-percent "${REVMUX_AGTERM_PERCENT:-80}" \
@@ -623,7 +658,7 @@ if is_cmux_session; then
         exit "$RC_LAUNCH_FAIL"
     fi
     new_sentinel
-    new_launch_script "$(write_rc_cmd "$SENTINEL")"
+    new_launch_script "$(write_rc_cmd "$SENTINEL" "$CWD")"
 
     CMUX_NEW=$(cmux new-split down 2>&1) || true
     CMUX_SURF=$(echo "$CMUX_NEW" | grep -o 'surface:[0-9]*' | head -1 || true)
@@ -789,6 +824,6 @@ if [ "${INSIDE_EMACS:-}" = "vterm" ] && command -v emacsclient >/dev/null 2>&1; 
     print_report_and_exit "${rc:-$RC_LAUNCH_FAIL}"
 fi
 
-echo "error: no overlay terminal available (requires agterm, tmux, zellij, herdr, kitty, wezterm, cmux, ghostty, iTerm2, or emacs vterm)" >&2
+echo "error: no overlay terminal available (requires rex, agterm, tmux, zellij, herdr, kitty, wezterm, cmux, ghostty, iTerm2, or emacs vterm)" >&2
 echo "hint: run revmux directly with --no-tui for headless mode" >&2
 exit "$RC_LAUNCH_FAIL"

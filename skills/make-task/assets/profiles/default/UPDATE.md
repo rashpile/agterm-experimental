@@ -2,7 +2,7 @@
 companions:
   brainstorm: {source: 'plugin:brainstorm@umputun-cc-thingz', version: 2.2.2+c35eda1c9910}
   planning: {source: 'plugin:planning@umputun-cc-thingz', version: 3.8.4+dd01fa7f1815}
-  revmux: {source: 'plugin:revmux@revmux:.claude-plugin/skills/revmux', version: 0.5.5+a85cbb8d57e0}
+  revmux: {source: 'plugin:revmux@revmux:.claude-plugin/skills/revmux', version: 0.6.0+311d4f69065c}
 ---
 
 ## Preferences
@@ -36,14 +36,14 @@ companions:
 ### revmux
 
 - `SKILL.md` non-negotiable 0, new last lines: under make-task the answer the user gives is make-task's own question, not this skill's; no round ends on a `present.md` turn and the leftovers question replaces the loop's closing question. make-task asks the user only through its own questions, and Step 6 no longer ends a round on a question.
-- `SKILL.md` Step 0, new first paragraph: preflight already ran, bare, when the orchestrator started; it runs once more before round 1 with round 1's profile. make-task checks revmux at its start so a missing tool is settled during brainstorm, and the profile run catches a roster binary the bare check does not cover.
-- `SKILL.md` Step 0.5, new paragraph: never create or offer the project profile; an empty `paths.profile_fallback` is recorded as an assumption (generic calibration), and no round-local `input/profile.md` is written. make-task asks nothing during review, and a profile written mid-run would set the review standard of the user's repository unasked.
-- `SKILL.md` Step 1, new first paragraph: the scope is fixed to `git diff <review_base>..HEAD` with every exclusion earlier rounds carried, never asked; `review_base` comes from the orchestrator. The review covers the whole task's work, not a range picked from the table.
-- `SKILL.md` Step 3, new first paragraph: the profile is chosen without asking, round 1 by the Step 3 table and later rounds by `references/loop.md`; the questions in Step 3 and Step 7 are not asked. make-task asks nothing during review.
-- `SKILL.md` Step 4, new first paragraph: headless only, never the overlay, and no question; the orchestrator launches and waits with its own commands. make-task's dashboard is the progress view and its wait blocks until the round ends.
-- `SKILL.md` Step 6, new first paragraph: no question and no `present.md` turn; each round is reported in one plain line with the combined tags. make-task authorized the loop, and its leftovers question is the one question after it.
+- `SKILL.md` Step 0, new first paragraph: preflight already ran, bare, when the orchestrator started; it runs once more before round 1 with round 1's profile; the rules check (`references/invocation.md`, "A branch that edits its own review rules") does not run. make-task checks revmux at its start so a missing tool is settled during brainstorm, and the profile run catches a roster binary the bare check does not cover; the task's commits never touch `.revmux/` and revmux runs from the main checkout, so the rules a round loads are the user's own.
+- `SKILL.md` Step 0.5, new second paragraph: never create or offer the project profile; an empty `paths.profile_fallback` is recorded as an assumption (generic calibration), and no round-local `input/profile.md` is written. make-task asks nothing during review, and a profile written mid-run would set the review standard of the user's repository unasked.
+- `SKILL.md` Step 1, new first paragraph: the scope is fixed to `git diff <review_base>..HEAD`, pinned to hashes as Step 1 pins a committed range, with every exclusion earlier rounds carried, never asked; `review_base` comes from the orchestrator. The review covers the whole task's work, not a range picked from the table.
+- `SKILL.md` Step 3, new first paragraph: the profile is chosen without asking, round 1 by `references/invocation.md` "Choosing a profile" and later rounds by `references/loop.md`; the questions in Step 3 and Step 7 are not asked. make-task asks nothing during review.
+- `SKILL.md` Step 4, new first paragraph: headless only, never the overlay, no progress feed (`Monitor`), and no question; the orchestrator launches and waits with its own commands. make-task's dashboard is the progress view and its wait blocks until the round ends.
+- `SKILL.md` Step 6, new first paragraph: no question, no `present.md` turn and no archive check; each round is reported in one plain line with the combined tags `references/present.md` defines. make-task authorized the loop, and its leftovers question is the one question after it.
 - `references/loop.md` "Before starting", new bullet: the rounds review the diff from `review_base`, not from the starting commit. Same rule as SKILL.md Step 1.
-- `references/loop.md` "The iteration" step 4, new last sentence: the cumulative diff starts at `review_base`, not at the starting commit. Same rule as SKILL.md Step 1.
+- `references/loop.md` "The iteration" step 4, new last sentence: the cumulative diff starts at `review_base`, not at the starting commit, and the rules check does not run. Same rules as SKILL.md Steps 0 and 1.
 - `references/loop.md` "Stopping", new paragraph before the closing question: it is not asked, make-task's leftovers question replaces it at whichever stop leaves something open. make-task asks the user only through its own questions.
 - `references/loop.md` "Stopping", new paragraph after the closing question: when the leftovers question's answer is to fix, one confirming round under `final` follows the fix, deliberately overriding "no review round runs after that question"; its report is final. A fix nobody reviewed would end the run on an unreviewed tree.
 - `references/loop.md` "Stopping", new last paragraph: archive housekeeping is skipped, and the final report says so. Cleaning the user's archive is a question make-task does not ask.

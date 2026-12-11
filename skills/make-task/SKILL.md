@@ -901,6 +901,9 @@ drop them:
   `(cd <main_checkout> && bash <review_scripts>/preflight.sh <profile>)`, and, when `<review_confirming>`
   is another profile, with `<review_confirming>` too (it reports a profile `revmux config` does not
   know); failure → Errors row for revmux exit 2. The linked-worktree notice becomes `mt event "<notice>"`.
+  The rules check (`references/invocation.md`, "A branch that edits its own review rules") never runs:
+  the task's commits never stage `.revmux/` (Harness addendum) and every revmux command runs from the
+  main checkout (Where revmux runs), whose `.revmux/` is the user's own; no base checkout is made.
 - **Step 0.5**: never create or offer the project profile (`.revmux/profile.md`) and never write a
   round-local `input/profile.md`: either would set the review standard of the user's repository unasked.
   If `revmux config` shows no `paths.profile_fallback`,

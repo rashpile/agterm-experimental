@@ -26,20 +26,30 @@ Prefer JSON when a model consumes it. Use `--markdown` only for output going str
      "severity": "major", "confidence": 90,
      "title": "…", "body": "…", "fix": "…",
      "sources": ["bugs+impl", "adversarial"], "lenses": ["bugs", "adversarial"],
-     "verdict": "confirmed"}
+     "verdict": "confirmed", "reason": "…"}
   ],
-  "open_questions": [], "pre_existing": [], "immaterial": [],
+  "open_questions": [], "pre_existing": [], "immaterial": [], "rejected": [],
   "stats": {
     "started_at": "2026-07-26T16:02:11Z", "finished_at": "2026-07-26T16:07:44Z",
     "duration_ms": 333000, "tokens": 184920,
-    "stages": [{"name": "find", "duration_ms": 201000},
-               {"name": "synthesis", "duration_ms": 62000,
+    "stages": [{"name": "find", "duration_ms": 201000, "tokens": 141200},
+               {"name": "synthesis", "duration_ms": 62000, "tokens": 25270,
+                "executor": "claude", "model": "opus", "effort": "high"},
+               {"name": "verify", "duration_ms": 68000, "tokens": 18450,
                 "executor": "claude", "model": "opus", "effort": "high"}]
   }
 }
 ```
 
-Empty lists are arrays, never `null`.
+Empty lists are arrays, never `null`. The `agents` list above is shortened to its first entry; a real run
+lists every roster agent, and their tokens add up to find's.
+
+Each `stats.stages` entry carries the tokens that stage's CLI reported, failed attempts included, and
+find's is the sum of its agents', so the entries add up to the run total exactly. A skipped stage has no
+entry. The report's `stats.stages` lists every stage that ran, with the run total in `stats.tokens`, and
+`manifest.json` repeats it as its top-level `stages`, with the run total in its top-level `tokens`. A stage snapshot is written as its own stage finishes, so it lists only the stages
+done by then, and its entries add up to its own `stats.tokens`. Counts are not the same quantity across executors, and find's may add up
+claude, codex, agy and opencode agents together, so compare stage counts only within one executor.
 
 ## Check `sources` before reading `findings`
 
@@ -66,6 +76,7 @@ settles which: the round's `agents/<name>.*` tee is a few bytes when it could no
 
 `requested_model` vs `actual_model`: `claude --model` can be silently ignored, so a model pin is a
 claim until read back. A mismatch does not invalidate the review but explains a shallow one.
+An empty `actual_model` on an opencode agent is not a mismatch: its stream names no model.
 
 ## Findings
 
@@ -78,6 +89,7 @@ claim until read back. A mismatch does not invalidate the review but explains a 
 | `title` | the claim, one line |
 | `body` | the argument — trigger and consequence |
 | `fix` | the suggested change |
+| `reason` | the verifier's one-line account of its verdict; empty when verification did not run |
 | `sources` | **agent names** that raised it |
 | `lenses` | **lens names** it was raised under |
 | `verdict` | verify's judgment |
@@ -100,14 +112,14 @@ Go stamps `sources` after parsing; no schema exposes it to the model.
 |---|---|
 | `confirmed` | act on it |
 | `refined` | act on it; the body is the corrected version |
-| `rejected` | do not act on it |
+| `rejected` | do not act on it; report it separately with its `reason` so a wrong rejection can be caught |
 | `immaterial` | do not act on it; report it separately so the dismissal can be audited |
 | `pre_existing` | report separately, not this change's responsibility |
 | `unverified` | verify was skipped; every finding is unchecked, say so |
 
-`immaterial` and `pre_existing` move out of `findings` into their own top-level lists. `rejected` gets no
-list — a finding the verifier judged not real is dropped, and only the stage snapshots in the archive
-still hold it.
+`rejected`, `immaterial` and `pre_existing` move out of `findings` into their own top-level lists, and
+none of them gates. `reason` is the verifier's one-line account of its verdict when it gave one, and
+is empty when it gave none, verification was skipped, or its group failed.
 
 ## The other lists
 
@@ -116,6 +128,8 @@ still hold it.
 - `immaterial` — real, and judged not worth acting on. Report it as its own short section and keep it out
   of the actionable count. It is where a wrong dismissal hides, and the reader is the only one who can
   catch one.
+- `rejected` — the verifier judged it not real. Report it as its own short section with its `reason`:
+  a rejection is the one verdict that removes a finding outright, so a wrong one costs a real bug.
 
 ## Reporting to a human
 
@@ -152,7 +166,8 @@ Every artifact lands in the round directory — the `round_dir` `revmux new` rep
 ```
 02-after-fix/
 ├── input/                    the scope, goal, profile and context this round was reviewed against
-├── manifest.json             roster, prompt provenance + hashes, requested vs actual model, timings
+├── manifest.json             roster, prompt provenance + hashes, requested vs actual model,
+│                             per-agent and per-stage tokens, timings
 ├── prompts/
 │   ├── agents/               composed prompt per agent, post-substitution
 │   ├── stages/               synthesis.md, verify-<group>.md
@@ -161,7 +176,7 @@ Every artifact lands in the round directory — the `round_dir` `revmux new` rep
 │   ├── 1-found.json
 │   ├── 2-synthesized.json
 │   └── 3-verified.json       absent when the stage was skipped
-├── events.jsonl              stalls, retries, degrades, stage transitions
+├── events.jsonl              what resolved, stalls, retries, degrades, stage transitions, a cancel
 ├── agents/
 │   ├── bugs+impl.jsonl       claude stream-json
 │   ├── bugs+impl.retry.jsonl second attempt when one was retried
@@ -180,7 +195,7 @@ the recovery path when a run's stdout was lost.
 | why did this agent report nothing? | `agents/<name>.jsonl` |
 | did an agent stall or get retried? | `events.jsonl`, plus a `<name>.retry.jsonl` |
 | did synthesis drop something real? | the `dropped` event in `events.jsonl` — it carries the findings themselves |
-| did verify reject wrongly? | `stages/2-synthesized.json` vs `3-verified.json` |
+| did verify reject wrongly? | `rejected` in `findings.json`, each with its `reason`; a round written before that field: `stages/2-synthesized.json` vs `3-verified.json` |
 | what was this agent asked? | `prompts/agents/<name>.md` |
 | which lens text, from which layer? | `manifest.json` |
 | what calibrated this round? | `input/profile.md`, or `prompts/input-profile.md` when it inherited the project's |
