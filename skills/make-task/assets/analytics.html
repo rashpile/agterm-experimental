@@ -197,8 +197,14 @@
     return (items.length > 1 ? legend(items) : '') + s + '</svg>';
   }
 
-  const PHASES = ['Brainstorm', 'Plan', 'Execute', 'Review', 'Finalize', 'Completion', 'Reviewers'];
-  function phaseOf(name) { return name === 'Start' ? 'Brainstorm' : PHASES.includes(name) ? name : 'Completion'; }
+  // the stack's segments, bottom up: [the state's phase or "Reviewers" (the revmux processes), the name drawn, the
+  // colour]. The two parts of review sit together in one hue, the reviewers' a tint of it: they are one stage paid
+  // for in two places, the session's review phase and the processes revmux starts outside it.
+  const tint = c => `color-mix(in srgb, ${c} 50%, var(--bg))`;
+  const PHASES = [['Brainstorm', 'Brainstorm', color(1)], ['Plan', 'Plan', color(2)], ['Execute', 'Execute', color(3)],
+    ['Review', 'Review: session', color(4)], ['Reviewers', 'Review: reviewers', tint(color(4))], ['Finalize', 'Finalize', color(5)],
+    ['Completion', 'Completion', color(6)]];
+  function phaseOf(name) { return name === 'Start' ? 'Brainstorm' : PHASES.some(p => p[0] === name && name !== 'Reviewers') ? name : 'Completion'; }
   function byWeek(runs) {
     const weeks = new Map();
     runs.forEach(r => { const w = weekOf(r.t); if (!weeks.has(w)) weeks.set(w, []); weeks.get(w).push(r); });
@@ -230,11 +236,11 @@
 
   function phaseChart(runs) {
     const rows = byWeek(runs.filter(r => r.session !== null && r.complete)).map(([w, rs]) => {
-      const sums = Object.fromEntries(PHASES.map(p => [p, 0]));
+      const sums = Object.fromEntries(PHASES.map(p => [p[0], 0]));
       rs.forEach(r => { r.phases.forEach(p => { sums[phaseOf(p.name)] += num(p.orchestrator) + num(p.subagents); }); sums.Reviewers += r.review; });
-      return { label: day(w), sub: `n=${rs.length}`, parts: PHASES.map((p, i) => ({ name: p, v: sums[p] / rs.length, color: color(i + 1) })) };
+      return { label: day(w), sub: `n=${rs.length}`, parts: PHASES.map(p => ({ name: p[1], v: sums[p[0]] / rs.length, color: p[2] })) };
     });
-    return legend(PHASES.map((p, i) => [p, color(i + 1)])) + columns(rows, fmtTok, 'Mean tokens of a run by phase, per week');
+    return legend(PHASES.map(p => [p[1], p[2]])) + columns(rows, fmtTok, 'Mean tokens of a run by phase, per week');
   }
 
   function findingsChart(runs) {
@@ -405,7 +411,7 @@
         `${tile(fmtN(s.rounds, 1), 'review rounds, mean')}${tile(fmtPct(s.rework), 'rewritten in review')}</div>` +
       `<section class="card"><div class="cardhead"><h2>Runs over time</h2>${seg('metric', Object.entries(METRICS).map(([k, m]) => [k, m.label]), view.metric)}</div>` +
         `<p class="sub">One dot a run (${esc(METRICS[view.metric].what)}); the line is the median of nine runs around each; a dashed line is a commit of the skill; colour is the orchestrator's model.</p>${timeline(runs)}</section>` +
-      `<section class="card"><h2>Where the tokens go</h2><p class="sub">Mean tokens of a finished run by phase, per week. Reviewers are the revmux processes, outside the session.</p>${phaseChart(runs)}</section>` +
+      `<section class="card"><h2>Where the tokens go</h2><p class="sub">Mean tokens of a finished run by phase, per week. Review has two parts: "session" is the session's review phase (the orchestrator, preparing rounds, fixing findings), "reviewers" the revmux processes that run outside the session.</p>${phaseChart(runs)}</section>` +
       `<section class="card"><h2>Phases</h2><p class="sub">Medians over finished runs. The orchestrator's prompt is what it carries into each of its turns: it only grows through a run.</p>${phasesTable(runs)}</section>` +
       `<section class="card"><h2>Before the first edit</h2><p class="sub">Mean tokens of one launch of an agent, split at its first edit of a file: what it spends finding its way. n counts the launches that edited.</p>${coldChart(runs)}</section>` +
       `<section class="card"><h2>Tokens against the size of the change</h2><p class="sub">Both axes are logarithmic. A run above the cloud cost more than its diff explains.</p>${scatter(runs)}</section>` +
