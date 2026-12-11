@@ -897,6 +897,9 @@ copy already carries make-task's other changes to revmux (`assets/profiles/defau
 `## Changes`); the two that touch the user's data are repeated here, so a replaced or merged copy cannot
 drop them:
 
+- **References**: from the review copy read `<review_entry>`, `references/loop.md` and
+  `references/round.md` only; never `references/invocation.md`. The overrides here and the copy's make-task
+  paragraphs settle what the other references would.
 - **Step 0**: before round 1 run preflight again with the profile round 1 will use:
   `(cd <main_checkout> && bash <review_scripts>/preflight.sh <profile>)`, and, when `<review_confirming>`
   is another profile, with `<review_confirming>` too (it reports a profile `revmux config` does not

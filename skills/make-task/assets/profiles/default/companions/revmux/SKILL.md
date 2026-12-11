@@ -72,6 +72,11 @@ same flags. A call without them reads or writes another archive. `task-state.sh`
 
 **Read the section a step or mode names before acting on it; stop if it cannot be read.**
 
+**Under make-task read only `references/loop.md` and `references/round.md` of this skill's references**: the
+make-task paragraphs below settle what the others would (preflight arguments, profile, report shape, the
+turn, fixes, archive). Never `references/invocation.md`; `references/task-dir.md` only when the round's
+subagent reports something it could not resolve.
+
 ### Step 0: Preflight
 
 **Under make-task preflight already ran**, bare, when the orchestrator started. Run it once more before
@@ -192,8 +197,7 @@ numbers feed Step 4's one-line announcement.
 
 ### Step 3: Choose profile and flags
 
-**Under make-task the profile is chosen without asking**, in every round: round 1 by
-`references/invocation.md`, "Choosing a profile" (`comprehensive` for a real change),
+**Under make-task the profile is chosen without asking**, in every round: round 1 `comprehensive`,
 later rounds by `references/loop.md` (`final` when the fixes stayed inside what the last round flagged
 or were documentation only, `comprehensive` when they spilled into tests or structure).
 The questions in this step and in Step 7 are the standalone skill's: do not ask them.
@@ -295,8 +299,9 @@ lens names and is informational. One agent flagging under two lenses is still on
 ### Step 6: Present, then propose
 
 **Under make-task: no question and no `present.md` turn.** make-task authorized the loop. Report each
-round in one plain line with the combined tags `references/present.md` puts on a finding, as
-`references/loop.md` "While it runs" shows ("round 2: 3 findings, fixing 1 [code, major] …"), and go on.
+round in one plain line with the combined `[surface, severity]` tags (surface `code`, `comments`, `docs`,
+`tests` or another lowercase word; severity the finding's `severity`), as `references/loop.md` "While it
+runs" shows ("round 2: 3 findings, fixing 1 [code, major] …"), and go on.
 The question, the loop offer and the archive check below are the standalone skill's.
 
 **Read `references/present.md` now, even if read earlier, and write the turn to its code-review skeleton**:

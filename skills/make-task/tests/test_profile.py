@@ -3309,7 +3309,7 @@ TEMPLATE_EDITS = [
     ("revmux headless only", "revmux/SKILL.md", "**Under make-task: headless only, never the overlay**", True),
     # revmux Step 6: no question, no present.md turn, one line per round
     ("revmux no present turn", "revmux/SKILL.md", "**Under make-task: no question and no `present.md` turn.**", True),
-    ("revmux one-line round report", "revmux/SKILL.md", "round in one plain line with the combined tags `references/present.md` puts on a finding", True),
+    ("revmux one-line round report", "revmux/SKILL.md", "round in one plain line with the combined `[surface, severity]` tags", True),
     # revmux loop.md: the rounds review from review_base, not the starting commit
     (
         "revmux loop scope from review_base",
@@ -3355,6 +3355,8 @@ TEMPLATE_EDITS = [
         True,
     ),
     ("revmux no progress feed", "revmux/SKILL.md", "with no progress feed (no `Monitor`)", True),
+    ("revmux references read", "revmux/SKILL.md", "Never `references/invocation.md`;", True),
+    ("revmux round 1 comprehensive", "revmux/SKILL.md", "in every round: round 1 `comprehensive`,", True),
     ("revmux loop no rules check", "revmux/references/loop.md", "and the rules\n   check does not run", True),
     # revmux loop.md: archive housekeeping skipped
     (
