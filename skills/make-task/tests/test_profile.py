@@ -185,6 +185,7 @@ PROFILE_COMMAND_ARGS = {
     "install-default": [],
     "import": ["extra", "--source", "local"],
     "outdated": [],
+    "tools": [],
     "fetch": ["planning"],
     "accept": ["planning", "--expect", "sha256:0"],
     "raise-schema": [],
@@ -2106,6 +2107,85 @@ def test_outdated_git_only_with_network(mt: Callable[..., Result], isolate: Env,
     assert profile(mt, "accept", "x", "--expect", fetched["tree"], "--profile", "p")[0].code == 0
     assert (d / "companions" / "x" / "notes.txt").read_text() == "a new commit\n"
     assert outdated(mt, "--network", "--profile", "p")["current"] == ["x"]
+
+
+# ---------------------------------------------------------------- tools
+
+
+def write_release(isolate: Env, tag: str) -> None:
+    """revmux's latest release as GitHub's API serves it, in the file:// dir MT_RELEASES_API points at."""
+    latest = isolate.tmp / "releases" / "repos" / "umputun" / "revmux" / "releases" / "latest"
+    latest.parent.mkdir(parents=True, exist_ok=True)
+    latest.write_text(json.dumps({"tag_name": tag, "html_url": f"https://example.invalid/releases/{tag}"}))
+
+
+def install_revmux(isolate: Env, version_line: str, *, cask: str | None = None) -> None:
+    """Replace the PATH stub with a revmux printing version_line; with cask, a Homebrew-style link into Caskroom."""
+    stub = isolate.tmp / "bin" / "revmux"
+    stub.unlink()
+    script = f"#!/bin/sh\necho '{version_line}'\n"
+    if cask is None:
+        write_exec(stub, script)
+        return
+    target = isolate.tmp / "Caskroom" / "revmux" / cask / "revmux"
+    write_exec(target, script)
+    stub.symlink_to(target)
+
+
+def tools(mt: Callable[..., Result]) -> dict[str, Any]:
+    r, out = profile(mt, "tools")
+    assert r.code == 0, r.err
+    assert out is not None
+    return out
+
+
+def test_tools_offers_the_brew_upgrade_for_a_revmux_behind_its_release(
+    mt: Callable[..., Result], isolate: Env, profile_factory: Factory
+) -> None:
+    profile_factory()
+    write_release(isolate, "v0.4.1")
+    install_revmux(isolate, "revmux v0.4.0-abc1234-20261101T000000", cask="0.4.0")
+    out = tools(mt)
+    assert (out["skipped"], out["errors"]) == ([], [])
+    [tool] = out["tools"]
+    assert tool == {
+        "command": "revmux",
+        "path": str(isolate.tmp / "bin" / "revmux"),
+        "installed": "revmux v0.4.0-abc1234-20261101T000000",
+        "version": "0.4.0",
+        "latest": "v0.4.1",
+        "release": "https://example.invalid/releases/v0.4.1",
+        "status": "outdated",
+        "brew": True,
+        "upgrade": "brew upgrade --cask umputun/apps/revmux",
+        "install": "brew install umputun/apps/revmux",
+    }
+
+    install_revmux(isolate, "revmux v0.4.1-2c956ae-20261201T072430", cask="0.4.1")
+    [tool] = tools(mt)["tools"]
+    assert (tool["status"], tool["upgrade"]) == ("current", None)
+
+
+def test_tools_local_revmux_build_gets_no_upgrade_command(
+    mt: Callable[..., Result], isolate: Env, profile_factory: Factory
+) -> None:
+    profile_factory()
+    write_release(isolate, "v0.4.1")
+    install_revmux(isolate, "revmux master-a85cbb8-20261025T221830")
+    [tool] = tools(mt)["tools"]
+    assert (tool["status"], tool["version"], tool["brew"], tool["upgrade"]) == ("unknown", None, False, None)
+    assert tool["install"] == "brew install umputun/apps/revmux"
+
+
+def test_tools_unreachable_release_is_reported_not_fatal(
+    mt: Callable[..., Result], isolate: Env, profile_factory: Factory
+) -> None:
+    profile_factory()
+    out = tools(mt)
+    assert out["tools"] == []
+    [err] = out["errors"]
+    assert err["command"] == "revmux"
+    assert "latest release of umputun/revmux" in err["error"]
 
 
 def test_outdated_git_annotated_tag_compares_the_commit(

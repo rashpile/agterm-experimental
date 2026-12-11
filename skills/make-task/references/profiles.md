@@ -315,7 +315,18 @@ between runs.
    edit the `schema:` line yourself: it says the copies carry what this make-task relies on.
 6. Ask whether to change the workflow too: `no` (recommended) or `yes`. `yes` → The interview, which ends
    with the check. `no` → `mt profile check --profile <name>`, handled like the interview's step 5.
-7. Continue at SKILL.md Start step 0.4 (`mt profile check`); with no task text make-task stops after this
+7. **Tools.** `mt profile tools --profile <name>` looks up the latest release of each command the phases
+   `require` (revmux) and prints `tools`, `skipped` and `errors`. Each `errors` entry (no network, no
+   release) → one line; the tool stays as it is. Each entry of `tools`, by its `status`:
+   - `current` → nothing.
+   - `outdated` → one line with `installed`, `latest` and `release`, and ask `update` (recommended) or
+     `skip`. `update` with `upgrade` set (Homebrew installed it) → run `upgrade`; a refused command → give it
+     to the user to run as `! <upgrade>`. Then `<command> --version` shows the new version. `upgrade` null
+     (installed another way) → name `release` and `install`, the Homebrew install, and run nothing.
+   - `unknown` (a local build whose `--version` names no release) → one line: what `installed` prints,
+     `latest`, `release`, and `install` as the way to the release. Ask nothing.
+   - `missing` → one line with `install`.
+8. Continue at SKILL.md Start step 0.4 (`mt profile check`); with no task text make-task stops after this
    flow instead (Start step 0.3), with no run.
 
 A `make-task:default/<id>` update brings make-task's edits and the upstream fixes together: the template

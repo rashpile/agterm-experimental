@@ -759,6 +759,7 @@ def test_profiles_md_calls_only_mt_profile_commands() -> None:
         "import",
         "check",
         "outdated",
+        "tools",
         "fetch",
         "accept",
         "raise-schema",

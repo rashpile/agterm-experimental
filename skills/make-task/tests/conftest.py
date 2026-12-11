@@ -138,6 +138,9 @@ def isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Env:
     revmux_root = plugins_dir / "cache" / "revmux" / "revmux" / "0.5.5"
     revmux_root.mkdir(parents=True)
     monkeypatch.setenv("MT_PLUGINS_JSON", str(plugins_json))
+    # `mt profile tools` reads releases from this file:// dir, never from GitHub; a test writes
+    # releases/repos/<owner>/<repo>/releases/latest itself
+    monkeypatch.setenv("MT_RELEASES_API", (tmp_path / "releases").as_uri())
 
     bindir = tmp_path / "bin"
     # a profile's review phase `requires: [revmux]`; the stub keeps that check quiet (it never runs a review)
