@@ -168,10 +168,15 @@ PALETTE = {
     "light": {
         "bg": "#ffffff", "fg": "#1f2328", "run": "#0969da", "ok": "#1a7f37",
         "warn": "#9a6700", "bad": "#cf222e", "you": "#8250df",
+        # the chart series of the analytics page
+        "s1": "#257de0", "s2": "#f47230", "s3": "#00b894", "s4": "#f2a600", "s5": "#ee7fac", "s6": "#008a17",
+        "s7": "#6a4ce2",
     },
     "dark": {
         "bg": "#16181d", "fg": "#e6e8eb", "run": "#58a6ff", "ok": "#3fb950",
         "warn": "#d29922", "bad": "#f85149", "you": "#bc8cff",
+        "s1": "#338ced", "s2": "#e76624", "s3": "#00a888", "s4": "#d28e05", "s5": "#e24d8b", "s6": "#0aac23",
+        "s7": "#9887ef",
     },
 }  # fmt: skip
 
@@ -221,7 +226,7 @@ def test_theme_css_declares_no_agterm_variable():
 # ---------------------------------------------------------------- the pages
 
 # each page and where it sits: the run dir (dashboard, viewer), the state root (index), <run>/artifacts (doc)
-PAGES = {"dashboard.html": "", "viewer.html": "", "index.html": "", "doc.html": "../"}
+PAGES = {"dashboard.html": "", "viewer.html": "", "index.html": "", "analytics.html": "", "doc.html": "../"}
 GRUVBOX = ("#1d2021", "#ebdbb2", "#83a598", "#b8bb26", "#fabd2f", "#fb4934", "#d3869b")
 WEB_APP_TAGS = (
     '<meta name="apple-mobile-web-app-capable" content="yes">',

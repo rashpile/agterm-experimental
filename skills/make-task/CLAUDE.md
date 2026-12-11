@@ -57,6 +57,12 @@ and has its home paths scrubbed.
   buttons open them), `assets/doc.html` (the static page `render_artifact` fills for each artifact) and
   `assets/index.html` (the page of all runs; `mt init` copies it into the state root, it re-injects
   `index.js`, `window.mtIndex(<json>)`, which `save()` writes).
+- `assets/analytics.html` is the page of the runs' numbers, in the state root beside `index.html` (`mt init` and
+  `mt serve` write it with the theme files; the index links it as "Analytics"). It injects `analytics.js`
+  (`window.mtAnalytics(<json>)`) once and never polls: the numbers change once a run. Its charts are SVG the
+  script writes, a mark's `data-tip` its tooltip. The chart series are `--s1`..`--s7` of `theme.css`, a fixed
+  order checked for colour-blind readers on both backgrounds: add no series colour in the page, and keep
+  `--ok`, `--warn` and `--bad` for states (severity), never for a series.
 - `dashboard.html` runs in agterm and in a plain browser (`mt serve` or `file://`), told apart by
   `window.agterm`. Without it, file buttons are links and the agterm-only buttons are left out; a browser-only
   change leaves agterm's markup and behaviour as they were (`test_agterm.py` covers both). A dashboard loaded with

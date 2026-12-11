@@ -162,8 +162,9 @@ every kind summed) per reviewer, and each claude reviewer's tokens by kind from 
 of agents/<name>.jsonl, weighed like the session's; the rest of the round's raw tokens (the stages) is
 weighed at those reviewers' ratio ("estimated_raw"). Without the archive only the report's stats.tokens
 is known and "tokens" is null. A run dir right under the state root also puts its metrics into
-<root>/analytics.json and analytics.js (`window.mtAnalytics({"schema", "runs": {<id>: metrics}})`) under a
-flock on <root>/analytics.lock; a missing or broken analytics.json is rebuilt from every
+<root>/analytics.json and analytics.js (`window.mtAnalytics({"schema", "runs": {<id>: metrics}, "skill":
+{<rev>: {"t", "subject"}}})`, the skill commits the runs name) under a flock on <root>/analytics.lock;
+assets/analytics.html, which init and serve write into the root with the theme files, draws them; a missing or broken analytics.json is rebuilt from every
 <root>/*/metrics.json. `analytics` writes metrics.json for every run under the state root that has none
 or one of another schema (all with --recompute; an unfinished run's numbers end at the last time its
 state records), keeps the file of a run whose session logs are gone, and rebuilds analytics.json and
@@ -582,7 +583,7 @@ VIEWER_BODY = re.compile(r'<body data-tab="[^"]*">')
 # assets init writes beside the pages: the shared theme into each run dir, the theme and the home-screen icon
 # into the state root
 RUN_PAGE_FILES = ("theme.css", "theme.js")
-ROOT_PAGE_FILES = ("theme.css", "theme.js", "icon.png")
+ROOT_PAGE_FILES = ("theme.css", "theme.js", "icon.png", "analytics.html")
 ARTIFACT_LABELS = {
     "design": "Design",
     "plan": "Plan",
@@ -6770,6 +6771,21 @@ def read_metrics(run: Path) -> dict[str, Any] | None:
     return read_json_object(run / "metrics.json")
 
 
+def skill_commits(runs: dict[str, Any]) -> dict[str, Any]:
+    """{rev: {"t": commit time, "subject"}} for the skill commits the runs name, so the page can mark and name
+    them; {} when git cannot say."""
+    revs = sorted({m["skill"]["rev"] for m in runs.values() if isinstance(m.get("skill"), dict) and m["skill"].get("rev")})
+    if not all(re.fullmatch(r"[0-9a-f]{7,64}", r) for r in revs) or not revs:
+        return {}
+    out = git("log", "--no-walk", "--format=%H%x09%ct%x09%s", *revs, cwd=skill_dir(), check=False) or ""
+    commits = {}
+    for line in out.splitlines():
+        rev, t, subject = (line.split("\t", 2) + ["", ""])[:3]
+        if t.isdigit():
+            commits[rev] = {"t": int(t), "subject": subject}
+    return commits
+
+
 def analytics_js(data: dict[str, Any]) -> str:
     return f"window.mtAnalytics({script_json(data)});\n"
 
@@ -6797,7 +6813,7 @@ def write_analytics(root: Path, run_id: str | None = None, metrics: dict[str, An
         if run_id is not None:
             runs[run_id] = metrics
         runs = {k: v for k, v in runs.items() if (root / k / "metrics.json").is_file()}
-        data = {"schema": METRICS_SCHEMA, "runs": runs}
+        data = {"schema": METRICS_SCHEMA, "runs": runs, "skill": skill_commits(runs)}
         if data != old or not (root / "analytics.js").is_file():
             atomic_write(root / "analytics.json", json.dumps(data, ensure_ascii=False) + "\n")
             atomic_write(root / "analytics.js", analytics_js(data))

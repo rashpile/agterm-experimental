@@ -371,7 +371,7 @@ def test_no_browser_headers_pass_for_pages_and_data(served):
     }
 
 
-@pytest.mark.parametrize("page", ["dashboard.html", "viewer.html", "index.html", "doc.html"])
+@pytest.mark.parametrize("page", ["dashboard.html", "viewer.html", "index.html", "analytics.html", "doc.html"])
 def test_pages_keep_the_default_referrer_policy(page):
     """Over a plain-http listen address the pages' own script loads pass only by their same-origin Referer."""
     assert "referrer" not in (MT.ASSETS / page).read_text().lower()

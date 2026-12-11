@@ -6,6 +6,8 @@
   stored, or when dark is chosen (theme.js sets data-theme on <html> from the stored auto/light/dark choice).
   In agterm the --agterm-* variables it injects win over --mt-*, so agterm looks as before; they are only
   read here, never declared.
+  --mt-s1..--mt-s7 (--s1..--s7 on body) are the chart series of the analytics page, in a fixed order that keeps
+  neighbours apart for colour-blind readers on both backgrounds; agterm injects nothing for them.
 */
 :root {
   --mt-bg: #ffffff;
@@ -15,6 +17,7 @@
   --mt-warn: #9a6700;
   --mt-bad: #cf222e;
   --mt-you: #8250df;
+  --mt-s1: #257de0; --mt-s2: #f47230; --mt-s3: #00b894; --mt-s4: #f2a600; --mt-s5: #ee7fac; --mt-s6: #008a17; --mt-s7: #6a4ce2;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -25,6 +28,7 @@
     --mt-warn: #d29922;
     --mt-bad: #f85149;
     --mt-you: #bc8cff;
+    --mt-s1: #338ced; --mt-s2: #e76624; --mt-s3: #00a888; --mt-s4: #d28e05; --mt-s5: #e24d8b; --mt-s6: #0aac23; --mt-s7: #9887ef;
   }
 }
 :root[data-theme="dark"] {
@@ -36,6 +40,7 @@
   --mt-warn: #d29922;
   --mt-bad: #f85149;
   --mt-you: #bc8cff;
+  --mt-s1: #338ced; --mt-s2: #e76624; --mt-s3: #00a888; --mt-s4: #d28e05; --mt-s5: #e24d8b; --mt-s6: #0aac23; --mt-s7: #9887ef;
 }
 :root[data-theme="light"] {
   color-scheme: light;
@@ -46,6 +51,7 @@
   --mt-warn: #9a6700;
   --mt-bad: #cf222e;
   --mt-you: #8250df;
+  --mt-s1: #257de0; --mt-s2: #f47230; --mt-s3: #00b894; --mt-s4: #f2a600; --mt-s5: #ee7fac; --mt-s6: #008a17; --mt-s7: #6a4ce2;
 }
 body {
   --bg: var(--agterm-background, var(--mt-bg));
@@ -58,6 +64,8 @@ body {
   --warn: var(--agterm-color-3, var(--mt-warn));
   --bad: var(--agterm-color-1, var(--mt-bad));
   --you: var(--agterm-color-5, var(--mt-you));
+  --s1: var(--mt-s1); --s2: var(--mt-s2); --s3: var(--mt-s3); --s4: var(--mt-s4);
+  --s5: var(--mt-s5); --s6: var(--mt-s6); --s7: var(--mt-s7);
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
   background: var(--bg);
   color: var(--fg);

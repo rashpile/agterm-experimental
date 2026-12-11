@@ -37,6 +37,7 @@
   h1 { font: 600 21px/1.2 -apple-system, "SF Pro Display", system-ui, sans-serif; letter-spacing: -0.01em; margin: 0 0 14px; }
   /* the title with the theme toggle beside it (a browser only) */
   .top { display: flex; align-items: baseline; gap: 12px; }
+  .nav { margin: -6px 0 12px; }
 
   .runs { display: grid; gap: 2px; }
   .row {
@@ -126,8 +127,11 @@
 
   // the theme toggle: a browser only, and only when theme.js loaded; in agterm the title stays as it was
   const toggle = () => (!window.agterm && window.mtTheme ? window.mtTheme.button() : '');
+  // "Analytics" opens analytics.html beside this page: after the toggle in a browser, under the title in agterm
+  const ANALYTICS = '<a class="pagebtn" href="analytics.html">Analytics</a>';
   const heading = () => { const t = toggle();
-    return t ? `<div class="top"><h1>make-task runs</h1>${t}</div>` : '<h1>make-task runs</h1>'; };
+    return t ? `<div class="top"><h1>make-task runs</h1>${t}${ANALYTICS}</div>`
+      : `<h1>make-task runs</h1><p class="nav">${ANALYTICS}</p>`; };
 
   function render() {
     if (!runs) return;
