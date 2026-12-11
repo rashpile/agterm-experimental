@@ -36,6 +36,7 @@ Usage:
                                 [--deferred ID=REASON ...] [--confirming]
     mt [--run DIR] review verify-final
     mt [--run DIR] stats
+    mt analytics [--recompute]
     mt [--run DIR] done --status S [--note N]
     mt [--run DIR] wrapup
     mt proof show PNG
@@ -147,6 +148,26 @@ review_base (else HEAD's merge-base with base_ref, origin/<default>, <default>) 
 rounds. Messages outside the run's started..finished (now while it runs) are left out, a message id
 counted once. It registers the file as the stats artifact and prints {"path", "wall", "waiting",
 "tokens", "agents", "tool_uses", "logs"}.
+
+Metrics: `stats` and `done` also write <run>/metrics.json, the run's numbers as data (run_metrics;
+"schema" is METRICS_SCHEMA): repo, branch, mode, profile, the skill's commit ("skill": {"rev", "dirty",
+"source"}, recorded by init with "companions" {<id>: {"version", "tree"}}; a run without it gets the
+last commit to the skill before its start, source "date"), final status, wall and waiting seconds,
+"tokens" ("session" weighed as in stats.md, split into "orchestrator" and "subagents", "review" for the
+revmux rounds, "all", "raw" by kind), tokens per model, turns, tool uses, phases, agents, tasks, "changes"
+(files, added, deleted, commits from review_base to verified_sha, else reviewed_sha; "rework" from
+loop_start_sha to reviewed_sha) and "review".rounds. A round's cost (round_usage) is read by `review
+result` into the round's state entry as "usage", while the archive exists: manifest.json's tokens (raw,
+every kind summed) per reviewer, and each claude reviewer's tokens by kind from the last `result` record
+of agents/<name>.jsonl, weighed like the session's; the rest of the round's raw tokens (the stages) is
+weighed at those reviewers' ratio ("estimated_raw"). Without the archive only the report's stats.tokens
+is known and "tokens" is null. A run dir right under the state root also puts its metrics into
+<root>/analytics.json and analytics.js (`window.mtAnalytics({"schema", "runs": {<id>: metrics}})`) under a
+flock on <root>/analytics.lock; a missing or broken analytics.json is rebuilt from every
+<root>/*/metrics.json. `analytics` writes metrics.json for every run under the state root that has none
+or one of another schema (all with --recompute; an unfinished run's numbers end at the last time its
+state records), keeps the file of a run whose session logs are gone, and rebuilds analytics.json and
+analytics.js; it prints {"runs", "written", "kept", "without_logs", "path"}. A metrics problem only warns.
 
 Wrapup: `done` with a status other than stopped gives the wrapup artifact a `command`, `mt --run <run>
 wrapup`, while no page is registered and the profile has companions/wrapup/SKILL.md (offer_wrapup); the
@@ -735,10 +756,10 @@ def rebuild_index(root: Path) -> dict[str, Any]:
 
 
 @contextlib.contextmanager
-def index_lock(root: Path) -> Iterator[bool]:
-    """Hold an exclusive flock on <root>/index.lock for the block; yields False when another mt holds it for
+def index_lock(root: Path, name: str = "index.lock") -> Iterator[bool]:
+    """Hold an exclusive flock on <root>/<name> for the block; yields False when another mt holds it for
     INDEX_LOCK_WAIT seconds."""
-    fd = os.open(root / "index.lock", os.O_RDWR | os.O_CREAT, 0o644)
+    fd = os.open(root / name, os.O_RDWR | os.O_CREAT, 0o644)
     try:
         deadline = time.monotonic() + INDEX_LOCK_WAIT
         while True:
@@ -1182,6 +1203,11 @@ def ensure_root_pages(root: Path) -> None:
             atomic_write(root / name, (ASSETS / name).read_bytes())
         except OSError as e:
             warn(f"serve: cannot write {name} into {root}: {e}")
+    if not (root / "analytics.js").exists():
+        try:
+            write_analytics(root)
+        except Exception as e:  # noqa: BLE001
+            warn(f"serve: cannot write analytics.js into {root}: {e}")
     if (root / "index.js").exists():
         return
     try:
@@ -1259,6 +1285,8 @@ def cmd_init(args: argparse.Namespace) -> int:
         "rex_watch_block": None,
         "state_dir": str(run),
         **profile,
+        "skill": skill_rev(),
+        "companions": profile_companions(Path(profile["profile_dir"])),
         "plannotator": shutil.which("plannotator"),
         "warnings": warnings,
         "started": now(),
@@ -1852,6 +1880,7 @@ def cmd_done(args: argparse.Namespace) -> int:
     if status != "stopped":
         offer_wrapup(run, state)
     save(run, state)
+    refresh_metrics(run, state)
     set_status(state, "completed")
     return 0
 
@@ -3343,6 +3372,8 @@ def cmd_review_result(args: argparse.Namespace) -> int:
         unresolved=unresolved,
         confirming=bool(args.confirming),
     )
+    with contextlib.suppress(Exception):  # the round's cost is for metrics.json only: read while its archive exists
+        entry["usage"] = round_usage(entry)
     derive_findings(state)
     state["activity"] = f"Review round {n} · {verdict}"
     state["now_kind"] = ""
@@ -6163,7 +6194,17 @@ def is_user_prompt(d: dict[str, Any]) -> bool:
 
 def read_session_log(path: Path) -> tuple[dict[str, dict[str, Any]], list[float]]:
     """A session log's assistant messages by id ({"t": first record's time, "usage": last record's, "tools":
-    tool_use blocks}) and the times of the person's own prompts. Unreadable lines are skipped."""
+    tool_use blocks, "model"}) and the times of the person's own prompts. Unreadable lines are skipped."""
+    try:
+        st = path.stat()
+    except OSError:
+        return {}, []
+    return parse_session_log(path, st.st_mtime_ns, st.st_size)
+
+
+@functools.lru_cache(maxsize=16)
+def parse_session_log(path: Path, _mtime: int, _size: int) -> tuple[dict[str, dict[str, Any]], list[float]]:
+    """read_session_log's result for one version of the file (its callers only read it)."""
     msgs: dict[str, dict[str, Any]] = {}
     prompts: list[float] = []
     try:
@@ -6187,6 +6228,7 @@ def read_session_log(path: Path) -> tuple[dict[str, dict[str, Any]], list[float]
                 "t": prev["t"] if prev else t,
                 "usage": usage_tokens(m.get("usage") or {}),
                 "tools": (prev["tools"] if prev else 0) + tools,
+                "model": str(m.get("model") or "unknown"),
             }
         elif d.get("type") == "user" and is_user_prompt(d):
             prompts.append(t)
@@ -6198,16 +6240,28 @@ def run_session_logs(state: dict[str, Any]) -> list[Path]:
     EnterWorktree a session logs under the worktree's dir, `<encoded>--claude-worktrees-<name>`) that name the
     run's state_dir, which every mt call of the run does."""
     enc = re.sub(r"[^A-Za-z0-9]", "-", str(state.get("start_cwd") or ""))
-    needle = str(state.get("state_dir") or "").encode()
-    if not enc or not needle:
+    run = Path(str(state.get("state_dir") or ""))
+    if not enc or not run.name:
         return []
     found = []
     for d in sorted(claude_projects().glob(glob_escape(enc) + "*")):
         for f in sorted(d.glob("*.jsonl")):
             with contextlib.suppress(OSError):
-                if needle in f.read_bytes():
+                st = f.stat()
+                if not re.fullmatch(r"[A-Za-z0-9_-]+", run.name):  # not a name init gives: look for the path
+                    names = {run.name.encode()} if str(run).encode() in f.read_bytes() else set()
+                else:
+                    names = named_dirs(f, st.st_mtime_ns, st.st_size, str(run.parent).encode())
+                if run.name.encode() in names:
                     found.append(f)
     return found
+
+
+@functools.lru_cache(maxsize=4096)
+def named_dirs(path: Path, _mtime: int, _size: int, parent: bytes) -> frozenset[bytes]:
+    """The names right under the directory `parent` that one version of a file mentions, so `mt analytics` reads
+    a log once for all its runs. A name ends where the characters of a run dir's name end."""
+    return frozenset(re.findall(re.escape(parent) + rb"/([A-Za-z0-9_-]+)", path.read_bytes()))
 
 
 def glob_escape(text: str) -> str:
@@ -6263,8 +6317,10 @@ def git_section(state: dict[str, Any]) -> list[str]:
     return out
 
 
-def stats_report(state: dict[str, Any], until: float) -> tuple[str, dict[str, Any]]:
-    """stats.md for the run, from its session logs, state and git, and the summary `mt stats` prints."""
+def collect_stats(state: dict[str, Any], until: float) -> dict[str, Any]:
+    """What the run's session logs say between its start and `until`: raw tokens by kind, weighed tokens per
+    phase ([orchestrator, subagents]), per agent description (digits as N) and per model, the orchestrator's
+    and each agent group's turns and tool uses, the time waited for the person's prompts, and the phases' walls."""
     started = float(state.get("started") or 0)
     phases = [p for p in state.get("phases") or [] if p.get("started")]
     # the finalizer's checkpoint ends where Completion (stats, proof, the report) starts; `done` ends the phase
@@ -6280,10 +6336,11 @@ def stats_report(state: dict[str, Any], until: float) -> tuple[str, dict[str, An
         return "Completion" if phases and t >= phases[-1]["started"] else "Start"
 
     order = ["Start", *(str(p.get("label") or p["id"]) for p in phases), "Completion"]
-    zero = dict.fromkeys(TOKEN_WEIGHTS, 0)
-    raw = dict(zero)
+    raw = dict.fromkeys(TOKEN_WEIGHTS, 0)
     by_phase: dict[str, list[float]] = {}  # phase -> [orchestrator, subagents]
     agents: dict[str, dict[str, Any]] = {}
+    models: dict[str, float] = {}
+    orch = {"tokens": 0.0, "turns": 0, "tools": 0}
     tools = waiting = 0.0
     n_agents = 0
     logs = run_session_logs(state)
@@ -6300,7 +6357,12 @@ def stats_report(state: dict[str, Any], until: float) -> tuple[str, dict[str, An
         for m in inside.values():
             for k in raw:
                 raw[k] += m["usage"][k]
-            by_phase.setdefault(phase_of(m["t"]), [0.0, 0.0])[0] += weighed(m["usage"])
+            w = weighed(m["usage"])
+            by_phase.setdefault(phase_of(m["t"]), [0.0, 0.0])[0] += w
+            models[m["model"]] = models.get(m["model"], 0.0) + w
+            orch["tokens"] += w
+            orch["turns"] += 1
+            orch["tools"] += m["tools"]
             tools += m["tools"]
         for meta in sorted((log.with_suffix("") / "subagents").glob("agent-*.meta.json")):
             sub = meta.with_name(meta.name[: -len(".meta.json")] + ".jsonl")
@@ -6312,7 +6374,9 @@ def stats_report(state: dict[str, Any], until: float) -> tuple[str, dict[str, An
             except (OSError, ValueError):
                 desc = "agent"
             n_agents += 1
-            group = agents.setdefault(re.sub(r"\d+", "N", desc), {"count": 0, "tokens": 0.0, "time": 0.0})
+            group = agents.setdefault(
+                re.sub(r"\d+", "N", desc), {"count": 0, "tokens": 0.0, "time": 0.0, "turns": 0, "tools": 0}
+            )
             group["count"] += 1
             ts = [m["t"] for m in smsgs.values()]
             group["time"] += max(ts) - min(ts)
@@ -6321,20 +6385,46 @@ def stats_report(state: dict[str, Any], until: float) -> tuple[str, dict[str, An
                     raw[k] += m["usage"][k]
                 w = weighed(m["usage"])
                 group["tokens"] += w
+                group["turns"] += 1
+                group["tools"] += m["tools"]
+                models[m["model"]] = models.get(m["model"], 0.0) + w
                 by_phase.setdefault(phase_of(m["t"]), [0.0, 0.0])[1] += w
                 tools += m["tools"]
-    total = weighed(raw)
-    wall = until - started
+    walls = {str(p.get("label") or p["id"]): (p.get("finished") or until) - p["started"] for p in phases}
+    if completion is not None and phases:
+        walls["Completion"] = until - completion
+        walls[str(phases[-1].get("label") or phases[-1]["id"])] = completion - phases[-1]["started"]
+    return {
+        "wall": until - started,
+        "waiting": waiting,
+        "raw": raw,
+        "total": weighed(raw),
+        "tools": round(tools),
+        "n_agents": n_agents,
+        "logs": len(logs),
+        "by_phase": by_phase,
+        "agents": agents,
+        "models": models,
+        "orchestrator": orch,
+        "walls": walls,
+        "order": order + [k for k in by_phase if k not in order],
+    }
+
+
+def stats_report(state: dict[str, Any], until: float, data: dict[str, Any] | None = None) -> tuple[str, dict[str, Any]]:
+    """stats.md for the run, from its session logs, state and git, and the summary `mt stats` prints."""
+    data = data or collect_stats(state, until)
+    raw, total, by_phase, walls = data["raw"], data["total"], data["by_phase"], data["walls"]
     lines = [
         "## Run summary",
         "",
         (
-            f"**Wall-clock:** {span_text(wall)}, of it waiting for you {span_text(waiting)}   "
-            f"**Tokens:** {tokens_text(total)}   **Agents:** {n_agents}   **Tool uses:** {round(tools)}"
+            f"**Wall-clock:** {span_text(data['wall'])}, of it waiting for you {span_text(data['waiting'])}   "
+            f"**Tokens:** {tokens_text(total)}   **Agents:** {data['n_agents']}   **Tool uses:** {data['tools']}"
         ),
         "",
     ]
-    if not logs:
+    if not data["logs"]:
         lines += [f"No session log of this run was found under {tilde(str(claude_projects()))}.", ""]
     else:
         lines += [
@@ -6350,12 +6440,7 @@ def stats_report(state: dict[str, Any], until: float) -> tuple[str, dict[str, An
             "| Phase | Wall | Orchestrator | Subagents | Share |",
             "|---|---|---|---|---|",
         ]
-        walls = {str(p.get("label") or p["id"]): (p.get("finished") or until) - p["started"] for p in phases}
-        if completion is not None and phases:
-            last = str(phases[-1].get("label") or phases[-1]["id"])
-            walls["Completion"] = until - completion
-            walls[last] = completion - phases[-1]["started"]
-        for name in order + [k for k in by_phase if k not in order]:
+        for name in data["order"]:
             if name not in by_phase and name not in walls:
                 continue
             orch, subs = by_phase.get(name, [0.0, 0.0])
@@ -6364,7 +6449,7 @@ def stats_report(state: dict[str, Any], until: float) -> tuple[str, dict[str, An
                 f"| {name} | {span_text(walls.get(name))} | {tokens_text(orch)} | {tokens_text(subs)} | {share} |"
             )
         lines += ["", "### Agents", "", "| Agent | Count | Tokens | Agent time |", "|---|---|---|---|"]
-        for name, g in sorted(agents.items(), key=lambda kv: -kv[1]["tokens"]):
+        for name, g in sorted(data["agents"].items(), key=lambda kv: -kv[1]["tokens"]):
             lines.append(f"| {md_escape(name)} | {g['count']} | {tokens_text(g['tokens'])} | {span_text(g['time'])} |")
         lines.append("")
     lines += git_section(state)
@@ -6376,22 +6461,24 @@ def stats_report(state: dict[str, Any], until: float) -> tuple[str, dict[str, An
             lines.append(f"- round {r.get('round')} `{md_escape(r.get('run'))}`: {counts} · {md_escape(r.get('verdict'))}")
         lines.append("")
     summary = {
-        "wall": span_text(wall),
-        "waiting": span_text(waiting),
+        "wall": span_text(data["wall"]),
+        "waiting": span_text(data["waiting"]),
         "tokens": tokens_text(total),
-        "agents": n_agents,
-        "tool_uses": round(tools),
-        "logs": len(logs),
+        "agents": data["n_agents"],
+        "tool_uses": data["tools"],
+        "logs": data["logs"],
     }
     return "\n".join(lines), summary
 
 
 def cmd_stats(args: argparse.Namespace) -> int:
-    """Write <run>/stats.md from the session logs, state and git, register it as the stats artifact, print a
-    one-line summary with its path."""
+    """Write <run>/stats.md from the session logs, state and git, register it as the stats artifact, write
+    <run>/metrics.json, print a one-line summary with the path of stats.md."""
     run = resolve_run(args.run)
     state = load(run)
-    text, summary = stats_report(state, float(state.get("finished") or now()))
+    until = float(state.get("finished") or now())
+    data = collect_stats(state, until)
+    text, summary = stats_report(state, until, data)
     path = run / "stats.md"
     try:
         atomic_write(path, text)
@@ -6402,7 +6489,379 @@ def cmd_stats(args: argparse.Namespace) -> int:
     if warning:
         warn(warning)
     save(run, state)
+    save_metrics(run, run_metrics(run, state, until, data, live=True))
     print(json.dumps({"path": str(path), **summary}, ensure_ascii=False))
+    return 0
+
+
+# ---------------------------------------------------------------- metrics (the run's numbers as data)
+
+# metrics.json's shape; `mt analytics` computes again every run whose file has another number
+METRICS_SCHEMA = 1
+
+
+def skill_dir() -> Path:
+    return Path(__file__).resolve().parent.parent
+
+
+def skill_rev() -> dict[str, Any] | None:
+    """The commit of the checkout this skill runs from and whether the skill's files differ from it; None when
+    the skill is not in a git work tree."""
+    d = skill_dir()
+    sha = git("rev-parse", "HEAD", cwd=d, check=False)
+    if not sha:
+        return None
+    return {"rev": sha, "dirty": bool(git("status", "--porcelain", "--", ".", cwd=d, check=False)), "source": "init"}
+
+
+def skill_rev_at(t: float) -> dict[str, Any] | None:
+    """The last commit to the skill's files before t, for a run whose init recorded none."""
+    sha = git("log", "-1", "--format=%H", f"--before=@{int(t)}", "--", ".", cwd=skill_dir(), check=False)
+    return {"rev": sha, "dirty": None, "source": "date"} if sha else None
+
+
+def profile_companions(d: Path) -> dict[str, Any]:
+    """{id: {"version": UPDATE.md's, "tree": the copy's tree hash}} for the profile's companions."""
+    sources = load_update_companions(d)
+    out: dict[str, Any] = {}
+    for cid in companion_ids(d, sources):
+        rec = sources.get(cid) if isinstance(sources.get(cid), dict) else {}
+        comp = d / "companions" / cid
+        out[cid] = {"version": rec.get("version"), "tree": tree_hash(comp)[:19] if comp.is_dir() else None}
+    return out
+
+
+def state_last_time(state: dict[str, Any]) -> float:
+    """The latest time the state records: where an unfinished run's numbers end."""
+    times = [float(state.get("started") or 0)]
+    spans = {"phases": ("started", "finished"), "tasks": ("started", "finished"), "checkpoints": ("at", "ended")}
+    for key, fields in {**spans, "review": ("started", "finished")}.items():
+        for item in state.get(key) or []:
+            if isinstance(item, dict):
+                times += [float(item[f]) for f in fields if isinstance(item.get(f), (int, float))]
+    return max(times)
+
+
+def result_usage(path: Path) -> dict[str, int] | None:
+    """The usage by kind in the last `result` record of a claude stream-json log; None when it has none."""
+    found = None
+    try:
+        with open(path, "rb") as f:
+            for line in f:
+                if b'"result"' not in line:
+                    continue
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(d, dict) and d.get("type") == "result" and isinstance(d.get("usage"), dict):
+                    found = usage_tokens(d["usage"])
+    except OSError:
+        return None
+    return found
+
+
+def read_json_object(path: Path) -> dict[str, Any] | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def round_usage(entry: dict[str, Any]) -> dict[str, Any]:
+    """What a revmux round cost, from its archive's manifest.json and agents/<name>.jsonl, else from the report's
+    stats: `tokens_raw` (revmux's own count, every kind summed), `tokens` weighed by TOKEN_WEIGHTS (None when no
+    reviewer's log says its tokens by kind), `estimated_raw` (the raw tokens weighed at the known reviewers'
+    ratio: the stages and reviewers without a claude `result` record), the profile, reviewers and stages."""
+    rd = Path(str(entry.get("round_dir") or ""))
+    manifest = read_json_object(rd / "manifest.json") if entry.get("round_dir") else None
+    stats: dict[str, Any] = manifest or {}
+    if manifest is None and entry.get("report"):
+        with contextlib.suppress(OSError, ValueError):
+            report = revmux_json(Path(entry["report"]).read_text(encoding="utf-8"))
+            if isinstance(report, dict) and isinstance(report.get("stats"), dict):
+                stats = report["stats"]
+    total = stats.get("tokens") if isinstance(stats.get("tokens"), (int, float)) else None
+    agents = []
+    known_raw = known = 0.0
+    for a in stats.get("agents") or []:
+        if not isinstance(a, dict):
+            continue
+        usage = result_usage(rd / "agents" / f"{a.get('name')}.jsonl")
+        if usage is not None:
+            known_raw += sum(usage.values())
+            known += weighed(usage)
+        agents.append(
+            {
+                "name": a.get("name"),
+                "executor": a.get("executor"),
+                "model": a.get("actual_model") or a.get("requested_model"),
+                "effort": a.get("effort"),
+                "tokens_raw": a.get("tokens"),
+                "tokens": round(weighed(usage)) if usage is not None else None,
+                "raised": a.get("raised"),
+            }
+        )
+    tokens = None
+    if known_raw and total is not None:
+        tokens = round(known + max(total - known_raw, 0) * known / known_raw)
+    return {
+        "tokens_raw": total,
+        "tokens": tokens,
+        "estimated_raw": round(max(total - known_raw, 0)) if tokens is not None and total is not None else None,
+        "profile": stats.get("profile"),
+        "agents": agents,
+        "stages": [
+            {
+                "duration": (s.get("duration_ms") or 0) / 1000,
+                **{k: s.get(k) for k in ("name", "executor", "model", "effort")},
+            }
+            for s in stats.get("stages") or []
+            if isinstance(s, dict)
+        ],
+    }
+
+
+def commit_exists(sha: Any, cwd: str) -> bool:
+    return bool(sha) and git("cat-file", "-e", f"{sha}^{{commit}}", cwd=cwd, check=False) is not None
+
+
+def diff_numbers(a: str, b: str, cwd: str) -> dict[str, int] | None:
+    out = git("diff", "--numstat", a, b, cwd=cwd, check=False)
+    if out is None:
+        return None
+    n = {"files": 0, "added": 0, "deleted": 0}
+    for line in out.splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) == 3:
+            n["files"] += 1
+            n["added"] += int(parts[0]) if parts[0].isdigit() else 0
+            n["deleted"] += int(parts[1]) if parts[1].isdigit() else 0
+    return n
+
+
+def changes_numbers(state: dict[str, Any], live: bool) -> dict[str, Any] | None:
+    """The branch's changes as numbers: review_base to verified_sha (else reviewed_sha) where both commits still
+    exist, in the tree or the main checkout; else, for a live run, stats_base to HEAD. `rework` is what the
+    review loop changed (loop_start_sha to reviewed_sha). None when no such pair of commits is left."""
+    dirs = [d for d in (state.get("toplevel"), state.get("main_checkout")) if isinstance(d, str) and os.path.isdir(d)]
+    base, head = state.get("review_base"), state.get("verified_sha") or state.get("reviewed_sha")
+    cwd = next((d for d in dirs if commit_exists(base, d) and commit_exists(head, d)), None)
+    if cwd is None and live and dirs and dirs[0] == state.get("toplevel"):
+        cwd = dirs[0]
+        base, head = stats_base(state, cwd), git("rev-parse", "HEAD", cwd=cwd, check=False)
+    if cwd is None or not base or not head:
+        return None
+    numbers = diff_numbers(str(base), str(head), cwd)
+    if numbers is None:
+        return None
+    commits = git("rev-list", "--count", f"{base}..{head}", cwd=cwd, check=False)
+    loop, reviewed = state.get("loop_start_sha"), state.get("reviewed_sha")
+    rework = diff_numbers(loop, reviewed, cwd) if commit_exists(loop, cwd) and commit_exists(reviewed, cwd) else None
+    return {
+        "base": base,
+        "head": head,
+        **numbers,
+        "commits": int(commits) if commits and commits.isdigit() else None,
+        "rework": rework,
+    }
+
+
+def run_metrics(
+    run: Path,
+    state: dict[str, Any],
+    until: float,
+    data: dict[str, Any],
+    *,
+    live: bool,
+    prev: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """metrics.json for the run: what it was (repo, branch, profile, the skill's commit, companions), how it
+    ended, time, tokens (the session's from `data`, the review rounds' from round_usage), phases, agents,
+    tasks, the branch's changes and the review rounds. `prev`, an earlier metrics.json, gives the skill commit
+    and the changes when the state and git no longer do."""
+    prev = prev or {}
+    started = float(state.get("started") or 0)
+    rounds = []
+    for r in sorted((r for r in state.get("review") or [] if r.get("finished")), key=lambda r: r.get("round") or 0):
+        usage = r["usage"] if isinstance(r.get("usage"), dict) else round_usage(r)
+        rounds.append(
+            {
+                **{k: r.get(k) for k in ("round", "run", "critical", "major", "minor", "open_questions", "verdict")},
+                "confirming": bool(r.get("confirming")),
+                "degraded": bool(r.get("degraded")),
+                "duration": r.get("duration"),
+                **usage,
+            }
+        )
+    review_tokens = sum(r["tokens"] for r in rounds if r["tokens"] is not None)
+    session = round(data["total"]) if data["logs"] else None
+    tasks = [t for t in state.get("tasks") or [] if isinstance(t, dict)]
+    task_walls = [t["finished"] - t["started"] for t in tasks if t.get("started") and t.get("finished")]
+    main = state.get("main_checkout") or ""
+    return {
+        "schema": METRICS_SCHEMA,
+        "id": run.name,
+        "title": state.get("title"),
+        "repo": os.path.basename(main.rstrip("/")) or None,
+        "repo_path": state.get("repo"),
+        "branch": state.get("branch"),
+        "mode": state.get("mode"),
+        "profile": state.get("profile_name"),
+        "autonomy": state.get("autonomy"),
+        "skill": state.get("skill") or prev.get("skill") or skill_rev_at(started),
+        "companions": state.get("companions") or prev.get("companions"),
+        "started": started,
+        "finished": state.get("finished"),
+        "complete": bool(state.get("finished")),
+        "final_status": state.get("final_status"),
+        "stop_reason": state.get("stop_reason"),
+        "wall": round(data["wall"], 1),
+        "waiting": round(data["waiting"], 1),
+        "logs": data["logs"],
+        "tokens": {
+            "session": session,
+            "orchestrator": round(data["orchestrator"]["tokens"]) if data["logs"] else None,
+            "subagents": round(data["total"] - data["orchestrator"]["tokens"]) if data["logs"] else None,
+            "review": review_tokens,
+            "review_rounds_unknown": sum(1 for r in rounds if r["tokens"] is None),
+            "all": session + review_tokens if session is not None else None,
+            "raw": data["raw"] if data["logs"] else None,
+        },
+        "models": {k: round(v) for k, v in sorted(data["models"].items())},
+        "turns": data["orchestrator"]["turns"] + sum(g["turns"] for g in data["agents"].values()),
+        "tool_uses": data["tools"],
+        "n_agents": data["n_agents"],
+        "orchestrator": {k: round(v) for k, v in data["orchestrator"].items()},
+        "phases": [
+            {
+                "name": name,
+                "wall": round(data["walls"][name], 1) if name in data["walls"] else None,
+                "orchestrator": round(data["by_phase"].get(name, [0, 0])[0]),
+                "subagents": round(data["by_phase"].get(name, [0, 0])[1]),
+            }
+            for name in data["order"]
+            if name in data["by_phase"] or name in data["walls"]
+        ],
+        "agents": [
+            {"name": name, **{k: round(v, 1) if k == "time" else round(v) for k, v in g.items()}}
+            for name, g in sorted(data["agents"].items(), key=lambda kv: -kv[1]["tokens"])
+        ],
+        "tasks": {
+            "total": len(tasks),
+            "done": sum(1 for t in tasks if t.get("status") == "done"),
+            "wall": round(sum(task_walls), 1),
+        },
+        "changes": changes_numbers(state, live) or prev.get("changes"),
+        "review": {
+            "rounds": rounds,
+            "duration": round(sum(r["duration"] for r in rounds if isinstance(r["duration"], (int, float))), 1),
+        },
+        "deferred": len(state.get("deferred") or []),
+        "unresolved": len(state.get("unresolved") or []),
+        "decisions": len(state.get("decisions") or []),
+        "assumptions": len(state.get("assumptions") or []),
+        "computed": round(now()),
+    }
+
+
+def read_metrics(run: Path) -> dict[str, Any] | None:
+    return read_json_object(run / "metrics.json")
+
+
+def analytics_js(data: dict[str, Any]) -> str:
+    return f"window.mtAnalytics({script_json(data)});\n"
+
+
+def rebuild_analytics(root: Path) -> dict[str, Any]:
+    """Every <root>/<id>/metrics.json that can be read, by run id."""
+    runs: dict[str, Any] = {}
+    for d in sorted(root.iterdir()):
+        m = None if d.name.startswith(".") else read_metrics(d)
+        if m is not None:
+            runs[d.name] = m
+    return runs
+
+
+def write_analytics(root: Path, run_id: str | None = None, metrics: dict[str, Any] | None = None) -> bool:
+    """Put run_id's metrics into <root>/analytics.json and analytics.js (`window.mtAnalytics({"schema", "runs":
+    {<id>: metrics}})`) under a flock on <root>/analytics.lock. Without run_id, or when analytics.json is missing
+    or broken, the runs are read again from every <root>/*/metrics.json; entries whose metrics.json is gone are
+    dropped. False when the lock was busy (nothing written). Raises OSError."""
+    with index_lock(root, "analytics.lock") as locked:
+        if not locked:
+            return False
+        old = read_json_object(root / "analytics.json") if run_id is not None else None
+        runs = dict(old["runs"]) if old is not None and isinstance(old.get("runs"), dict) else rebuild_analytics(root)
+        if run_id is not None:
+            runs[run_id] = metrics
+        runs = {k: v for k, v in runs.items() if (root / k / "metrics.json").is_file()}
+        data = {"schema": METRICS_SCHEMA, "runs": runs}
+        if data != old or not (root / "analytics.js").is_file():
+            atomic_write(root / "analytics.json", json.dumps(data, ensure_ascii=False) + "\n")
+            atomic_write(root / "analytics.js", analytics_js(data))
+        return True
+
+
+def save_metrics(run: Path, metrics: dict[str, Any]) -> None:
+    """Write <run>/metrics.json and, for a run dir right under the state root, its entry in the root's
+    analytics.json and analytics.js. The numbers never fail a workflow command: a problem only warns."""
+    try:
+        atomic_write(run / "metrics.json", json.dumps(metrics, ensure_ascii=False, indent=1) + "\n")
+        root = state_root().resolve()
+        run = run.resolve()
+        if run.parent == root and not write_analytics(root, run.name, metrics):
+            warn(f"analytics not updated: another make-task command held {root / 'analytics.lock'}")
+    except Exception as e:  # noqa: BLE001
+        warn(f"metrics not saved: {e}")
+
+
+def refresh_metrics(run: Path, state: dict[str, Any]) -> None:
+    """`done`: metrics.json again, now with the final status and the tokens up to the finish."""
+    try:
+        until = float(state.get("finished") or now())
+        metrics = run_metrics(run, state, until, collect_stats(state, until), live=True, prev=read_metrics(run))
+    except Exception as e:  # noqa: BLE001 - the numbers never fail `done`
+        warn(f"metrics not saved: {e}")
+        return
+    save_metrics(run, metrics)
+
+
+def cmd_analytics(args: argparse.Namespace) -> int:
+    """Write metrics.json for every run under the state root that has none or one of another schema (every run
+    with --recompute), then analytics.json and analytics.js from all of them. A run whose session logs are gone
+    keeps the metrics.json it has. Prints {"runs", "written", "kept", "without_logs", "path"}."""
+    root = state_root().resolve()
+    written = kept = without_logs = 0
+    for d in sorted(root.iterdir()) if root.is_dir() else []:
+        state = None if d.name.startswith(".") else read_json_object(d / "state.json")
+        if state is None:
+            continue
+        prev = read_metrics(d)
+        if prev is not None and prev.get("schema") == METRICS_SCHEMA and not args.recompute:
+            continue
+        try:
+            until = float(state.get("finished") or state_last_time(state))
+            data = collect_stats(state, until)
+            if prev is not None and prev.get("logs") and not data["logs"]:
+                kept += 1
+                continue
+            metrics = run_metrics(d, state, until, data, live=False, prev=prev)
+            atomic_write(d / "metrics.json", json.dumps(metrics, ensure_ascii=False, indent=1) + "\n")
+        except Exception as e:  # noqa: BLE001 - one odd run must not stop the others
+            warn(f"analytics: {d.name}: {e}")
+            continue
+        written += 1
+        without_logs += not data["logs"]
+    try:
+        if not write_analytics(root):
+            raise MtError(f"analytics: another make-task command held {root / 'analytics.lock'}")
+        runs = len((read_json_object(root / "analytics.json") or {}).get("runs") or {})
+    except OSError as e:
+        raise MtError(f"analytics: cannot write into {root}: {e}") from e
+    out = {"runs": runs, "written": written, "kept": kept, "without_logs": without_logs}
+    print(json.dumps({**out, "path": str(root / "analytics.json")}, ensure_ascii=False))
     return 0
 
 
@@ -7878,6 +8337,14 @@ def build_parser() -> argparse.ArgumentParser:
         "session logs, state and git, register it, print a one-line summary",
     )
     p.set_defaults(func=cmd_stats)
+
+    p = sub.add_parser(
+        "analytics",
+        help="write metrics.json for every run under the state root that lacks a current one, then the root's "
+        "analytics.json and analytics.js from all of them",
+    )
+    p.add_argument("--recompute", action="store_true", help="compute every run again, not only the missing ones")
+    p.set_defaults(func=cmd_analytics)
 
     p = sub.add_parser("done", help="finish the run with a final status; sidebar status completed")
     p.add_argument(

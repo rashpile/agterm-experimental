@@ -88,3 +88,182 @@ def test_stats_without_a_session_log_still_reports_the_run(mt: Callable[..., Any
     assert r.code == 0, r.err
     assert json.loads(r.out)["logs"] == 0
     assert "No session log of this run was found" in (run / "stats.md").read_text()
+
+
+def log_run(tmp_path: Path, run: Path, state: dict[str, Any], records: list[dict[str, Any]]) -> Path:
+    """A main session log in the run's project dir; its first record names the run."""
+    session = tmp_path / "claude-projects" / re.sub(r"[^A-Za-z0-9]", "-", state["start_cwd"]) / f"{run.name}.jsonl"
+    named = {
+        "type": "user",
+        "timestamp": at(state["started"]),
+        "isMeta": True,
+        "cwd": str(run),
+    }
+    write_jsonl(session, [named, *records])
+    return session
+
+
+def test_stats_and_done_write_the_run_metrics_and_its_analytics_entry(
+    mt: Callable[..., Any], git_repo: Path, tmp_path: Path
+) -> None:
+    run = init_run(mt, git_repo)
+    assert mt("--run", str(run), "head", "review_base", cwd=git_repo).code == 0
+    (git_repo / "src" / "a.txt").write_text("a\nb\n")
+    commit(git_repo, "change a")
+    state = MT.load(run)
+    assert state["skill"]["source"] == "init" and len(state["skill"]["rev"]) == 40
+    assert set(state["companions"]) == {"brainstorm", "planning", "revmux"}
+    t0 = state["started"]
+    usage = {"input_tokens": 1000, "output_tokens": 100}
+    # the run is live: its messages are at its start, before `stats` looks at the clock
+    main = {
+        **assistant("a1", t0, usage),
+        "message": {"id": "a1", "usage": usage, "model": "m-1", "content": []},
+    }
+    session = log_run(tmp_path, run, state, [main])
+    sub = session.with_suffix("") / "subagents"
+    write_jsonl(
+        sub / "agent-x.jsonl",
+        [assistant("s1", t0, {"output_tokens": 200}, {"command": "ls"})],
+    )
+    (sub / "agent-x.meta.json").write_text(json.dumps({"description": "Execute task 1"}))
+
+    assert mt("--run", str(run), "stats").code == 0
+    m = json.loads((run / "metrics.json").read_text())
+    assert m["schema"] == MT.METRICS_SCHEMA and m["id"] == run.name and m["repo"] == git_repo.name
+    assert m["skill"] == state["skill"] and m["complete"] is False and m["final_status"] is None
+    assert m["tokens"]["session"] == 2500 and m["tokens"]["orchestrator"] == 1500 and m["tokens"]["subagents"] == 1000
+    assert m["tokens"]["all"] == 2500 and m["tokens"]["raw"]["output"] == 300
+    assert m["models"] == {"m-1": 1500, "unknown": 1000}
+    assert m["agents"] == [
+        {
+            "name": "Execute task N",
+            "count": 1,
+            "tokens": 1000,
+            "time": 0,
+            "turns": 1,
+            "tools": 1,
+        }
+    ]
+    assert m["turns"] == 2 and m["tool_uses"] == 1
+    assert {k: m["changes"][k] for k in ("files", "added", "deleted", "commits")} == {
+        "files": 1,
+        "added": 1,
+        "deleted": 0,
+        "commits": 1,
+    }
+    root = run.parent
+    js = (root / "analytics.js").read_text()
+    assert (
+        js.startswith("window.mtAnalytics(")
+        and json.loads((root / "analytics.json").read_text())["runs"][run.name] == m
+    )
+
+    assert mt("--run", str(run), "done", "--status", "stopped").code == 0
+    after = json.loads((run / "metrics.json").read_text())
+    assert after["final_status"] == "stopped" and after["complete"] is True and after["tokens"]["session"] == 2500
+    assert json.loads((root / "analytics.json").read_text())["runs"][run.name]["final_status"] == "stopped"
+
+
+def test_round_usage_weighs_the_reviewers_and_estimates_the_stages(
+    tmp_path: Path,
+) -> None:
+    rd = tmp_path / "01-initial"
+    (rd / "agents").mkdir(parents=True)
+    manifest = {
+        "profile": "claude-only",
+        "tokens": 3000,
+        "agents": [
+            {
+                "name": "bugs",
+                "executor": "claude",
+                "actual_model": "opus-x",
+                "effort": "high",
+                "tokens": 2000,
+                "raised": 3,
+            },
+            {
+                "name": "other",
+                "executor": "codex",
+                "requested_model": "gpt",
+                "tokens": 500,
+                "raised": 0,
+            },
+        ],
+        "stages": [{"name": "find", "duration_ms": 1500}],
+    }
+    (rd / "manifest.json").write_text(json.dumps(manifest))
+    result = {
+        "type": "result",
+        "usage": {
+            "input_tokens": 100,
+            "cache_read_input_tokens": 1800,
+            "output_tokens": 100,
+        },
+    }
+    write_jsonl(
+        rd / "agents" / "bugs.jsonl",
+        [{"type": "stream_event", "text": '"result"'}, result],
+    )
+    (rd / "agents" / "other.jsonl").write_text("not json\n")
+
+    u = MT.round_usage({"round_dir": str(rd)})
+    assert u["tokens_raw"] == 3000 and u["profile"] == "claude-only"
+    assert [a["tokens"] for a in u["agents"]] == [780, None], "100 + 1800*0.1 + 100*5"
+    assert u["estimated_raw"] == 1000 and u["tokens"] == 780 + 390, "the other 1000 raw at 780/2000"
+    assert u["agents"][0]["model"] == "opus-x" and u["stages"][0] == {
+        "name": "find",
+        "duration": 1.5,
+        "executor": None,
+        "model": None,
+        "effort": None,
+    }
+
+    # the archive is gone: only the report's raw count is left
+    report = tmp_path / "round-1.json"
+    report.write_text(json.dumps({"findings": [], "stats": {"tokens": 700, "stages": []}}))
+    gone = MT.round_usage({"round_dir": str(tmp_path / "nowhere"), "report": str(report)})
+    assert gone["tokens_raw"] == 700 and gone["tokens"] is None and gone["agents"] == []
+
+
+def test_analytics_fills_the_runs_without_metrics_and_keeps_those_whose_logs_are_gone(
+    mt: Callable[..., Any], git_repo: Path, tmp_path: Path
+) -> None:
+    first = init_run(mt, git_repo, "First")
+    second = init_run(mt, git_repo, "Second")
+    logs = {}
+    for run in (first, second):
+        state = MT.load(run)
+        state["phases"][0].update(started=state["started"], finished=state["started"] + 30)
+        state.pop("skill")  # a run from before init recorded it
+        MT.save(run, state)
+        logs[run] = log_run(
+            tmp_path,
+            run,
+            state,
+            [assistant(run.name, state["started"] + 5, {"input_tokens": 700})],
+        )
+
+    r = mt("analytics")
+    assert r.code == 0, r.err
+    out = json.loads(r.out)
+    assert (out["runs"], out["written"], out["kept"], out["without_logs"]) == (
+        2,
+        2,
+        0,
+        0,
+    )
+    m = json.loads((first / "metrics.json").read_text())
+    assert m["tokens"]["session"] == 700, "each run counts its own log, not the other run's"
+    assert m["wall"] == 30 and m["complete"] is False, "an unfinished run ends at the last time its state records"
+    assert m["skill"] is None or m["skill"]["source"] == "date"
+    assert set(json.loads((first.parent / "analytics.json").read_text())["runs"]) == {
+        first.name,
+        second.name,
+    }
+
+    assert json.loads(mt("analytics").out)["written"] == 0, "current files are left alone"
+    logs[first].unlink()
+    out = json.loads(mt("analytics", "--recompute").out)
+    assert (out["written"], out["kept"]) == (1, 1)
+    assert json.loads((first / "metrics.json").read_text())["tokens"]["session"] == 700

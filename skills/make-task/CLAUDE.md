@@ -33,6 +33,9 @@ opens a real pane. A stub `plannotator` that fails is first on `PATH`; a Changes
 `tmp_path`. `mt profile tools` never reaches GitHub in a test: the fixture points `MT_RELEASES_API` at a `file://` dir under
 `tmp_path`, where a test writes `repos/<owner>/<repo>/releases/latest`.
 
+`metrics.json` is the run's numbers as data (`run_metrics`). When its shape or the meaning of a number changes,
+bump `METRICS_SCHEMA`, so `mt analytics` computes every run again while its logs exist.
+
 The same fixture isolates profiles: `MT_CONFIG_HOME` points under `tmp_path` (`XDG_CONFIG_HOME` is dropped),
 `MT.PROFILE_TEMPLATES` too, and a stub `revmux` is on `PATH`. `mt init` requires `--profile-dir`: use conftest's
 `init()`/`init_args()`, which pass `isolate.profile_dir` (a stub profile outside `MT_CONFIG_HOME`), and the
