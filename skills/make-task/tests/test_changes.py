@@ -123,6 +123,26 @@ def test_ensure_starts_a_session_and_a_second_call_reuses_it(mt, git_repo, fake_
     assert "changes_taken" not in run_state(run)
 
 
+def test_plannotator_gets_the_agent_path_when_an_overlay_opens_changes(
+    mt, git_repo, fake_plannotator, monkeypatch, tmp_path
+):
+    """The Changes button runs in an agterm overlay with the GUI PATH; plannotator's guided review finds claude
+    and codex only on the agent shell's PATH, which registering the button stored."""
+    run = changes_run(mt, git_repo)
+    agent_bin = tmp_path / "agent-bin"
+    agent_bin.mkdir()
+    monkeypatch.setenv("PATH", f"{agent_bin}{os.pathsep}{os.environ['PATH']}")
+    r = mt("--run", str(run), "artifact", "changes", cwd=git_repo)
+    assert r.code == 0, r.err
+
+    monkeypatch.setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+    MT.changes_ensure(run)
+    [call] = fake_plannotator.calls()
+    dirs = call["path"].split(os.pathsep)
+    assert dirs[0] == str(agent_bin)
+    assert "/usr/bin" in dirs
+
+
 @pytest.mark.parametrize(
     ("config", "remote"),
     [

@@ -219,7 +219,8 @@ plannotator's remote mode listens on 0.0.0.0, every interface, with no authentic
 anyone who can reach the Mac on the port can read the diff and send a decision; local mode
 listens on 127.0.0.1 only. The free port is probed on the address that will be bound. The
 supervisor runs plannotator in the tree with PLANNOTATOR_REMOTE=1 (remote) or 0 (local, also
-under SSH), PLANNOTATOR_BROWSER=none and PLANNOTATOR_PORT, writes session.json,
+under SSH), PLANNOTATOR_BROWSER=none and PLANNOTATOR_PORT, and PATH led by the agent shell's
+(state `agent_path`, stored with `plannotator`: guided review finds claude and codex on it), writes session.json,
 checks the tree every CHANGES_TREE_POLL s, and writes reviews/<UTC time>.json ({"decision",
 "message", "reason"?, "started", "finished", "base", "head"}): plannotator's approved,
 annotated or dismissed record from stdout, or `ended` with reason `worktree removed` (it ended
@@ -2372,12 +2373,14 @@ def set_changes(run: Path, state: dict[str, Any], toplevel: str, base: str, hint
     """Register the Changes button: a plannotator review of BASE against the tree in TOPLEVEL.
 
     Stores plannotator's path (this runs in the agent's shell, whose PATH finds it; an agterm overlay has the
-    GUI PATH) in state `plannotator`. `command` is `mt changes open --agterm` for this run, the command an
+    GUI PATH) in state `plannotator`, and that shell's PATH in state `agent_path`: plannotator's guided
+    review looks up the agent CLIs (claude, codex) on its own PATH. `command` is `mt changes open --agterm` for this run, the command an
     agterm dashboard runs in an overlay (an old run's copied dashboard does the same); None without
     plannotator, which leaves the button disabled with the hint.
     """
     binary = shutil.which("plannotator")
     state["plannotator"] = binary
+    state["agent_path"] = os.environ.get("PATH") or None
     arts = state.setdefault("artifacts", [])
     art = next((a for a in arts if a.get("id") == "changes"), None)
     if art is None:
@@ -5556,6 +5559,18 @@ def plannotator_bin(state: dict[str, Any]) -> str | None:
     return shutil.which("plannotator")
 
 
+def plannotator_env(state: dict[str, Any], port: int, remote: bool) -> dict[str, str]:
+    """plannotator's environment: this process's, PATH led by the agent shell's (state `agent_path`, so an agterm
+    overlay's GUI PATH still reaches claude and codex), and the PLANNOTATOR_ settings."""
+    env = dict(os.environ)
+    stored = state.get("agent_path")
+    if isinstance(stored, str) and stored:
+        dirs = stored.split(os.pathsep) + env.get("PATH", "").split(os.pathsep)
+        env["PATH"] = os.pathsep.join(dict.fromkeys(d for d in dirs if d))
+    env.update(PLANNOTATOR_REMOTE="1" if remote else "0", PLANNOTATOR_BROWSER="none", PLANNOTATOR_PORT=str(port))
+    return env
+
+
 def read_changes_session(run: Path) -> dict[str, Any] | None:
     """session.json when it parses with an int pid and port, else None."""
     try:
@@ -5760,12 +5775,7 @@ def changes_supervise(run: Path, port: int, remote: bool = False, patch: Path | 
     if not base or not top or binary is None or not os.path.isdir(top):
         changes_note(run, "supervise: no review_base, tree or plannotator; nothing started")
         return 1
-    env = {
-        **os.environ,
-        "PLANNOTATOR_REMOTE": "1" if remote else "0",
-        "PLANNOTATOR_BROWSER": "none",
-        "PLANNOTATOR_PORT": str(port),
-    }
+    env = plannotator_env(state, port, remote)
     argv = [binary, "review", top, "--base", base, "--no-git-remote-check", "--json", "--title", f"make-task: {title}"]
     started = now()
     try:
@@ -5856,12 +5866,7 @@ def changes_supervise(run: Path, port: int, remote: bool = False, patch: Path | 
 def changes_supervise_patch(run: Path, port: int, remote: bool, patch: Path, binary: str, title: str, base: str) -> int:
     """changes_supervise for a finished run: plannotator shows `patch`, cwd <run>/changes; session.json carries
     "patch"; however it ends (a decision, SIGTERM, a crash) is one log line, never a reviews/ record."""
-    env = {
-        **os.environ,
-        "PLANNOTATOR_REMOTE": "1" if remote else "0",
-        "PLANNOTATOR_BROWSER": "none",
-        "PLANNOTATOR_PORT": str(port),
-    }
+    env = plannotator_env(load(run), port, remote)
     argv = [binary, "review", "--patch-file", str(patch), "--no-git-remote-check", "--json"]
     argv += ["--title", f"make-task: {title} (finished)"]
     try:

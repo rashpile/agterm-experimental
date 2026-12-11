@@ -201,7 +201,7 @@ def changes_supervisors(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[subpro
             proc.wait(timeout=5)
 
 
-# a scriptable plannotator: records argv, cwd and the PLANNOTATOR_* env in calls.jsonl; listens on
+# a scriptable plannotator: records argv, cwd, the PLANNOTATOR_* env and PATH in calls.jsonl; listens on
 # 127.0.0.1:$PLANNOTATOR_PORT (not with FAKE_PLANNOTATOR_SILENT); prints the text of decide-<pid> and exits 0
 # once that file appears, exits 3 silently on crash-<pid>, exits silently on SIGTERM (ignores it with
 # FAKE_PLANNOTATOR_IGNORE_TERM); gives up after 60 s or when its parent goes
@@ -211,7 +211,7 @@ d = os.environ["FAKE_PLANNOTATOR_DIR"]
 pid = os.getpid()
 env = {k: v for k, v in os.environ.items() if k.startswith("PLANNOTATOR_")}
 with open(os.path.join(d, "calls.jsonl"), "a") as f:
-    f.write(json.dumps({"pid": pid, "argv": sys.argv, "cwd": os.getcwd(), "env": env}) + "\\n")
+    f.write(json.dumps({"pid": pid, "argv": sys.argv, "cwd": os.getcwd(), "env": env, "path": os.environ["PATH"]}) + "\\n")
 if os.environ.get("FAKE_PLANNOTATOR_IGNORE_TERM"):
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 else:
