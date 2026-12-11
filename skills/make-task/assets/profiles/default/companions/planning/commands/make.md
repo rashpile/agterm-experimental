@@ -153,8 +153,9 @@ check `docs/plans/` for existing files, then create `docs/plans/yyyymmdd-<task-n
 - how it integrates with existing system
 
 ## Context (from discovery)
-- files/components involved: [list from step 0]
-- related patterns found: [patterns discovered]
+- code map: every file the tasks change or must read, each with what in it matters by name (functions, types, sections) and how it relates to the change
+- patterns to follow: [the existing code a task copies, by file and name]
+- test and lint commands: [the exact commands, and where the tests for the touched code live]
 - dependencies identified: [dependencies]
 
 ## Development Approach
@@ -204,10 +205,10 @@ check `docs/plans/` for existing files, then create `docs/plans/yyyymmdd-<task-n
 
 <!--
 Task structure guidelines:
-- Each task = ONE logical unit (one function, one endpoint, one component)
+- Each task = one coherent piece of work in one area of the code (a feature slice, a component with its callers); adjacent steps that change the same files go in one task
 - Use specific descriptive names, not generic "[Core Logic]" or "[Implementation]"
 - Each task MUST have a **Files:** block listing files to Create/Modify (before checkboxes)
-- Aim for ~5 checkboxes per task (more is OK if logically atomic)
+- Prefer fewer, larger tasks: split only where a task would change unrelated areas
 - **CRITICAL: number ALL tasks with concrete sequential integers** - the two trailing tasks below are shown as "Task N-1" and "Task N" where N is a PLACEHOLDER for the total task count, NOT literal text. Substitute real numbers continuing the sequence from your last implementation task (e.g. with 14 implementation tasks they become "Task 15: Verify acceptance criteria" and "Task 16: ... Update documentation"). NEVER write the literal strings "Task N-1" or "Task N" into the plan.
 - Tests follow Development Approach: each test is its own checkbox naming the failure it guards; a task with no test checkbox has a `no new test: <why>` line
 

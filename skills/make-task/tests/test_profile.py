@@ -3381,6 +3381,13 @@ TEMPLATE_EDITS = [
         "A task with no new test and a stated reason is not a finding",
         True,
     ),
+    ("plan context code map", "planning/commands/make.md", "- code map: every file the tasks change or must read", True),
+    ("plan task one area", "planning/commands/make.md", "Each task = one coherent piece of work in one area of the code", True),
+    ("plan no one-function tasks", "planning/commands/make.md", "one function, one endpoint, one component)", False),
+    ("plan no five checkboxes", "planning/commands/make.md", "Aim for ~5 checkboxes per task", False),
+    ("plan-review merges same-file tasks", "planning/agents/plan-review.md", "Flag adjacent tasks that change the same files", True),
+    ("plan-review wants a code map", "planning/agents/plan-review.md", "Context carries a code map", True),
+    ("exec task starts from the code map", "planning/skills/exec/references/prompts/task.md", "start from the Context's code map", True),
     (
         "exec task listed tests only",
         "planning/skills/exec/references/prompts/task.md",

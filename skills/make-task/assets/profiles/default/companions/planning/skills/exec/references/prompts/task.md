@@ -28,7 +28,7 @@ Record every non-obvious decision you made this way, and every deviation from th
 USER_RULES
 
 STEP 1 - IMPLEMENT:
-- Read the plan's Overview and Context sections to understand the work
+- Read the plan's Overview and Context sections to understand the work; start from the Context's code map and search the code only for what it does not cover
 - Implement ALL items in the current Task section (all [ ] checkboxes under it)
 - Write the tests the Task section lists, and no others
 

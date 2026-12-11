@@ -28,14 +28,14 @@ The plan template is defined in `${CLAUDE_PLUGIN_ROOT}/commands/make.md` (referr
 
 The plan template defines:
 - Required plan sections (Overview, Context, Development Approach, Implementation Steps, etc.)
-- Task structure guidelines (one logical unit per task, specific names, test requirements)
+- Task structure guidelines (one coherent area per task, specific names, test requirements)
 - Progress tracking markers ([ ], [x], +, warning)
 - Execution enforcement rules
 
 Key rules from the plan template:
-- Each task = ONE logical unit (one function, one endpoint, one component)
+- Each task = one coherent piece of work in one area of the code; adjacent steps that change the same files go in one task
 - Use specific descriptive names, not generic "[Core Logic]" or "[Implementation]"
-- Aim for ~5 checkboxes per task (more is OK if logically atomic)
+- Prefer fewer, larger tasks: split only where a task would change unrelated areas
 - A test is its own checkbox naming the user-visible failure it guards; a task without one says why
 - "run tests - must pass before next task" present in each task
 
@@ -97,9 +97,10 @@ Per plan template rules:
 - Appropriate decomposition
 
 #### Task Granularity (Important)
-- Tasks are one logical unit (not multiple features bundled)
+- Each task is one area of the code (not unrelated features bundled)
 - Specific names, not generic like "[Core Logic]"
-- Approximately 5 checkboxes per task (more OK if atomic)
+- Flag adjacent tasks that change the same files: they should be one task
+- Context carries a code map: the files the tasks change or read, what in each matters by name, the patterns to follow and the test commands
 - Clear progression from task to task
 
 #### Convention Adherence (Important)
