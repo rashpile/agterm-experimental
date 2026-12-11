@@ -287,7 +287,7 @@ FAILURES: list[tuple[str, Callable[[Path], None], str]] = [
     ("unknown companion", phase("review", companion="nope"), "companions/nope/ does not exist"),
     ("bad companion id", phase("review", companion="../x"), "is not a companion id"),
     ("missing contract script", rm(f"{PLANNING}/skills/exec/scripts/create-branch.sh"), "lacks create-branch.sh"),
-    ("missing contract prompt", rm(f"{PLANNING}/skills/exec/references/prompts/stats.md"), "lacks stats.md"),
+    ("missing contract prompt", rm(f"{PLANNING}/skills/exec/references/prompts/fixer.md"), "lacks fixer.md"),
     ("missing exec scripts dir", phase("exec", scripts="skills/exec/nope"), "is not a dir"),
     ("missing rules", rm(f"{PLANNING}/scripts/resolve-rules.sh"), "phases.exec.rules"),
     ("missing review contract script", rm("companions/revmux/scripts/task-state.sh"), "lacks task-state.sh"),

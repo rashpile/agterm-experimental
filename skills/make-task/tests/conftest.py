@@ -141,6 +141,8 @@ def isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Env:
     # `mt profile tools` reads releases from this file:// dir, never from GitHub; a test writes
     # releases/repos/<owner>/<repo>/releases/latest itself
     monkeypatch.setenv("MT_RELEASES_API", (tmp_path / "releases").as_uri())
+    # `mt stats` reads Claude Code session logs here, never ~/.claude/projects
+    monkeypatch.setenv("MT_CLAUDE_PROJECTS", str(tmp_path / "claude-projects"))
 
     bindir = tmp_path / "bin"
     # a profile's review phase `requires: [revmux]`; the stub keeps that check quiet (it never runs a review)

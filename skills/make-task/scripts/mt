@@ -35,6 +35,7 @@ Usage:
     mt [--run DIR] review result FILE --round N [--not-gating ID=REASON ...]
                                 [--deferred ID=REASON ...] [--confirming]
     mt [--run DIR] review verify-final
+    mt [--run DIR] stats
     mt [--run DIR] done --status S [--note N]
     mt [--run DIR] wrapup
     mt proof show PNG
@@ -134,6 +135,18 @@ run rows load <id>/dashboard.html#all-runs, a dashboard that acts on no session.
 the state's all_runs_hash once it has copied that dashboard; in agterm the index draws a run
 without it (started before, so its copied dashboard ignores the hash and would act on the
 session it names) as a row that opens nothing.
+
+Stats: `stats` writes <run>/stats.md from the run's main session logs (*.jsonl directly under
+$MT_CLAUDE_PROJECTS, else ~/.claude/projects, in a dir named <start_cwd, every non-alphanumeric
+character a dash>*, that name state_dir), their subagents' logs (<session>/subagents/agent-*.jsonl with
+the description from agent-*.meta.json), the state and git: wall-clock and the time the session waited
+for the person's prompts, tokens weighed by TOKEN_WEIGHTS (input 1, cache read 0.1, cache write 1.25 for
+5 min and 2 for 1 h, output 5) per phase (by message time against the phases' spans, Completion from the
+finalize checkpoint's end) and per agent description (digits as N), tool uses, the branch's changes from
+review_base (else HEAD's merge-base with base_ref, origin/<default>, <default>) and the finished review
+rounds. Messages outside the run's started..finished (now while it runs) are left out, a message id
+counted once. It registers the file as the stats artifact and prints {"path", "wall", "waiting",
+"tokens", "agents", "tool_uses", "logs"}.
 
 Wrapup: `done` with a status other than stopped gives the wrapup artifact a `command`, `mt --run <run>
 wrapup`, while no page is registered and the profile has companions/wrapup/SKILL.md (offer_wrapup); the
@@ -3855,7 +3868,7 @@ EXEC_CONTRACT_SCRIPTS = (
     "resolve-file.sh",
     "detect-branch.sh",
 )
-EXEC_CONTRACT_PROMPTS = ("task.md", "fixer.md", "finalizer.md", "stats.md")
+EXEC_CONTRACT_PROMPTS = ("task.md", "fixer.md", "finalizer.md")
 REVIEW_CONTRACT_SCRIPTS = ("preflight.sh", "task-state.sh")
 # phase: the scripts its `scripts` dir must hold
 CONTRACT_SCRIPTS = {"exec": EXEC_CONTRACT_SCRIPTS, "review": REVIEW_CONTRACT_SCRIPTS}
@@ -6100,6 +6113,299 @@ def cmd_changes_take(args: argparse.Namespace) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- stats (from the session logs, no model)
+
+# what one token of each kind costs relative to an input token: stats.md's "tokens" are weighed by it
+TOKEN_WEIGHTS = {"input": 1.0, "write_5m": 1.25, "write_1h": 2.0, "read": 0.1, "output": 5.0}
+
+
+def claude_projects() -> Path:
+    """Claude Code's session logs: $MT_CLAUDE_PROJECTS, else ~/.claude/projects."""
+    return Path(os.environ.get("MT_CLAUDE_PROJECTS") or Path.home() / ".claude" / "projects")
+
+
+def log_time(raw: Any) -> float | None:
+    try:
+        return datetime.fromisoformat(str(raw)).timestamp()
+    except ValueError:
+        return None
+
+
+def usage_tokens(u: dict[str, Any]) -> dict[str, int]:
+    """A message's usage by kind; cache writes split into 5 min and 1 h when the log says which."""
+    cc = u.get("cache_creation") or {}
+    w1 = int(cc.get("ephemeral_1h_input_tokens") or 0)
+    w5 = cc.get("ephemeral_5m_input_tokens")
+    w5 = int(w5) if w5 is not None else int(u.get("cache_creation_input_tokens") or 0) - w1
+    return {
+        "input": int(u.get("input_tokens") or 0),
+        "write_5m": w5,
+        "write_1h": w1,
+        "read": int(u.get("cache_read_input_tokens") or 0),
+        "output": int(u.get("output_tokens") or 0),
+    }
+
+
+def weighed(u: dict[str, int]) -> float:
+    return sum(u[k] * w for k, w in TOKEN_WEIGHTS.items())
+
+
+def is_user_prompt(d: dict[str, Any]) -> bool:
+    """A user record that is the person's own prompt, not a tool result or a meta line."""
+    if d.get("isMeta") or d.get("isSidechain"):
+        return False
+    content = (d.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return True
+    blocks = [c for c in content or [] if isinstance(c, dict)]
+    return bool(blocks) and not any(c.get("type") == "tool_result" for c in blocks)
+
+
+def read_session_log(path: Path) -> tuple[dict[str, dict[str, Any]], list[float]]:
+    """A session log's assistant messages by id ({"t": first record's time, "usage": last record's, "tools":
+    tool_use blocks}) and the times of the person's own prompts. Unreadable lines are skipped."""
+    msgs: dict[str, dict[str, Any]] = {}
+    prompts: list[float] = []
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return msgs, prompts
+    for line in lines:
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        t = log_time(d.get("timestamp")) if isinstance(d, dict) else None
+        if t is None:
+            continue
+        if d.get("type") == "assistant":
+            m = d.get("message") or {}
+            mid = str(m.get("id") or d.get("uuid"))
+            tools = sum(1 for c in m.get("content") or [] if isinstance(c, dict) and c.get("type") == "tool_use")
+            prev = msgs.get(mid)
+            msgs[mid] = {
+                "t": prev["t"] if prev else t,
+                "usage": usage_tokens(m.get("usage") or {}),
+                "tools": (prev["tools"] if prev else 0) + tools,
+            }
+        elif d.get("type") == "user" and is_user_prompt(d):
+            prompts.append(t)
+    return msgs, prompts
+
+
+def run_session_logs(state: dict[str, Any]) -> list[Path]:
+    """The main session logs of this run: *.jsonl directly under ~/.claude/projects/<start_cwd encoded>*/ (after
+    EnterWorktree a session logs under the worktree's dir, `<encoded>--claude-worktrees-<name>`) that name the
+    run's state_dir, which every mt call of the run does."""
+    enc = re.sub(r"[^A-Za-z0-9]", "-", str(state.get("start_cwd") or ""))
+    needle = str(state.get("state_dir") or "").encode()
+    if not enc or not needle:
+        return []
+    found = []
+    for d in sorted(claude_projects().glob(glob_escape(enc) + "*")):
+        for f in sorted(d.glob("*.jsonl")):
+            with contextlib.suppress(OSError):
+                if needle in f.read_bytes():
+                    found.append(f)
+    return found
+
+
+def glob_escape(text: str) -> str:
+    return re.sub(r"([*?\[])", r"[\1]", text)
+
+
+def span_text(seconds: float | None) -> str:
+    if seconds is None:
+        return "n/a"
+    s = round(seconds)
+    if s >= 3600:
+        return f"{s // 3600}h{s % 3600 // 60:02d}m"
+    return duration_text(s)
+
+
+def tokens_text(n: float) -> str:
+    return f"{n / 1e6:.1f}M" if n >= 1e6 else f"{n / 1e3:.0f}k" if n >= 1e3 else str(round(n))
+
+
+def stats_base(state: dict[str, Any], top: str) -> str | None:
+    """The base the branch's changes are counted from: review_base while it is an ancestor of HEAD, else HEAD's
+    merge-base with base_ref, origin/<default>, then <default>."""
+    base = state.get("review_base")
+    if base and git("merge-base", "--is-ancestor", base, "HEAD", cwd=top, check=False) is not None:
+        return str(base)
+    default = state.get("default_branch") or "main"
+    for ref in (state.get("base_ref"), f"origin/{default}", default):
+        if ref:
+            mb = git("merge-base", "HEAD", str(ref), cwd=top, check=False)
+            if mb:
+                return mb
+    return None
+
+
+def git_section(state: dict[str, Any]) -> list[str]:
+    top = state.get("toplevel")
+    base = stats_base(state, top) if isinstance(top, str) and os.path.isdir(top) else None
+    if base is None:
+        return ["### Branch changes", "", "n/a: the tree or its base is gone", ""]
+    shortstat = git("diff", "--shortstat", f"{base}..HEAD", cwd=top, check=False) or "no changes"
+    commits = git("rev-list", "--count", f"{base}..HEAD", cwd=top, check=False) or "n/a"
+    rows = []
+    for line in (git("diff", "--numstat", f"{base}..HEAD", cwd=top, check=False) or "").splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) == 3:
+            add, dele = (int(x) if x.isdigit() else 0 for x in parts[:2])
+            rows.append((add + dele, add, dele, parts[2]))
+    out = ["### Branch changes", "", f"Since `{base[:12]}`: {shortstat.strip()}; commits: {commits}.", ""]
+    if rows:
+        out += ["Top files by churn:", ""]
+        out += [f"- `{md_escape(p)}` +{a}/-{d}" for _, a, d, p in sorted(rows, reverse=True)[:5]]
+        out.append("")
+    return out
+
+
+def stats_report(state: dict[str, Any], until: float) -> tuple[str, dict[str, Any]]:
+    """stats.md for the run, from its session logs, state and git, and the summary `mt stats` prints."""
+    started = float(state.get("started") or 0)
+    phases = [p for p in state.get("phases") or [] if p.get("started")]
+    # the finalizer's checkpoint ends where Completion (stats, proof, the report) starts; `done` ends the phase
+    fin = next((c for c in state.get("checkpoints") or [] if c.get("key") == "finalize" and c.get("ended")), None)
+    completion = float(fin["ended"]) if fin else None
+
+    def phase_of(t: float) -> str:
+        if completion is not None and t >= completion:
+            return "Completion"
+        for p in phases:
+            if p["started"] <= t < (p.get("finished") or until):
+                return str(p.get("label") or p["id"])
+        return "Completion" if phases and t >= phases[-1]["started"] else "Start"
+
+    order = ["Start", *(str(p.get("label") or p["id"]) for p in phases), "Completion"]
+    zero = dict.fromkeys(TOKEN_WEIGHTS, 0)
+    raw = dict(zero)
+    by_phase: dict[str, list[float]] = {}  # phase -> [orchestrator, subagents]
+    agents: dict[str, dict[str, Any]] = {}
+    tools = waiting = 0.0
+    n_agents = 0
+    logs = run_session_logs(state)
+    seen: set[str] = set()
+    for log in logs:
+        msgs, prompts = read_session_log(log)
+        inside = {k: m for k, m in msgs.items() if started <= m["t"] <= until and k not in seen}
+        seen |= set(inside)
+        times = sorted(m["t"] for m in inside.values())
+        for p in prompts:
+            before = [t for t in times if t < p]
+            if started <= p <= until and before:
+                waiting += p - before[-1]
+        for m in inside.values():
+            for k in raw:
+                raw[k] += m["usage"][k]
+            by_phase.setdefault(phase_of(m["t"]), [0.0, 0.0])[0] += weighed(m["usage"])
+            tools += m["tools"]
+        for meta in sorted((log.with_suffix("") / "subagents").glob("agent-*.meta.json")):
+            sub = meta.with_name(meta.name[: -len(".meta.json")] + ".jsonl")
+            smsgs = {k: m for k, m in read_session_log(sub)[0].items() if started <= m["t"] <= until}
+            if not smsgs:
+                continue
+            try:
+                desc = str(json.loads(meta.read_text(encoding="utf-8")).get("description") or "agent")
+            except (OSError, ValueError):
+                desc = "agent"
+            n_agents += 1
+            group = agents.setdefault(re.sub(r"\d+", "N", desc), {"count": 0, "tokens": 0.0, "time": 0.0})
+            group["count"] += 1
+            ts = [m["t"] for m in smsgs.values()]
+            group["time"] += max(ts) - min(ts)
+            for m in smsgs.values():
+                for k in raw:
+                    raw[k] += m["usage"][k]
+                w = weighed(m["usage"])
+                group["tokens"] += w
+                by_phase.setdefault(phase_of(m["t"]), [0.0, 0.0])[1] += w
+                tools += m["tools"]
+    total = weighed(raw)
+    wall = until - started
+    lines = [
+        "## Run summary",
+        "",
+        (
+            f"**Wall-clock:** {span_text(wall)}, of it waiting for you {span_text(waiting)}   "
+            f"**Tokens:** {tokens_text(total)}   **Agents:** {n_agents}   **Tool uses:** {round(tools)}"
+        ),
+        "",
+    ]
+    if not logs:
+        lines += [f"No session log of this run was found under {tilde(str(claude_projects()))}.", ""]
+    else:
+        lines += [
+            (
+                "Tokens are input-equivalent: each kind at its price relative to an input token (cache read 0.1, "
+                "cache write 1.25 for 5 min and 2 for 1 h, output 5). Raw: input "
+                f"{tokens_text(raw['input'])}, cache write {tokens_text(raw['write_5m'] + raw['write_1h'])}, "
+                f"cache read {tokens_text(raw['read'])}, output {tokens_text(raw['output'])}."
+            ),
+            "",
+            "### Per phase",
+            "",
+            "| Phase | Wall | Orchestrator | Subagents | Share |",
+            "|---|---|---|---|---|",
+        ]
+        walls = {str(p.get("label") or p["id"]): (p.get("finished") or until) - p["started"] for p in phases}
+        if completion is not None and phases:
+            last = str(phases[-1].get("label") or phases[-1]["id"])
+            walls["Completion"] = until - completion
+            walls[last] = completion - phases[-1]["started"]
+        for name in order + [k for k in by_phase if k not in order]:
+            if name not in by_phase and name not in walls:
+                continue
+            orch, subs = by_phase.get(name, [0.0, 0.0])
+            share = f"{(orch + subs) / total * 100:.0f}%" if total else "n/a"
+            lines.append(
+                f"| {name} | {span_text(walls.get(name))} | {tokens_text(orch)} | {tokens_text(subs)} | {share} |"
+            )
+        lines += ["", "### Agents", "", "| Agent | Count | Tokens | Agent time |", "|---|---|---|---|"]
+        for name, g in sorted(agents.items(), key=lambda kv: -kv[1]["tokens"]):
+            lines.append(f"| {md_escape(name)} | {g['count']} | {tokens_text(g['tokens'])} | {span_text(g['time'])} |")
+        lines.append("")
+    lines += git_section(state)
+    rounds = [r for r in state.get("review") or [] if r.get("finished")]
+    if rounds:
+        lines += ["### Review", ""]
+        for r in rounds:
+            counts = ", ".join(f"{r.get(k, 0)} {k}" for k in ("critical", "major", "minor"))
+            lines.append(f"- round {r.get('round')} `{md_escape(r.get('run'))}`: {counts} · {md_escape(r.get('verdict'))}")
+        lines.append("")
+    summary = {
+        "wall": span_text(wall),
+        "waiting": span_text(waiting),
+        "tokens": tokens_text(total),
+        "agents": n_agents,
+        "tool_uses": round(tools),
+        "logs": len(logs),
+    }
+    return "\n".join(lines), summary
+
+
+def cmd_stats(args: argparse.Namespace) -> int:
+    """Write <run>/stats.md from the session logs, state and git, register it as the stats artifact, print a
+    one-line summary with its path."""
+    run = resolve_run(args.run)
+    state = load(run)
+    text, summary = stats_report(state, float(state.get("finished") or now()))
+    path = run / "stats.md"
+    try:
+        atomic_write(path, text)
+    except OSError as e:
+        raise MtError(f"stats: cannot write {path}: {e}") from e
+    art = register_artifact(state, "stats", str(path), None)
+    warning = render_artifact(run, state, art)
+    if warning:
+        warn(warning)
+    save(run, state)
+    print(json.dumps({"path": str(path), **summary}, ensure_ascii=False))
+    return 0
+
+
 # ---------------------------------------------------------------- wrapup (on demand)
 
 # the model and effort `mt wrapup` writes the page with: a page about finished work, written from files
@@ -7565,6 +7871,13 @@ def build_parser() -> argparse.ArgumentParser:
     r.set_defaults(func=cmd_review_result)
     v = rv.add_parser("verify-final", help="check that finalize kept the reviewed content (rebased)")
     v.set_defaults(func=cmd_review_verify_final)
+
+    p = sub.add_parser(
+        "stats",
+        help="write stats.md (wall-clock, tokens by phase and agent, branch changes, review rounds) from the "
+        "session logs, state and git, register it, print a one-line summary",
+    )
+    p.set_defaults(func=cmd_stats)
 
     p = sub.add_parser("done", help="finish the run with a final status; sidebar status completed")
     p.add_argument(

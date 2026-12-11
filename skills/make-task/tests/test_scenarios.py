@@ -1849,9 +1849,9 @@ def test_prompt_overrides_with_the_shipped_template(mt, isolate, git_repo, tmp_p
     # user level: the profile's data dir
     (data / "prompts").mkdir()
     (data / "prompts" / "fixer.md").write_text("user fixer\n")
-    (data / "prompts" / "stats.md").write_text("user stats\n")
+    (data / "prompts" / "finalizer.md").write_text("user finalizer\n")
     (data / "planning-rules.md").write_text("user rules\n")
-    assert prompts() == {**ours, "fixer": "user fixer\n", "stats": "user stats\n"}
+    assert prompts() == {**ours, "fixer": "user fixer\n", "finalizer": "user finalizer\n"}
     assert rules() == "user rules\n"
 
     # project level: the main checkout's .claude/
@@ -1860,7 +1860,7 @@ def test_prompt_overrides_with_the_shipped_template(mt, isolate, git_repo, tmp_p
     (project / "exec-plan" / "prompts" / "task.md").write_text("project task\n")
     (project / "exec-plan" / "prompts" / "fixer.md").write_text("project fixer\n")
     (project / "planning-rules.md").write_text("project rules\n")
-    assert prompts() == {**ours, "task": "project task\n", "fixer": "project fixer\n", "stats": "user stats\n"}
+    assert prompts() == {**ours, "task": "project task\n", "fixer": "project fixer\n", "finalizer": "user finalizer\n"}
     assert rules() == "project rules\n"
 
 

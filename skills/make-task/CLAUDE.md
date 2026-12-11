@@ -29,7 +29,8 @@ runs `MtServe` in a thread on `127.0.0.1` with a free port and stops it before i
 opens a real pane. A stub `plannotator` that fails is first on `PATH`; a Changes test uses the
 `fake_plannotator` fixture and kills the process group of every supervisor it spawns.
 
-`mt profile tools` never reaches GitHub in a test: the fixture points `MT_RELEASES_API` at a `file://` dir under
+`mt stats` never reads the real session logs in a test: the fixture points `MT_CLAUDE_PROJECTS` under
+`tmp_path`. `mt profile tools` never reaches GitHub in a test: the fixture points `MT_RELEASES_API` at a `file://` dir under
 `tmp_path`, where a test writes `repos/<owner>/<repo>/releases/latest`.
 
 The same fixture isolates profiles: `MT_CONFIG_HOME` points under `tmp_path` (`XDG_CONFIG_HOME` is dropped),

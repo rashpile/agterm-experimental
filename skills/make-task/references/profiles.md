@@ -216,7 +216,7 @@ lacks one of them.
   stdin when there is no message), `move-plan.sh` (`<plan>`), `resolve-file.sh`
   (`<relative path> <exec_data>`, prints the file) and `detect-branch.sh` (prints the default branch on its
   last line).
-- `<exec_scripts>/../references/prompts/` holds `task.md`, `fixer.md`, `finalizer.md` and `stats.md`. Each
+- `<exec_scripts>/../references/prompts/` holds `task.md`, `fixer.md` and `finalizer.md`. Each
   wraps one fenced prompt that uses the placeholders SKILL.md substitutes (`PLAN_FILE_PATH`,
   `PROGRESS_FILE_PATH`, `DEFAULT_BRANCH`, `USER_RULES`, `FINDINGS_LIST`).
 - `rules` is a script that prints the custom rules: `bash <exec_rules> planning-rules.md <exec_data>`.

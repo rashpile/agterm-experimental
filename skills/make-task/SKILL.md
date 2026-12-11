@@ -432,18 +432,18 @@ except the plan reviewer (Plan step 3: `Plan`, without `bypassPermissions`). One
 
 1. Resolve the template from the main checkout (project and user overrides apply):
    `(cd <main_checkout> && bash <exec_scripts>/resolve-file.sh prompts/<name>.md <exec_data>)`
-   for `task`, `fixer`, `finalizer` and `stats`. Custom rules:
+   for `task`, `fixer` and `finalizer`. Custom rules:
    `(cd <main_checkout> && bash <exec_rules> planning-rules.md <exec_data>)`.
    `resolve-file.sh` takes the project's `.claude/exec-plan/prompts/<name>.md`, else
    `<exec_data>/prompts/<name>.md`, else the exec companion's own prompt; `<exec_data>` starts empty, so
    a run uses the profile copy's prompts unless the project overrides them.
    The resolved file is a wrapper (a heading and a "Use this … replace …" line) around the prompt in a
    fence. Keep only the prompt: the lines between the first line that is exactly ```` ``` ```` and the
-   last line that is exactly ```` ``` ```` (stats has fences inside its prompt; the outer pair is the first
-   and the last). The wrapper names `USER_RULES` and `FINDINGS_LIST` itself and must not be passed on.
+   last line that is exactly ```` ``` ```` (a prompt with fences inside keeps them: the outer pair is the
+   first and the last). The wrapper names `USER_RULES` and `FINDINGS_LIST` itself and must not be passed on.
 2. Append the addenda: task → the profile's `## exec` section (when `<profile_dir>/profile.md` has one),
    then harness; fixer → harness + fixer; finalizer → harness, plus no-origin when `has_origin` is false,
-   plus local-base when `base_ref` is the local `default_branch` (`mt status`). Stats gets none (it is read-only). The harness comes after the profile section, so its rules win.
+   plus local-base when `base_ref` is the local `default_branch` (`mt status`). The harness comes after the profile section, so its rules win.
 3. Substitute every structural placeholder:
 
    | token | value |
@@ -1124,17 +1124,11 @@ checkpoint with the result it reports; neither → rerun finalize the same way.
 
 ### Stats (best-effort)
 
-Resolve `prompts/stats.md`, substitute every placeholder (no addendum: stats is read-only). Tell the agent
-how to find its session log instead of deriving it from `pwd`. Encode `start_cwd` by turning every character
-that is not a letter or digit into `-`. The log is a `*.jsonl` directly under
-`~/.claude/projects/<encoded start_cwd>*/` — the trailing `*` matters: after `EnterWorktree`, Claude Code
-logs the whole session under the worktree's path (`<encoded start_cwd>--claude-worktrees-<name>`), and the
-start directory then holds only older sessions. Take the candidates newest first and use the first one that
-contains `<state_dir>` (every `mt` call of this run names it), so a parallel session in the same repo is never
-picked. Its subagent logs are in `<session-id>/subagents/` beside it. Its task agents are "Execute task <n>", fixers "Fix
-review round <n>", finalizer "Finalize"; rows it cannot attribute are reported as n/a. Save its report as
-`<state_dir>/stats.md`, `mt artifact stats <state_dir>/stats.md`, and show it to the user verbatim. A failure
-here is reported and does not block completion.
+`mt stats`: it writes `<state_dir>/stats.md` from the run's session logs, its state and git (wall-clock and
+the time spent waiting for the user, tokens by phase and by agent, branch changes, review rounds), registers
+it as the Stats view and prints one JSON line. No agent runs for it. Tell the user that line in one sentence
+(wall-clock, waiting, tokens, agents) and point at the Stats view; do not paste the report. A failure here
+is reported and does not block completion.
 
 ### Completion
 

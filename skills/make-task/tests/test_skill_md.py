@@ -361,7 +361,7 @@ def test_harness_addendum_fills_exec_scripts() -> None:
 
 # stage-and-commit.sh is not used: it ends in a bare `git commit`, which commits the whole index
 EXEC_SCRIPTS = {"create-branch", "init-progress", "append-progress", "move-plan", "resolve-file"}
-EXEC_PROMPTS = {"task", "fixer", "finalizer", "stats"}
+EXEC_PROMPTS = {"task", "fixer", "finalizer"}
 
 
 def test_exec_resources_are_the_planned_ones() -> None:
