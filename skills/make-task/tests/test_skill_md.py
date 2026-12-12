@@ -778,8 +778,8 @@ def test_profiles_md_phase_fields_match_mt() -> None:
     rows = re.findall(r"^\| `([a-z]+)` \| ([^|]+) \| ([^|]+) \| (yes|no) \|$", PROFILES_TEXT, re.MULTILINE)
     assert [r[0] for r in rows] == list(MT.PROFILE_PHASES)
     for pid, required, optional, skip in rows:
-        assert tuple(re.findall(r"`([a-z]+)`", required)) == MT.PHASE_FIELDS[pid][0], f"{pid} required fields"
-        assert tuple(re.findall(r"`([a-z]+)`", optional)) == MT.PHASE_FIELDS[pid][1], f"{pid} optional fields"
+        assert tuple(re.findall(r"`([a-z_]+)`", required)) == MT.PHASE_FIELDS[pid][0], f"{pid} required fields"
+        assert tuple(re.findall(r"`([a-z_]+)`", optional)) == MT.PHASE_FIELDS[pid][1], f"{pid} optional fields"
         assert (skip == "yes") == (pid in MT.SKIPPABLE_PHASES), f"{pid} skip"
     interview = section(PROFILES_TEXT, "## The interview")
     for level in MT.AUTONOMY_PRESETS:

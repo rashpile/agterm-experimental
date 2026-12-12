@@ -312,6 +312,7 @@ def run_profile_values(d: Path) -> dict:
         "exec_scripts": str(exec_scripts_dir(d)),
         "exec_rules": str(companion_path(d, "exec", "rules")),
         "exec_data": str(d / "data" / phases["exec"]["companion"]),
+        "exec_task_model": None,
         "review_entry": str(companion_path(d, "review", "entry")),
         "review_scripts": str(companion_path(d, "review", "scripts")),
         "review_data": str(d / "data" / phases["review"]["companion"]),

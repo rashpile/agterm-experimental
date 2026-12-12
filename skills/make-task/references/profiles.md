@@ -51,14 +51,17 @@ The `phases` map in `profile.md` names a companion for each phase and paths insi
 |---|---|---|---|
 | `brainstorm` | `companion`, `entry` | — | yes |
 | `plan` | `companion`, `entry` | `reviewer` | no |
-| `exec` | `companion`, `scripts`, `rules` | — | no |
+| `exec` | `companion`, `scripts`, `rules` | `task_model` | no |
 | `review` | `companion`, `entry`, `scripts` | `requires`, `confirming` | yes |
 
 `requires` (review only) lists commands that must be on PATH. A missing one is a `check` warning, and
 SKILL.md Start step 3 counts it as a failed preflight, so the run asks the preflight question.
 `confirming` (review only) names the revmux profile of the leftovers fix's confirming round, `final` when
 absent; the `## review` section steers only the loop's rounds. `check` takes one id-shaped word; the run's
-preflight, against the main checkout's `revmux config`, reports a profile revmux does not know. Finalize is not
+preflight, against the main checkout's `revmux config`, reports a profile revmux does not know.
+`task_model` (exec only) is the model of the "Execute task" agents, one word the Agent tool takes
+(`sonnet`, `opus`, `haiku`, `fable`); absent, they run on the session's model. The fixers, the finalizer and
+the orchestrator are not changed by it. Finalize is not
 in the map: it always runs with the exec companion. A `## finalize` section in the body is the user's own
 step at the end of the run (SKILL.md Completion step 6), not an instruction to the finalizer. `autonomy` is `autonomous`, `default` or
 `interactive`; `gates`, when present, replaces the preset's gates; `ask`, when present, lists which of

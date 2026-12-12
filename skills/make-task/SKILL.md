@@ -82,6 +82,7 @@ when the part below `companions/<id>/` holds it (a `phases` path in `profile.md`
 | `<exec_root>` | the exec companion's root; finalize uses the exec companion too |
 | `<exec_scripts>` | its scripts: `create-branch.sh`, `init-progress.sh`, `append-progress.sh`, `move-plan.sh`, `resolve-file.sh`, `detect-branch.sh` (`resolve-file.sh` reads the prompts from `<exec_scripts>/../references/prompts/`) |
 | `<exec_rules>` | its custom-rules script |
+| `<exec_task_model>` | the model of the "Execute task" agents (`phases.exec.task_model`); null: the session's model |
 | `<exec_data>` | its data dir: the user-level prompt and rule overrides (starts empty, may not exist) |
 | `<review_entry>`, `<review_scripts>`, `<review_data>` | the review companion's entry file, its scripts (`preflight.sh`, `task-state.sh`), its data dir |
 | `<review_confirming>` | the revmux profile of the leftovers fix's confirming round: the profile's `phases.review.confirming`, `final` when it has none |
@@ -427,6 +428,9 @@ gate that has not passed again.
 
 Every subagent is an Agent call with `subagent_type: "general-purpose"` and `mode: "bypassPermissions"`,
 except the plan reviewer (Plan step 3: `Plan`, without `bypassPermissions`). One subagent at a time.
+An "Execute task" agent (Exec step 4, a retry too) also gets `model: <exec_task_model>` when it is set and
+is a model the Agent tool takes; the fixers, the finalizer and every other subagent run on the session's
+model.
 
 ### Resolving and substituting
 
@@ -843,8 +847,8 @@ file: this section is the playbook.
 4. **Loop**: re-read the plan; first Task section (`### Task N:` or `### Iteration N:`) with `[ ]` →
    `mt checkpoint begin exec.task.<n>` (add `--resume` when `mt status` lists it `begun`), `mt refresh`,
    `mt activity "Task <n> · <title>"`, show the task's
-   open checkboxes to the user, then one Agent (`general-purpose`, `bypassPermissions`, description
-   "Execute task <n>") with the prompt; wait for it. Re-read the plan: the section's boxes checked →
+   open checkboxes to the user, then one Agent (`general-purpose`, `bypassPermissions`, `model:
+   <exec_task_model>` when set, description "Execute task <n>") with the prompt; wait for it. Re-read the plan: the section's boxes checked →
    `mt checkpoint end exec.task.<n> --result done`, `mt refresh`; not checked → one retry with a fresh agent
    and the error details appended to the prompt (the checkpoint stays `begun`), then `mt fail "Task <n> failed
    after one retry"` and the error question (its `retry` reruns the task with

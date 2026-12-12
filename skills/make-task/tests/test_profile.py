@@ -576,6 +576,20 @@ def test_review_confirming_defaults_to_final(mt: Callable[..., Result], profile_
     assert values["review_confirming"] is None
 
 
+def test_exec_task_model_is_the_sessions_unless_the_profile_names_one(
+    mt: Callable[..., Result], profile_factory: Factory
+) -> None:
+    d = profile_factory()
+    assert MT.run_profile(d)[0]["exec_task_model"] is None
+    reconfig(d, lambda c: c["phases"]["exec"].update(task_model="sonnet"))
+    _, out = check(mt, d)
+    assert (out["ok"], out["warnings"]) == (True, []), out
+    assert MT.run_profile(d)[0]["exec_task_model"] == "sonnet"
+    reconfig(d, lambda c: c["phases"]["exec"].update(task_model="claude sonnet"))
+    _, out = check(mt, d)
+    assert out["ok"] is False and "phases.exec.task_model: expected a model name" in out["errors"][0]
+
+
 def test_non_string_yaml_values_are_errors_not_tracebacks(mt: Callable[..., Result], profile_factory: Factory) -> None:
     """YAML reads `1:` as an int and `2026-01-01` as a date: status, outdated and check report them, and print them
     as text."""

@@ -87,7 +87,8 @@ ask (which of the worktree (`mode`) and `leftovers` questions the run asks: the 
 preset's, none under autonomous and both otherwise; a question left out needs its `defaults` key),
 defaults, brainstorm_entry, plan_entry, plan_reviewer, plan_reviewer_model (the reviewer's
 frontmatter `model`), exec_root (the exec companion), exec_scripts, exec_rules, exec_data
-(<profile>/data/<exec companion>), review_entry, review_scripts, review_data, review_confirming
+(<profile>/data/<exec companion>), exec_task_model (phases.exec.task_model, the model of the
+"Execute task" agents; null: the session's), review_entry, review_scripts, review_data, review_confirming
 (phases.review.confirming, the revmux profile of the leftovers fix's confirming round, `final`
 when absent); paths are absolute and a skipped phase's keys are null. default_branch is the last line <exec_scripts>/detect-branch.sh
 prints within 60 s (else local git steps). The check warnings (a review `requires` command missing
@@ -3894,10 +3895,11 @@ SKIPPABLE_PHASES = ("brainstorm", "review")
 PHASE_FIELDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     # phase: (required fields, optional fields); `requires` (commands on PATH) only on review, where a
     # missing one counts as a failed preflight: no other phase has a step that acts on it; `confirming`
-    # (review only) is the revmux profile of the leftovers fix's confirming round, `final` when absent
+    # (review only) is the revmux profile of the leftovers fix's confirming round, `final` when absent;
+    # `task_model` (exec only) is the model of the "Execute task" agents, the session's when absent
     "brainstorm": (("companion", "entry"), ()),
     "plan": (("companion", "entry"), ("reviewer",)),
-    "exec": (("companion", "scripts", "rules"), ()),
+    "exec": (("companion", "scripts", "rules"), ("task_model",)),
     "review": (("companion", "entry", "scripts"), ("requires", "confirming")),
 }
 # the revmux profile of the leftovers fix's confirming round when phases.review has no `confirming`
@@ -3969,6 +3971,7 @@ PROFILE_STATE_KEYS = (
     "exec_scripts",
     "exec_rules",
     "exec_data",
+    "exec_task_model",
     "review_entry",
     "review_scripts",
     "review_data",
@@ -4264,6 +4267,11 @@ def check_phase(d: Path, pid: str, spec: Any, errors: list[str], warnings: list[
         name = spec["confirming"]
         if not isinstance(name, str) or not re.fullmatch(ID, name):
             errors.append(f"{where}.confirming: expected a revmux profile name (letters, digits, . _ -), got {name!r}")
+    # the model of the task agents goes into the Agent call's `model`: one id-shaped word (sonnet, opus)
+    if "task_model" in fields and spec.get("task_model") is not None:
+        name = spec["task_model"]
+        if not isinstance(name, str) or not re.fullmatch(ID, name):
+            errors.append(f"{where}.task_model: expected a model name (sonnet, opus, haiku, fable), got {name!r}")
     comp = spec.get("companion")
     if comp in (None, ""):
         return
@@ -4564,6 +4572,7 @@ def run_profile(d: Path) -> tuple[dict[str, Any], list[str]]:
             exec_scripts=path(root, spec, "scripts"),
             exec_rules=path(root, spec, "rules"),
             exec_data=str(d / "data" / spec["companion"]),
+            exec_task_model=spec.get("task_model"),
         )
     if (r := companion("review")) is not None:
         root, spec = r
