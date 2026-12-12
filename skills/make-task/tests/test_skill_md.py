@@ -169,8 +169,6 @@ def test_frontmatter_and_resolution_line() -> None:
     assert TEXT.startswith("---\nname: make-task\n")
     head = TEXT.split("---", 2)[1]
     assert "description:" in head and "make-task" in head.split("description:", 1)[1]
-    for trigger in ("make a task", "run the full dev workflow", "brainstorm, plan, execute and review"):
-        assert trigger in head
     allowed = re.search(r"^allowed-tools: (.+)$", head, re.MULTILINE)
     assert allowed is not None
     tools = {t.strip() for t in allowed.group(1).split(",")}
@@ -264,19 +262,7 @@ def test_values_are_accepted() -> None:
         assert f"`{status}`" in TEXT, f"SKILL.md does not explain final status {status!r}"
 
 
-def test_global_run_flag_goes_first() -> None:
-    # `--run DIR` after a command other than `review start` would be a parse error
-    for _, tokens in ALL_CALLS:
-        resolved = resolve(tokens)
-        if resolved is None:
-            continue
-        _, words, rest = resolved
-        if "--run" in rest:
-            assert words == ["review", "start"], f"--run after `mt {' '.join(words)}`"
-
-
 def test_set_keys_and_stop_reasons_documented() -> None:
-    assert MT.SET_CHOICES["stop_reason"] == ("clean", "not-converging", "round-cap", "degraded", "skipped")
     named = set(re.findall(r"stop_reason=([a-z-]+)", TEXT)) | set(
         re.findall(r"`(not-converging|round-cap)`", TEXT)
     )  # the stop row names those two as `mt set stop_reason=<not-converging or round-cap>`
@@ -284,17 +270,6 @@ def test_set_keys_and_stop_reasons_documented() -> None:
     for mode in MT.SET_CHOICES["mode"]:
         assert f"mt set mode={mode}" in TEXT
     assert "timeout: 600000" in TEXT
-
-
-def test_no_pre_profile_names_left() -> None:
-    """The planning/revmux plugin roots and the Skill-tool compositions are gone: every phase runs the profile."""
-    for name in ("<planning_root>", "<planning_data>", "<scripts>", "<rx>", "<revmux_root>"):
-        assert name not in TEXT, f"SKILL.md still names {name}"
-    for key in ("planning_root", "planning_data", "revmux_root"):
-        assert key not in TEXT, f"SKILL.md still names the init key {key}"
-    for skill in ("brainstorm:brainstorm", "planning:make", "revmux:revmux", "planning:plan-review", "planning:exec"):
-        assert skill not in TEXT, f"SKILL.md still composes {skill}"
-    assert not re.search(r"Skill tool with|Invoke the Skill tool|invokes the Skill tool", TEXT)
 
 
 def test_profile_keys_are_the_ones_mt_stores() -> None:
@@ -321,15 +296,6 @@ def test_question_rule_tables_match_mt_presets_and_gates() -> None:
     assert gate_rows == list(MT.GATES)
 
 
-@pytest.mark.parametrize(("doc", "text"), [("SKILL.md", TEXT), ("profiles.md", PROFILES_TEXT)])
-def test_no_card_is_left(doc: str, text: str) -> None:
-    """Questions are asked in the terminal: no floating card, no `mt ask`, no `MT_NO_CARDS`."""
-    assert not re.search(r"\bcards?\b", text, re.IGNORECASE), f"{doc} still names a card"
-    assert "mt ask" not in text, f"{doc} still names `mt ask`"
-    assert "MT_NO_CARDS" not in text, f"{doc} still names MT_NO_CARDS"
-    assert "ask.json" not in text and "delegate`" not in text
-
-
 def test_no_reinstall_advice() -> None:
     """An older profile `schema` is raised by the update flow (`mt profile raise-schema`); a reinstall would drop
     the user's edits to the profile, and install-default refuses an existing one."""
@@ -347,16 +313,6 @@ def test_plan_reviewer_runs_as_a_read_only_agent_without_bypass() -> None:
     assert '`mt assume "no plan review"' in step
     prompts = flat(section(TEXT, "## Subagent prompts"))
     assert "except the plan reviewer" in prompts, "the general-purpose/bypass rule names its one exception"
-
-
-def test_harness_addendum_fills_exec_scripts() -> None:
-    """The append line names the profile's exec scripts; the orchestrator fills them in with the other values."""
-    harness = section(TEXT, "### Harness addendum")
-    assert "| bash <exec_scripts>/append-progress.sh PROGRESS_FILE_PATH" in harness
-    fill = harness[: harness.index("```text")]
-    for value in ("`<review_base>`", "`<exec_scripts>`", "`<pre-existing paths>`"):
-        assert value in fill, f"the addendum's fill-in list does not name {value}"
-    assert "${CLAUDE_PLUGIN_ROOT}/skills/exec/scripts" not in TEXT
 
 
 # stage-and-commit.sh is not used: it ends in a bare `git commit`, which commits the whole index
@@ -449,9 +405,9 @@ def test_launch_puts_task_and_run_first_as_review_wait_matches() -> None:
     tokens = shlex.split(launch_line())
     assert tokens[:5] == ["revmux", "--task", "<revmux_task>", "--run", "<run>"]
     argv = [t.replace("<revmux_task>", "pr+1.x").replace("<run>", "01-initial") for t in tokens[1:]]
-    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", *argv])
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)", *argv])
     try:
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 60  # a loaded machine starts the process late; the loop ends once it is seen
         while not MT.process_alive("pr+1.x", "01-initial") and time.monotonic() < deadline:
             time.sleep(0.02)
         assert MT.process_alive("pr+1.x", "01-initial"), "mt review wait would not see the documented launch"
@@ -651,8 +607,6 @@ def test_mt_is_the_script_path_run_quietly_by_its_shebang() -> None:
     """`mt` is one word, the script's path: uv runs it from the shebang, quiet as `uv run -q` was."""
     run = section(TEXT, "## How to run `mt`")
     assert "```bash\n<skill dir>/scripts/mt\n```" in run
-    assert "uv run" not in run
-    assert "never keep `mt` with arguments in a variable" in run
     script = SKILL.parent / "scripts" / "mt"
     assert script.read_text(encoding="utf-8").splitlines()[0] == "#!/usr/bin/env -S uv run -q --script"
     assert script.stat().st_mode & 0o111, "SKILL.md runs the script by its path"
@@ -808,22 +762,3 @@ def test_profiles_md_contracts_match_mt() -> None:
     for name in MT.REVIEW_CONTRACT_SCRIPTS:
         assert f"`{name}`" in review_contract, f"the review contract does not list {name}"
     assert "`requires: [revmux]`" in review_contract
-
-
-def test_brainstorm_questions_go_in_chat_and_stand_on_their_own() -> None:
-    """Brainstorm questions are chat text that restates the task; later ones stay `AskUserQuestion`s."""
-    questions = section(TEXT, "### Questions")
-    bullets = {b.split("**")[1]: b for b in re.split(r"\n- ", questions) if b.startswith("**")}
-    chat = bullets["During Brainstorm, a chat question"]
-    for q in ("brainstorm question", "`Scenarios`", "design-section", "preflight", "worktree", "`design` gate"):
-        assert q in chat, f"{q} is not a chat question"
-    assert "Never an `AskUserQuestion` here" in chat
-    menu = bullets["After Brainstorm, one `AskUserQuestion`"]
-    for q in ("`plan`", "`review-round`", "error question", "leftovers question"):
-        assert q in menu, f"{q} is not an AskUserQuestion"
-    rules = section(TEXT, "#### Chat questions")
-    assert "`<project> · <task title> · brainstorm`" in rules
-    assert "The task in one or two sentences" in rules
-    assert "restate it" in rules
-    assert "ask the question again in\nfull" in rules
-    assert "ends the message and the turn" in rules

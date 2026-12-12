@@ -81,16 +81,6 @@ def test_frontmatter_round_trip_keeps_the_body() -> None:
     assert rest == body
 
 
-def test_frontmatter_edit_changes_only_the_frontmatter() -> None:
-    text = "---\nschema: 1\nautonomy: default\n---\nbody line\n\n## plan\nkeep me\n"
-    data, body = MT.read_frontmatter(text)
-    assert data is not None
-    data["autonomy"] = "interactive"
-    data2, body2 = MT.read_frontmatter(MT.write_frontmatter(data, body))
-    assert data2 == {"schema": 1, "autonomy": "interactive"}
-    assert body2 == "body line\n\n## plan\nkeep me\n"
-
-
 @pytest.mark.parametrize(
     ("text", "data", "body"),
     [
@@ -105,7 +95,7 @@ def test_frontmatter_shapes(text: str, data: dict[str, Any] | None, body: str) -
     assert MT.read_frontmatter(text) == (data, body)
 
 
-@pytest.mark.parametrize("text", ["---\na: [1\n---\n", "---\n- a\n- b\n---\n", "---\njust text\n---\n"])
+@pytest.mark.parametrize("text", ["---\na: [1\n---\n", "---\n- a\n- b\n---\n"])
 def test_frontmatter_invalid(text: str) -> None:
     with pytest.raises(MT.MtError):
         MT.read_frontmatter(text)
@@ -120,13 +110,6 @@ def test_resolve_missing_default(mt: Callable[..., Result], isolate: Env) -> Non
     assert out == {"name": "default", "dir": str(isolate.config_home / "profiles" / "default"), "status": "missing"}
 
 
-def test_resolve_ok(mt: Callable[..., Result], isolate: Env, profile_factory: Factory) -> None:
-    d = profile_factory()
-    r, out = profile(mt, "resolve")
-    assert r.code == 0
-    assert out == {"name": "default", "dir": str(d), "status": "ok"}
-
-
 def test_resolve_named_profile(mt: Callable[..., Result], isolate: Env, profile_factory: Factory) -> None:
     profile_factory("fast")
     _, out = profile(mt, "resolve", "--profile", "fast")
@@ -134,12 +117,6 @@ def test_resolve_named_profile(mt: Callable[..., Result], isolate: Env, profile_
     assert out["status"] == "ok"
     _, out = profile(mt, "resolve", "--profile", "slow")
     assert out == {"name": "slow", "dir": str(isolate.config_home / "profiles" / "slow"), "status": "missing"}
-
-
-def test_resolve_dir(mt: Callable[..., Result], tmp_path: Path, profile_factory: Factory) -> None:
-    d = profile_factory("tpl", root=tmp_path / "elsewhere")
-    _, out = profile(mt, "resolve", "--dir", str(d))
-    assert out == {"name": "tpl", "dir": str(d), "status": "ok"}
 
 
 def test_dir_is_made_absolute_and_keeps_symlinks(
@@ -177,29 +154,14 @@ def test_profile_and_dir_are_mutually_exclusive(mt: Callable[..., Result], tmp_p
     assert "not allowed with" in r.err
 
 
-# one valid argument list per `mt profile` command
-PROFILE_COMMAND_ARGS = {
-    "resolve": [],
-    "check": [],
-    "status": [],
-    "install-default": [],
-    "import": ["extra", "--source", "local"],
-    "outdated": [],
-    "tools": [],
-    "fetch": ["planning"],
-    "accept": ["planning", "--expect", "sha256:0"],
-    "raise-schema": [],
-}
-
-
-def test_profile_command_args_cover_every_profile_command() -> None:
-    assert set(subparsers(subparsers(MT.build_parser())["profile"])) == set(PROFILE_COMMAND_ARGS)
-
-
-@pytest.mark.parametrize("command", PROFILE_COMMAND_ARGS)
-def test_profile_commands_refuse_run(mt: Callable[..., Result], tmp_path: Path, isolate: Env, command: str) -> None:
-    """Every `mt profile` command refuses the global --run before it reads or writes anything."""
-    r = mt("--run", str(tmp_path), "profile", command, *PROFILE_COMMAND_ARGS[command])
+@pytest.mark.parametrize(
+    "args",
+    [["install-default"], ["import", "extra", "--source", "local"], ["accept", "planning", "--expect", "sha256:0"]],
+    ids=["install-default", "import", "accept"],
+)
+def test_profile_commands_refuse_run(mt: Callable[..., Result], tmp_path: Path, isolate: Env, args: list[str]) -> None:
+    """A `mt profile` command refuses the global --run before it reads or writes anything."""
+    r = mt("--run", str(tmp_path), "profile", *args)
     assert (r.code, r.out) == (1, "")
     assert "never --run" in r.err
     assert not isolate.config_home.exists(), "nothing is installed or written"
@@ -224,21 +186,11 @@ def test_check_missing_profile_fails(mt: Callable[..., Result]) -> None:
     assert "no profile at" in r.err
 
 
-@pytest.mark.parametrize(
-    ("config", "ok"),
-    [
-        ({"brainstorm": "skip"}, True),
-        ({"review": "skip"}, True),
-        ({"brainstorm": "skip", "review": "skip"}, True),
-    ],
-)
-def test_check_brainstorm_and_review_may_skip(
-    mt: Callable[..., Result], profile_factory: Factory, config: dict[str, Any], ok: bool
-) -> None:
+def test_check_brainstorm_and_review_may_skip(mt: Callable[..., Result], profile_factory: Factory) -> None:
     d = profile_factory()
-    reconfig(d, lambda c: c["phases"].update(config))
+    reconfig(d, lambda c: c["phases"].update(brainstorm="skip", review="skip"))
     _, out = check(mt, d)
-    assert out["ok"] is ok, out
+    assert out["ok"] is True, out
 
 
 def rm(rel: str) -> Callable[[Path], None]:
@@ -276,7 +228,6 @@ FAILURES: list[tuple[str, Callable[[Path], None], str]] = [
     ("unknown phase", lambda d: reconfig(d, lambda c: c["phases"].update(deploy="skip")), "unknown phase 'deploy'"),
     ("finalize in phases", lambda d: reconfig(d, lambda c: c["phases"].update(finalize="skip")), "phases.finalize"),
     ("skip on exec", lambda d: reconfig(d, lambda c: c["phases"].update(exec="skip")), "exec cannot be skip"),
-    ("skip on plan", lambda d: reconfig(d, lambda c: c["phases"].update(plan="skip")), "plan cannot be skip"),
     ("phase neither skip nor mapping", lambda d: reconfig(d, lambda c: c["phases"].update(plan="off")), "phases.plan"),
     ("missing phase", without("phases", "review"), "phases.review: missing"),
     ("phases not a mapping", config(phases=["plan"]), "phases: expected a mapping"),
@@ -301,13 +252,10 @@ FAILURES: list[tuple[str, Callable[[Path], None], str]] = [
     ("gates not a list", config(gates="design"), "gates: expected a list"),
     ("duplicate gate", config(gates=["plan", "plan"]), "listed twice"),
     ("bad defaults.mode", config(defaults={"mode": "branch", "leftovers": "leave"}), "defaults.mode"),
-    ("bad defaults.leftovers", config(defaults={"mode": "inplace", "leftovers": "ask"}), "defaults.leftovers"),
     ("defaults not a mapping", config(defaults="worktree"), "defaults: expected a mapping"),
     ("autonomous without defaults", config(autonomy="autonomous", defaults=None), "autonomous needs it"),
     ("template not a bool", config(template="no"), "template: expected"),
     ("leftover braced token", write(f"{PLANNING}/commands/make.md", "a\nrun ${CLAUDE_PLUGIN_ROOT}/x\n"), "make.md:2"),
-    ("leftover unbraced token", write(f"{PLANNING}/notes.txt", "$CLAUDE_PLUGIN_DATA/p"), "$CLAUDE_PLUGIN_DATA"),
-    ("leftover skill dir token", write("companions/revmux/SKILL.md", "${CLAUDE_SKILL_DIR}"), "${CLAUDE_SKILL_DIR}"),
     ("leftover user_config token", write("companions/revmux/SKILL.md", "${user_config.key}"), "${user_config.key}"),
     (
         "leftover token in profile.md",
@@ -315,22 +263,20 @@ FAILURES: list[tuple[str, Callable[[Path], None], str]] = [
         "profile.md:",
     ),
     ("leftover token with a modifier", write("companions/revmux/SKILL.md", "${CLAUDE_PLUGIN_DATA:-/tmp}/x"), ":-/tmp}"),
-    ("autonomy a list", config(autonomy=["default"]), "autonomy: expected one of"),
-    ("autonomy a mapping", config(autonomy={"a": 1}), "autonomy: expected one of"),
     (
         "reviewer with invalid yaml",
         write(f"{PLANNING}/agents/plan-review.md", "---\nmodel: [x\n---\n"),
         "not valid YAML",
     ),
-    ("requires with an empty name", phase("review", requires=["revmux", " "]), "requires: expected a list"),
-    ("confirming empty", phase("review", confirming=""), "confirming: expected a revmux profile name"),
     ("confirming not a string", phase("review", confirming=["final"]), "confirming: expected a revmux profile name"),
-    ("confirming not a shell word", phase("review", confirming="claude only"), "confirming: expected a revmux profile name"),
-    ("confirming with a shell char", phase("review", confirming="final;rm"), "confirming: expected a revmux profile name"),
+    (
+        "confirming with a shell char",
+        phase("review", confirming="final;rm"),
+        "confirming: expected a revmux profile name",
+    ),
     ("requires with a non-string", phase("review", requires=["revmux", 3]), "requires: expected a list"),
     ("schema too new", config(schema=2), "newer than this make-task"),
     ("schema too old", config(schema=0), "older than this make-task"),
-    ("schema missing", without("schema"), "schema: expected 1"),
     ("schema not an int", config(schema="1"), "schema: expected 1"),
     ("invalid yaml", lambda d: (d / "profile.md").write_text("---\nschema: [1\n---\n"), "not valid YAML"),
     ("no frontmatter", lambda d: (d / "profile.md").write_text("# just a body\n"), "has no frontmatter"),
@@ -413,7 +359,7 @@ def test_check_template_keeps_tokens(mt: Callable[..., Result], profile_factory:
     assert out["ok"] is True, out
 
 
-@pytest.mark.parametrize("token", ["${CLAUDE_PLUGIN_DATA:-x}", "${CLAUDE_SKILL_DIR%/}", "${user_config.key}"])
+@pytest.mark.parametrize("token", ["${CLAUDE_PLUGIN_DATA:-x}", "${user_config.key}"])
 def test_check_template_fails_on_tokens_an_install_keeps(
     mt: Callable[..., Result], profile_factory: Factory, token: str
 ) -> None:
@@ -438,12 +384,6 @@ def test_check_requires_missing_is_a_warning(mt: Callable[..., Result], profile_
     assert "not on PATH" in out["warnings"][0]
 
 
-def test_check_requires_revmux_found_on_the_stub(mt: Callable[..., Result], profile_factory: Factory) -> None:
-    d = profile_factory()
-    _, out = check(mt, d)
-    assert out["warnings"] == []
-
-
 def test_check_unknown_keys_are_warnings(mt: Callable[..., Result], profile_factory: Factory) -> None:
     d = profile_factory()
     reconfig(d, lambda c: (c.update(gate=["plan"]), c["phases"]["plan"].update(extra=1)))
@@ -451,13 +391,6 @@ def test_check_unknown_keys_are_warnings(mt: Callable[..., Result], profile_fact
     assert out["ok"] is True
     assert any("unknown key 'gate'" in w for w in out["warnings"])
     assert any("unknown field 'extra'" in w for w in out["warnings"])
-
-
-@pytest.mark.parametrize("autonomy", ["autonomous", "default", "interactive"])
-def test_check_accepts_every_autonomy(mt: Callable[..., Result], profile_factory: Factory, autonomy: str) -> None:
-    d = profile_factory(config={"autonomy": autonomy})
-    _, out = check(mt, d)
-    assert out["ok"] is True, out
 
 
 def test_check_defaults_optional_unless_autonomous(mt: Callable[..., Result], profile_factory: Factory) -> None:
@@ -485,7 +418,6 @@ def test_ask_leaves_a_question_out_at_any_autonomy(mt: Callable[..., Result], pr
     ("config", "ask"),
     [
         ({}, ["mode", "leftovers"]),
-        ({"autonomy": "interactive"}, ["mode", "leftovers"]),
         ({"autonomy": "autonomous"}, []),
         ({"autonomy": "autonomous", "ask": ["leftovers"]}, ["leftovers"]),
         ({"ask": []}, []),
@@ -527,12 +459,6 @@ def test_check_reviewer_model_is_optional(mt: Callable[..., Result], profile_fac
 def test_check_plan_reviewer_is_optional(mt: Callable[..., Result], profile_factory: Factory) -> None:
     d = profile_factory()
     reconfig(d, lambda c: c["phases"]["plan"].pop("reviewer"))
-    _, out = check(mt, d)
-    assert out["ok"] is True, out
-
-
-def test_check_empty_gates_turn_the_preset_off(mt: Callable[..., Result], profile_factory: Factory) -> None:
-    d = profile_factory(config={"autonomy": "interactive", "gates": []})
     _, out = check(mt, d)
     assert out["ok"] is True, out
 
@@ -700,7 +626,7 @@ def test_status_listed_companion_without_a_copy(mt: Callable[..., Result], profi
         ({"autonomy": "interactive"}, ["design", "plan", "review-round"]),
         ({"autonomy": "autonomous"}, []),
         ({"autonomy": "interactive", "gates": ["plan"]}, ["plan"]),
-        ({"autonomy": "default", "gates": ["review-round"]}, ["review-round"]),
+        ({"autonomy": "interactive", "gates": []}, []),
     ],
 )
 def test_status_resolves_gates(
@@ -709,13 +635,6 @@ def test_status_resolves_gates(
     profile_factory(config=config)
     _, out = profile(mt, "status")
     assert out["gates"] == gates
-
-
-def test_status_missing_profile_fails(mt: Callable[..., Result]) -> None:
-    r, out = profile(mt, "status", "--profile", "nope")
-    assert r.code == 1
-    assert out is None
-    assert "no profile at" in r.err
 
 
 def test_status_by_dir(mt: Callable[..., Result], tmp_path: Path, profile_factory: Factory) -> None:
@@ -910,18 +829,6 @@ def test_import_plugin_source(mt: Callable[..., Result], isolate: Env) -> None:
         "present": True,
         "modified": False,
     }
-
-
-def test_import_plugin_from_the_fixture_plugins_json(mt: Callable[..., Result], isolate: Env) -> None:
-    d = bare_profile(isolate)
-    make_source(isolate.planning_root)
-    r, out = profile(mt, "import", "planning", "--source", "plugin:planning@umputun-cc-thingz", "--profile", "p")
-    assert r.code == 0, r.err
-    assert out["version"] == "3.8.4", "no gitCommitSha recorded: the version alone"
-    comp = d / "companions" / "planning"
-    assert (comp / "skills/exec/scripts/detect-branch.sh").is_file()
-    assert MT.os.access(comp / "skills/exec/scripts/detect-branch.sh", MT.os.X_OK)
-    assert MT.tree_hash(comp) == MT.tree_hash(d / "upstream" / "planning")
 
 
 @pytest.mark.parametrize(
@@ -1192,19 +1099,6 @@ def test_import_into_a_template_keeps_tokens_raw(mt: Callable[..., Result], isol
     assert not (d / "data").exists(), "a template has no data dir"
 
 
-def test_import_binary_file_is_copied_byte_for_byte(mt: Callable[..., Result], isolate: Env, tmp_path: Path) -> None:
-    d = bare_profile(isolate)
-    src = tmp_path / "bin-src"
-    src.mkdir()
-    blob = bytes(range(256)) + b"${CLAUDE_PLUGIN_DATA}"
-    (src / "image.png").write_bytes(blob)
-    add_plugin(isolate, "b@m", src, version="1")
-    r, _ = profile(mt, "import", "b", "--source", "plugin:b@m", "--profile", "p")
-    assert r.code == 0, r.err
-    assert (d / "companions/b/image.png").read_bytes() == blob
-    assert (d / "upstream/b/image.png").read_bytes() == blob
-
-
 @pytest.mark.parametrize(
     ("make_link", "error"),
     [
@@ -1251,15 +1145,6 @@ def test_import_symlinked_dir_inside_is_copied_as_a_dir(
     assert (comp / "alias" / "SKILL.md").read_text() == f"{comp / 'alias'}\n", "rewritten for the copy's location"
     assert (comp / "real" / "SKILL.md").read_text() == f"{comp / 'real'}\n"
     assert MT.os.access(comp / "alias" / "x.sh", MT.os.X_OK)
-
-
-def test_nearest_skill_dir() -> None:
-    dirs = {"", "skills/a", "skills/a/b"}
-    assert MT.nearest_skill_dir("skills/a/b/c/x.md", dirs) == "skills/a/b"
-    assert MT.nearest_skill_dir("skills/a/x.md", dirs) == "skills/a"
-    assert MT.nearest_skill_dir("skills/a/SKILL.md", dirs) == "skills/a"
-    assert MT.nearest_skill_dir("skills/z/x.md", dirs) == ""
-    assert MT.nearest_skill_dir("top.md", {"skills/a"}) == ""
 
 
 # ---------------------------------------------------------------- import: records and replace
@@ -1385,13 +1270,6 @@ def test_import_needs_a_profile(mt: Callable[..., Result]) -> None:
     assert "no profile at" in r.err
 
 
-def test_import_needs_a_source(mt: Callable[..., Result], isolate: Env) -> None:
-    bare_profile(isolate)
-    r = mt("profile", "import", "x", "--profile", "p")
-    assert r.code == 2
-    assert "--source" in r.err
-
-
 def test_import_then_check(mt: Callable[..., Result], isolate: Env, profile_factory: Factory, tmp_path: Path) -> None:
     """What import leaves, check accepts: the path variables are rewritten and other $CLAUDE_ variables are
     warnings; a path variable in a form the rewrite does not take is an error that names it."""
@@ -1504,8 +1382,6 @@ def test_git_fetch_timeout_is_an_error(monkeypatch: pytest.MonkeyPatch, tmp_path
             ".claude-plugin/skills/revmux",
         ),
         ("plugin:x@m:./a//b/", "plugin", "x@m", "", "a/b"),
-        ("plugin:x@m:.", "plugin", "x@m", "", ""),
-        ("git:https://github.com/o/r.git#main", "git", "https://github.com/o/r.git", "main", ""),
         ("git:https://github.com/o/r.git#v1.2:plugins/x", "git", "https://github.com/o/r.git", "v1.2", "plugins/x"),
         ("git:git@github.com:org/repo.git#main:plugins/x", "git", "git@github.com:org/repo.git", "main", "plugins/x"),
         ("git:git@github.com:org/repo.git#main", "git", "git@github.com:org/repo.git", "main", ""),
@@ -1528,13 +1404,11 @@ def test_parse_source(text: str, kind: str, where: str, ref: str, subpath: str) 
         "make-task:default/a/b",
         "plugin:noat",
         "plugin:@m",
-        "plugin:x@",
         "plugin:x@m:../up",
         "plugin:x@m:/abs",
         "git:https://h/r.git",
         "git:#main",
         "git:https://h/r.git#",
-        "git:https://h/r.git#:sub",
         "git:-oProxyCommand=x#main",
         "git:https://h/r.git#-x",
         "git:https://h/r.git#main:../up",
@@ -1769,13 +1643,12 @@ def test_install_default_failure_leaves_no_target(
     [
         (lambda tpl: MT.shutil.rmtree(tpl), "no make-task template"),
         (lambda tpl: reconfig(tpl, lambda c: c.update(template=False)), "template: true"),
-        (lambda tpl: reconfig(tpl, lambda c: c.pop("template")), "template: true"),
         (lambda tpl: (tpl / "profile.md").write_text("# no frontmatter\n"), "template: true"),
         (lambda tpl: MT.shutil.rmtree(tpl / "companions"), "no companions"),
         (lambda tpl: (tpl / "companions" / ".hidden").mkdir(), "not ids: .hidden"),
         (lambda tpl: (tpl / "profile.md").write_text("---\ntemplate: [true\n---\n"), "not valid YAML"),
     ],
-    ids=["no template", "template false", "template missing", "no frontmatter", "no companions", "bad id", "bad yaml"],
+    ids=["no template", "template false", "no frontmatter", "no companions", "bad id", "bad yaml"],
 )
 def test_install_default_needs_a_template(
     mt: Callable[..., Result], isolate: Env, template: Path, break_it: Callable[[Path], Any], error: str
@@ -1793,12 +1666,6 @@ def test_install_default_refuses_a_bad_name(mt: Callable[..., Result], isolate: 
     assert r.code == 1
     assert "--profile" in r.err
     assert not isolate.config_home.exists()
-
-
-def test_install_default_dir_help_says_the_dir_must_not_exist() -> None:
-    commands = subparsers(subparsers(MT.build_parser())["profile"])
-    assert "install into this directory (it must not exist)" in commands["install-default"].format_help()
-    assert "must not exist" not in commands["check"].format_help()
 
 
 def test_check_fails_on_a_copied_or_moved_profile(
@@ -1840,15 +1707,15 @@ def test_install_default_refuses_a_config_root_with_a_space(
     assert not root.exists()
 
 
-@pytest.mark.parametrize("char", [" ", "\t", "\n", *MT.SHELL_SPECIAL])
 def test_install_default_refuses_a_dir_that_is_not_a_shell_word(
-    mt: Callable[..., Result], tmp_path: Path, template: Path, char: str
+    mt: Callable[..., Result], tmp_path: Path, template: Path
 ) -> None:
-    parent = tmp_path / f"a{char}b"
-    r, _ = profile(mt, "install-default", "--dir", str(parent / "p"))
-    assert r.code == 1
-    assert f"holds {char!r}:" in r.err
-    assert not parent.exists()
+    for char in (" ", "\t", "\n", *MT.SHELL_SPECIAL):
+        parent = tmp_path / f"a{char}b"
+        r, _ = profile(mt, "install-default", "--dir", str(parent / "p"))
+        assert r.code == 1, repr(char)
+        assert f"holds {char!r}:" in r.err
+        assert not parent.exists(), repr(char)
 
 
 def test_a_non_ascii_profile_path_is_a_shell_word(mt: Callable[..., Result], tmp_path: Path, template: Path) -> None:
@@ -1901,10 +1768,8 @@ def test_import_and_fetch_refuse_a_profile_path_that_is_not_a_shell_word(
     [
         ("exec", "scripts", "skills/exec/scripts extra"),
         ("exec", "rules", "scripts/resolve;rules.sh"),
-        ("review", "scripts", "scripts$x"),
         ("plan", "entry", "commands/make (new).md"),
         ("plan", "reviewer", "agents/plan\treview.md"),
-        ("brainstorm", "entry", "skills/brain*storm/SKILL.md"),
     ],
 )
 def test_check_refuses_a_phase_path_that_is_not_a_shell_word(
@@ -2040,11 +1905,6 @@ def test_outdated_no_updates_after_install(mt: Callable[..., Result], isolate: E
     assert outdated(mt, "--network") == out, "no git: source: --network changes nothing"
     _, chk = check(mt, isolate.config_home / "profiles" / "default")
     assert chk == {"ok": True, "errors": [], "warnings": [], "updates": []}
-
-
-def test_outdated_factory_profile_matches_its_template(mt: Callable[..., Result], profile_factory: Factory) -> None:
-    profile_factory()
-    assert outdated(mt)["current"] == ["brainstorm", "planning", "revmux"]
 
 
 def test_outdated_template_change(mt: Callable[..., Result], isolate: Env, template: Path) -> None:
@@ -2265,13 +2125,6 @@ def test_check_warns_on_an_unreadable_update_md(mt: Callable[..., Result], profi
     assert chk["ok"] is True
     assert chk["updates"] == []
     assert any(w.startswith("updates not checked:") for w in chk["warnings"]), chk["warnings"]
-
-
-def test_outdated_needs_a_profile(mt: Callable[..., Result]) -> None:
-    r, out = profile(mt, "outdated", "--profile", "nope")
-    assert r.code == 1
-    assert out is None
-    assert "no profile at" in r.err
 
 
 def test_fetch_stages_the_new_source_and_prints_the_diff(mt: Callable[..., Result], isolate: Env) -> None:
@@ -2831,7 +2684,7 @@ def test_install_default_waits_for_the_dir_it_installs_into(
     assert profile(mt, "install-default")[0].code == 0
 
 
-@pytest.mark.parametrize("wait", ["0", "-1", "soon", "nan", "inf"])
+@pytest.mark.parametrize("wait", ["0", "soon", "nan", "inf"])
 def test_a_bad_profile_lock_wait_is_refused(
     mt: Callable[..., Result], isolate: Env, monkeypatch: pytest.MonkeyPatch, wait: str
 ) -> None:
@@ -3032,12 +2885,6 @@ def test_raise_schema_refuses(
     assert (r.code, out) == (1, None)
     assert error in r.err
     assert MT.tree_hash(d) == before
-
-
-def test_raise_schema_needs_a_profile(mt: Callable[..., Result]) -> None:
-    r, out = profile(mt, "raise-schema", "--profile", "nope")
-    assert (r.code, out) == (1, None)
-    assert "no profile at" in r.err
 
 
 @pytest.mark.parametrize("line", ["schema:\n  {old}", "schema: !!int {old}"], ids=["value on the next line", "a tag"])
@@ -3323,7 +3170,12 @@ TEMPLATE_EDITS = [
     ("revmux headless only", "revmux/SKILL.md", "**Under make-task: headless only, never the overlay**", True),
     # revmux Step 6: no question, no present.md turn, one line per round
     ("revmux no present turn", "revmux/SKILL.md", "**Under make-task: no question and no `present.md` turn.**", True),
-    ("revmux one-line round report", "revmux/SKILL.md", "round in one plain line with the combined `[surface, severity]` tags", True),
+    (
+        "revmux one-line round report",
+        "revmux/SKILL.md",
+        "round in one plain line with the combined `[surface, severity]` tags",
+        True,
+    ),
     # revmux loop.md: the rounds review from review_base, not the starting commit
     (
         "revmux loop scope from review_base",
@@ -3382,9 +3234,24 @@ TEMPLATE_EDITS = [
     # planning: tests guard named failures, not every task
     ("plan tests guard named failures", "planning/commands/make.md", "**tests guard named failures**", True),
     ("plan no mandatory tests", "planning/commands/make.md", "every task MUST include new/updated tests", False),
-    ("plan task no mandatory tests", "planning/commands/make.md", "Each task MUST end with writing/updating tests", False),
-    ("plan template no coverage check", "planning/commands/make.md", "verify test coverage meets project standard", False),
-    ("plan example test names failure", "planning/commands/make.md", "write test: [the user-visible failure it guards]", True),
+    (
+        "plan task no mandatory tests",
+        "planning/commands/make.md",
+        "Each task MUST end with writing/updating tests",
+        False,
+    ),
+    (
+        "plan template no coverage check",
+        "planning/commands/make.md",
+        "verify test coverage meets project standard",
+        False,
+    ),
+    (
+        "plan example test names failure",
+        "planning/commands/make.md",
+        "write test: [the user-visible failure it guards]",
+        True,
+    ),
     ("plan enforcement listed tests", "planning/commands/make.md", "write the tests the task lists", True),
     ("plan-review tests guard failures", "planning/agents/plan-review.md", "**Tests guard named failures**", True),
     ("plan-review no mandatory tests", "planning/agents/plan-review.md", "**Tests are mandatory**", False),
@@ -3395,13 +3262,33 @@ TEMPLATE_EDITS = [
         "A task with no new test and a stated reason is not a finding",
         True,
     ),
-    ("plan context code map", "planning/commands/make.md", "- code map: every file the tasks change or must read", True),
-    ("plan task one area", "planning/commands/make.md", "Each task = one coherent piece of work in one area of the code", True),
+    (
+        "plan context code map",
+        "planning/commands/make.md",
+        "- code map: every file the tasks change or must read",
+        True,
+    ),
+    (
+        "plan task one area",
+        "planning/commands/make.md",
+        "Each task = one coherent piece of work in one area of the code",
+        True,
+    ),
     ("plan no one-function tasks", "planning/commands/make.md", "one function, one endpoint, one component)", False),
     ("plan no five checkboxes", "planning/commands/make.md", "Aim for ~5 checkboxes per task", False),
-    ("plan-review merges same-file tasks", "planning/agents/plan-review.md", "Flag adjacent tasks that change the same files", True),
+    (
+        "plan-review merges same-file tasks",
+        "planning/agents/plan-review.md",
+        "Flag adjacent tasks that change the same files",
+        True,
+    ),
     ("plan-review wants a code map", "planning/agents/plan-review.md", "Context carries a code map", True),
-    ("exec task starts from the code map", "planning/skills/exec/references/prompts/task.md", "start from the Context's code map", True),
+    (
+        "exec task starts from the code map",
+        "planning/skills/exec/references/prompts/task.md",
+        "start from the Context's code map",
+        True,
+    ),
     (
         "exec task listed tests only",
         "planning/skills/exec/references/prompts/task.md",
@@ -3431,12 +3318,9 @@ def mt_command_re() -> re.Pattern[str]:
     [
         ('`mt assume "testing approach: x"`', True),
         ("mt --run <state_dir> status", True),
-        ("then mt phase plan", True),
         ("uv run -q --script <skill dir>/scripts/mt", True),
         ("record it as an assumption", False),
         ("smt phase", False),
-        ("format status", False),
-        ("the mt CLI", False),
         ("mt assumed", False),
     ],
 )
@@ -3514,12 +3398,3 @@ def test_template_revmux_copy_keeps_the_safety_non_negotiables() -> None:
     assert sorted(copy) == sorted(base)
     for n in "13456":
         assert copy[n] == base[n], f"non-negotiable {n}"
-
-
-def test_changes_by_companion_parses_lines() -> None:
-    text = (
-        "---\na: 1\n---\n\n## Preferences\n\n## Changes\n\n### x\n\n- `a/b.md` step 1: why.\n- `c.md` y.\n\n## Wanted\n"
-    )
-    assert changes_by_companion(text) == {"x": {"a/b.md", "c.md"}}
-    with pytest.raises(AssertionError, match="names its companion"):
-        changes_by_companion("---\na: 1\n---\n\n## Changes\n\n- `a.md` no heading.\n")

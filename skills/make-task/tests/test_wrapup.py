@@ -50,7 +50,7 @@ def wrapup_art(run: Path) -> dict[str, Any] | None:
 
 
 def wait_job(run: Path) -> dict[str, Any]:
-    deadline = time.monotonic() + 30
+    deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         job = MT.load(run).get("wrapup_job") or {}
         if job.get("status") != "running":

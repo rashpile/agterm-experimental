@@ -1685,6 +1685,13 @@ def profile_cmd(mt, *args: str) -> dict:
     return out
 
 
+def check_is_clean(mt) -> None:
+    """`mt profile check` passes with nothing to report."""
+    r = mt("profile", "check")
+    out = r.json()
+    assert (r.code, out["ok"], out["errors"], out["warnings"], out["updates"]) == (0, True, [], [], []), r.err
+
+
 def shell_out(text: str, cwd: Path, **values: str) -> str:
     """A SKILL.md command with its <key>s filled in (quoted), run in bash; its stdout."""
     for key, value in values.items():
@@ -1724,7 +1731,8 @@ def test_default_profile_from_the_shipped_template_runs_every_phase(mt, isolate,
     d = isolate.config_home / "profiles" / "default"
 
     # Start step 0: resolve, install-default on first use, check
-    assert profile_cmd(mt, "resolve") == {"name": "default", "dir": str(d), "status": "missing"}
+    first = profile_cmd(mt, "resolve")
+    assert (first["name"], first["dir"], first["status"]) == ("default", str(d), "missing")
     installed = profile_cmd(mt, "install-default")
     assert (installed["dir"], installed["template"]) == (str(d), str(tpl))
     assert installed["companions"] == {
@@ -1732,8 +1740,7 @@ def test_default_profile_from_the_shipped_template_runs_every_phase(mt, isolate,
         for cid in SHIPPED_COMPANIONS
     }
     assert profile_cmd(mt, "resolve")["status"] == "ok"
-    r = mt("profile", "check")
-    assert (r.code, r.json()) == (0, {"ok": True, "errors": [], "warnings": [], "updates": []}), r.err
+    check_is_clean(mt)
 
     # Start step 2: the init line points into the installed copies
     info = init(mt, repo, profile=d)
@@ -1932,9 +1939,7 @@ def test_modified_copy_survives_an_update_from_a_newer_template(mt, isolate, git
     assert new_base == fetched["tree"], "the merge left the staging as fetch printed it"
 
     accepted = profile_cmd(mt, "accept", "revmux", "--expect", fetched["tree"])
-    assert accepted == {
-        "id": "revmux",
-        "source": "make-task:default/revmux",
+    assert {k: accepted[k] for k in ("version", "previous", "copy", "modified")} == {
         "version": new["revmux"],
         "previous": installed["companions"]["revmux"]["version"],
         "copy": "kept",
@@ -1952,8 +1957,7 @@ def test_modified_copy_survives_an_update_from_a_newer_template(mt, isolate, git
     assert (d / "companions/planning/skills/exec/references/prompts/task.md").read_text().endswith(PROMPT_RULE)
 
     assert not (d / ".staging").exists()
-    r = mt("profile", "check")
-    assert (r.code, r.json()) == (0, {"ok": True, "errors": [], "warnings": [], "updates": []}), r.err
+    check_is_clean(mt)
     st = profile_cmd(mt, "status")
     assert {cid: c["modified"] for cid, c in st["companions"].items()} == {
         "brainstorm": False,

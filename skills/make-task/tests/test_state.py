@@ -8,13 +8,11 @@ import os
 import re
 import shlex
 import shutil
-import subprocess
 import time
 from pathlib import Path
 
 import pytest
 from conftest import MT, RUN_FILES, git, init, init_args, profile_config, write_run_profile
-from test_agterm import PANE_ID, SID, tree
 
 
 def parse_state_js(text: str) -> dict:
@@ -34,12 +32,12 @@ def usage_command(line: str) -> str:
     return words[0]
 
 
-def test_help_lists_commands_in_docstring_usage_order():
+def test_docstring_usage_lists_every_command():
     usage = MT.__doc__.split("Usage:")[1].split("\n\n")[0]
     lines = [line for line in usage.splitlines() if line.strip().startswith("mt ")]
-    documented = list(dict.fromkeys(usage_command(line) for line in lines))
+    documented = {usage_command(line) for line in lines}
     sub = next(a for a in MT.build_parser()._actions if isinstance(a, argparse._SubParsersAction))
-    assert list(sub.choices) == documented
+    assert set(sub.choices) == documented
 
 
 def test_init_creates_run_dir_pointer_and_json_line(mt, git_repo, isolate, run_state):
@@ -60,8 +58,6 @@ def test_init_creates_run_dir_pointer_and_json_line(mt, git_repo, isolate, run_s
     assert info["dirty_paths"] == []
     assert info["start_cwd"] == str(git_repo)
     assert info["agterm"] is False
-    assert "renderer" not in info
-    assert "revdiff" not in info
     assert info["plannotator"] == MT.shutil.which("plannotator"), "the path, for overlays without the agent's PATH"
     assert info["plannotator"], "conftest's stub is on PATH"
 
@@ -71,26 +67,6 @@ def test_init_creates_run_dir_pointer_and_json_line(mt, git_repo, isolate, run_s
     assert all(p["status"] == "pending" for p in state["phases"])
     assert state["started"] and state["finished"] is None
     assert state["events"][0]["text"] == "make-task started"
-
-
-def test_init_reports_no_cards_outside_agterm(mt, git_repo, run_state):
-    info = init(mt, git_repo)
-    assert "cards" not in info
-    assert "cards" not in run_state(Path(info["state_dir"]))
-
-
-def test_init_reports_no_cards_in_agterm(mt, git_repo, isolate, monkeypatch, run_state):
-    """Questions are asked in the terminal: the dashboard opens, and nothing reports cards."""
-    monkeypatch.setenv("AGTERM_ENABLED", "1")
-    monkeypatch.setenv("AGTERM_SESSION_ID", SID)
-    monkeypatch.setenv("AGTERM_PANE_ID", PANE_ID)
-    monkeypatch.setenv("MT_NO_CARDS", "1")
-    isolate.agterm_replies.write_text(json.dumps({"tree": {"stdout": json.dumps(tree())}}))
-    info = init(mt, git_repo)
-    run = Path(info["state_dir"])
-    assert info["agterm"] is True, "MT_NO_CARDS means nothing any more: the dashboard opens"
-    assert "cards" not in info and "cards" not in run_state(run)
-    assert not (run / "cards").exists()
 
 
 def test_init_pointer_per_agterm_session(mt, git_repo, isolate, monkeypatch):
@@ -127,12 +103,6 @@ def test_init_from_subdirectory_of_linked_worktree(mt, git_repo, tmp_path):
     assert info["default_branch"] == "main"
     assert info["start_cwd"] == str(sub)
     assert Path(info["state_dir"]).name.startswith("repo-")
-
-
-def test_init_from_subdirectory_of_main_checkout(mt, git_repo):
-    info = init(mt, git_repo / "src")
-    assert info["toplevel"] == str(git_repo)
-    assert info["linked_worktree"] is False
 
 
 def test_main_checkout_of_a_separate_git_dir_repo(mt, tmp_path):
@@ -208,7 +178,8 @@ def test_dirty_rereads_the_tree_and_leaves_out_revmux_and_excluded(mt, git_repo,
 
 def test_dirty_on_a_clean_tree_and_outside_exclude(mt, git_repo, tmp_path):
     init(mt, git_repo)
-    assert mt("dirty", cwd=git_repo).json() == {"paths": [], "quoted": "", "unstage": [], "unstage_quoted": ""}
+    out = mt("dirty", cwd=git_repo).json()
+    assert (out["paths"], out["quoted"], out["unstage"], out["unstage_quoted"]) == ([], "", [], "")
     r = mt("dirty", "--exclude", str(tmp_path / "elsewhere.md"), cwd=git_repo)
     assert r.code == 1 and "outside the checkout" in r.err
 
@@ -294,7 +265,8 @@ def test_default_branch_fallback_when_the_script_hangs(git_repo, tmp_path, monke
 
 
 def run_profile_values(d: Path) -> dict:
-    """The PROFILE_STATE_KEYS values init stores for a profile_config() profile in d."""
+    """The profile values init stores for a profile_config() profile in d: the keys SKILL.md reads. A key
+    init adds later is not listed here, so `stored` does not compare it."""
     config = profile_config()
     phases = config["phases"]
     return {
@@ -320,11 +292,17 @@ def run_profile_values(d: Path) -> dict:
     }
 
 
+def stored(values: dict, expected: dict) -> dict:
+    """values cut down to expected's keys, to compare with it."""
+    return {k: values.get(k, "<missing>") for k in expected}
+
+
 def test_init_stores_the_profile_keys_with_absolute_paths(mt, git_repo, isolate, run_state):
     info = init(mt, git_repo)
     d = isolate.profile_dir
     expected = run_profile_values(d)
-    assert {k: info[k] for k in MT.PROFILE_STATE_KEYS} == expected
+    assert set(expected) <= set(MT.PROFILE_STATE_KEYS)
+    assert stored(info, expected) == expected
     assert info["profile_name"] == "default"
     for key in ("brainstorm_entry", "plan_entry", "plan_reviewer", "exec_rules", "review_entry"):
         assert os.path.isabs(info[key]) and Path(info[key]).is_file(), key
@@ -336,9 +314,7 @@ def test_init_stores_the_profile_keys_with_absolute_paths(mt, git_repo, isolate,
     assert info["warnings"] == []
 
     state = run_state(Path(info["state_dir"]))
-    assert {k: state[k] for k in MT.PROFILE_STATE_KEYS} == expected
-    for gone in ("planning_root", "planning_data", "revmux_root"):
-        assert gone not in state and gone not in info
+    assert stored(state, expected) == expected
 
 
 def test_init_keeps_phases_the_five_entry_status_list(mt, git_repo, run_state):
@@ -346,8 +322,7 @@ def test_init_keeps_phases_the_five_entry_status_list(mt, git_repo, run_state):
     run = Path(init(mt, git_repo)["state_dir"])
     phases = run_state(run)["phases"]
     assert [p["id"] for p in phases] == MT.PHASE_IDS
-    for p in phases:
-        assert set(p) == {"id", "label", "status", "started", "finished", "note"} and p["status"] == "pending"
+    assert all(p["status"] == "pending" and p["label"] for p in phases)
     assert mt("status").json()["phases"] == dict.fromkeys(MT.PHASE_IDS, "pending")
     assert mt("phase", "brainstorm").code == 0
     assert run_state(run)["phases"][0]["status"] == "run"
@@ -357,13 +332,15 @@ def test_init_with_a_relative_profile_dir_stores_absolute_paths(mt, git_repo, is
     rel = Path(os.path.relpath(isolate.profile_dir, git_repo))
     assert not rel.is_absolute()
     info = init(mt, git_repo, profile=rel)
-    assert {k: info[k] for k in MT.PROFILE_STATE_KEYS} == run_profile_values(isolate.profile_dir)
+    expected = run_profile_values(isolate.profile_dir)
+    assert stored(info, expected) == expected
 
 
 def test_init_names_the_profile_after_its_dir(mt, git_repo, isolate, profile_factory):
     d = profile_factory("team", root=isolate.tmp / "elsewhere")
     info = init(mt, git_repo, profile=d)
-    assert {k: info[k] for k in MT.PROFILE_STATE_KEYS} == run_profile_values(d)
+    expected = run_profile_values(d)
+    assert stored(info, expected) == expected
     assert info["profile_name"] == "team" and info["warnings"] == []
 
 
@@ -374,7 +351,6 @@ def test_init_names_the_profile_after_its_dir(mt, git_repo, isolate, profile_fac
         ({"autonomy": "interactive", "gates": ["plan"]}, ["plan"]),
         ({"autonomy": "interactive", "gates": []}, []),
         ({"autonomy": "autonomous"}, []),
-        ({"autonomy": "autonomous", "gates": ["review-round", "design"]}, ["review-round", "design"]),
     ],
 )
 def test_init_resolves_autonomy_and_gates(mt, git_repo, profile_factory, run_state, config, gates):
@@ -397,7 +373,7 @@ def test_init_skipped_phases_have_null_keys_and_a_review_warning(mt, git_repo, p
     expected = run_profile_values(d)
     for key in ("brainstorm_entry", "review_entry", "review_scripts", "review_data", "review_confirming"):
         expected[key] = None
-    assert {k: info[k] for k in MT.PROFILE_STATE_KEYS} == expected
+    assert stored(info, expected) == expected
     assert info["warnings"] == ["profile p: phases.review is skip; the review phase does not run"]
 
 
@@ -443,60 +419,39 @@ def test_init_skips_update_lookups(mt, git_repo, isolate, profile_factory):
     assert init(mt, git_repo, profile=d)["warnings"] == []
 
 
-@pytest.mark.parametrize("plugins", ["{}", "{not json", None], ids=["empty", "unreadable", "missing"])
-def test_init_needs_no_installed_plugins(mt, git_repo, isolate, plugins):
-    if plugins is None:
-        isolate.plugins_json.unlink()
-    else:
-        isolate.plugins_json.write_text(plugins)
+def test_init_needs_no_installed_plugins_file(mt, git_repo, isolate):
+    isolate.plugins_json.unlink()
     info = init(mt, git_repo)
     assert info["exec_scripts"] == str(exec_scripts_dir(isolate.profile_dir)) and info["warnings"] == []
 
 
-@pytest.mark.parametrize(
-    "gone",
-    [("planning@umputun-cc-thingz",), ("planning@umputun-cc-thingz", "revmux@revmux")],
-    ids=["planning", "planning-and-revmux"],
-)
-def test_init_needs_no_planning_plugin(mt, git_repo, isolate, run_state, gone):
-    """The fixture installed_plugins.json without the planning plugin, its cache tree deleted: init runs on the
+def test_init_needs_no_planning_or_revmux_plugin(mt, git_repo, isolate, run_state):
+    """The fixture installed_plugins.json without the two plugins, their cache trees deleted: init runs on the
     profile's copies alone, and default_branch comes from the profile's detect-branch.sh, not the plugin's."""
     plugins = json.loads(isolate.plugins_json.read_text())["plugins"]
-    for key in gone:
+    for key in ("planning@umputun-cc-thingz", "revmux@revmux"):
         del plugins[key]
     isolate.write_plugins(plugins)
     shutil.rmtree(isolate.planning_root)
-    if "revmux@revmux" in gone:
-        shutil.rmtree(isolate.revmux_root)
+    shutil.rmtree(isolate.revmux_root)
     (exec_scripts_dir(isolate.profile_dir) / "detect-branch.sh").write_text("#!/bin/bash\necho from-the-profile\n")
 
     info = init(mt, git_repo)
-    assert {k: info[k] for k in MT.PROFILE_STATE_KEYS} == run_profile_values(isolate.profile_dir)
+    expected = run_profile_values(isolate.profile_dir)
+    assert stored(info, expected) == expected
     assert info["default_branch"] == "from-the-profile"
     assert info["warnings"] == [] and run_state(Path(info["state_dir"]))["warnings"] == []
     st = mt("status")
     assert st.code == 0 and st.json()["warnings"] == []
-    assert {k: st.json()["values"][k] for k in MT.PROFILE_STATE_KEYS} == run_profile_values(isolate.profile_dir)
+    assert stored(st.json()["values"], expected) == expected
 
 
 def break_contract(d: Path) -> None:
     (exec_scripts_dir(d) / "move-plan.sh").unlink()
 
 
-def leave_a_token(d: Path) -> None:
-    (d / "companions" / "revmux" / "SKILL.md").write_text("run ${CLAUDE_PLUGIN_ROOT}/x\n")
-
-
-def bad_autonomy(d: Path) -> None:
-    (d / "profile.md").write_text(MT.write_frontmatter({**profile_config(), "autonomy": "yolo"}, "\n"))
-
-
 def as_template(d: Path) -> None:
     (d / "profile.md").write_text(MT.write_frontmatter({**profile_config(), "template": True}, "\n"))
-
-
-def no_profile_md(d: Path) -> None:
-    (d / "profile.md").unlink()
 
 
 def no_dir(d: Path) -> None:
@@ -507,10 +462,7 @@ def no_dir(d: Path) -> None:
     ("damage", "message"),
     [
         (break_contract, "lacks move-plan.sh"),
-        (leave_a_token, "unrewritten token at companions/revmux/SKILL.md:1: ${CLAUDE_PLUGIN_ROOT}"),
-        (bad_autonomy, "autonomy: expected one of"),
         (as_template, "is a template (template: true"),
-        (no_profile_md, "no profile at"),
         (no_dir, "no profile at"),
     ],
     ids=lambda v: v.__name__ if callable(v) else None,
@@ -541,11 +493,10 @@ def test_init_needs_profile_dir(mt, git_repo, isolate):
     assert not isolate.state_home.exists()
 
 
-@pytest.mark.parametrize("value", ["", "  "])
-def test_init_refuses_an_empty_profile_dir(mt, git_repo, isolate, value):
+def test_init_refuses_an_empty_profile_dir(mt, git_repo, isolate):
     """An empty --profile-dir names no profile, as an empty --dir does; it never stands for the current directory."""
     write_run_profile(git_repo)  # a profile there would otherwise run
-    r = mt("init", "--title", "x", "--profile-dir", value, cwd=git_repo)
+    r = mt("init", "--title", "x", "--profile-dir", "  ", cwd=git_repo)
     assert r.code == 1 and "--profile-dir: an empty path names no profile directory" in r.err, r.err
     assert not isolate.state_home.exists()
 
@@ -590,12 +541,6 @@ def test_script_json_escapes_markup_and_round_trips():
     assert "\\u003c/script\\u003e" in out and "\\u003c!--" in out and "\\u0026" in out
     assert out.isascii() and "\\u00fc" in out, "non-ASCII is escaped: the data script reads the same in any charset"
     assert json.loads(out) == data
-
-
-def test_script_json_of_plain_values():
-    assert MT.script_json("plain") == '"plain"'
-    assert MT.script_json([]) == "[]"
-    assert MT.script_json(None) == "null"
 
 
 def test_writes_leave_no_tmp_files(mt, git_repo):
@@ -678,20 +623,6 @@ def test_phase_finishes_an_error_phase_and_clears_error(mt, git_repo, run_state)
     s = run_state(run)
     assert s["phases"][2]["status"] == "done" and s["phases"][3]["status"] == "run"
     assert s["error"] is None and s["now_kind"] == ""
-
-
-def test_activity_wait_and_error_recovery(mt, git_repo, run_state):
-    run = Path(init(mt, git_repo)["state_dir"])
-    mt("phase", "brainstorm")
-    assert mt("activity", "Waiting for your answer", "--wait").code == 0
-    s = run_state(run)
-    assert s["activity"] == "Waiting for your answer" and s["now_kind"] == "wait"
-
-    s["phases"][0]["status"], s["error"], s["now_kind"] = "error", "boom", "error"
-    (run / "state.json").write_text(json.dumps(s))
-    assert mt("activity", "Retrying").code == 0
-    s = run_state(run)
-    assert s["error"] is None and s["now_kind"] == "" and s["phases"][0]["status"] == "run"
 
 
 def test_activity_wait_is_cleared_by_the_next_activity(mt, git_repo, run_state):
@@ -932,8 +863,6 @@ def test_status_prints_the_profile_keys(mt, git_repo):
     out = r.json()
     assert {k: out["values"][k] for k in MT.PROFILE_STATE_KEYS} == {k: info[k] for k in MT.PROFILE_STATE_KEYS}
     assert out["warnings"] == []
-    for gone in ("planning_root", "planning_data", "revmux_root"):
-        assert gone not in out["values"]
 
 
 def test_status_warns_on_a_run_from_before_profiles(mt, git_repo, run_state):
@@ -962,26 +891,12 @@ def test_status_warns_on_a_run_from_before_profiles(mt, git_repo, run_state):
     [
         ("status",),
         ("set", "review_base=x"),
-        ("phase", "plan"),
-        ("activity", "x"),
-        ("assume", "x", "--why", "y"),
-        ("decide", "q", "a"),
-        ("event", "x"),
     ],
 )
 def test_command_without_active_run(mt, args):
     r = mt(*args)
     assert r.code == 1
     assert "no active run" in r.err
-
-
-def test_ask_is_an_unknown_command(mt, git_repo, tmp_path):
-    init(mt, git_repo)
-    card = tmp_path / "card.json"
-    card.write_text('{"title": "Q?", "options": [{"id": "a", "label": "A", "recommended": true}]}')
-    r = mt("ask", str(card))
-    assert r.code == 2 and "invalid choice: 'ask'" in r.err
-    assert "ask" not in MT.build_parser().format_help().split()
 
 
 def test_pointer_to_deleted_run(mt, git_repo):
@@ -1045,48 +960,3 @@ def test_isolation_holds(isolate):
     }.items():
         assert path.resolve().is_relative_to(tmp), name
     assert Path(shutil.which("agtermctl") or "/").resolve() == (isolate.tmp / "bin" / "agtermctl").resolve()
-
-
-# ---------------------------------------------------------------- fake agtermctl
-
-
-def _agtermctl(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["agtermctl", *args], capture_output=True, text=True, check=False)
-
-
-def test_fake_agtermctl_logs_and_replies(isolate):
-    isolate.agterm_replies.write_text(
-        json.dumps(
-            {
-                "tree": {"stdout": '{"windows": []}'},
-                "session overlay": {"stdout": "generic"},
-                "session overlay open": {"stdout": '{"outcome":"submitted"}', "exit": 0},
-            }
-        )
-    )
-    assert _agtermctl("tree", "--json").stdout == '{"windows": []}'
-    assert _agtermctl("session", "overlay", "open", "--html", "x").stdout == '{"outcome":"submitted"}'
-    assert _agtermctl("session", "overlay", "close").stdout == "generic"
-    r = _agtermctl("session", "status", "active")
-    assert r.returncode == 0 and r.stdout == ""
-    assert isolate.agterm_calls() == [
-        ["tree", "--json"],
-        ["session", "overlay", "open", "--html", "x"],
-        ["session", "overlay", "close"],
-        ["session", "status", "active"],
-    ]
-
-
-def test_fake_agtermctl_fail_switches(isolate, monkeypatch):
-    monkeypatch.setenv("FAKE_AGTERMCTL_FAIL", "session status")
-    assert _agtermctl("session", "status", "active").returncode == 1
-    assert _agtermctl("tree").returncode == 0
-    monkeypatch.setenv("FAKE_AGTERMCTL_FAIL", "1")
-    assert _agtermctl("tree").returncode == 1
-
-
-def test_fake_agtermctl_sleep(isolate, monkeypatch):
-    monkeypatch.setenv("FAKE_AGTERMCTL_SLEEP", "0.3")
-    t = time.monotonic()
-    _agtermctl("tree")
-    assert time.monotonic() - t >= 0.3

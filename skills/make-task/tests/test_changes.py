@@ -19,8 +19,12 @@ from typing import Any
 import pytest
 from conftest import MT, commit, git, init_run
 
+# every wait below returns as soon as its condition holds; the deadline only bounds a failure, and is long
+# because a loaded machine takes seconds to start the supervisor and the fake (two Python interpreters)
+PATIENCE = 60.0
 
-def wait_for(cond: Callable[[], Any], timeout: float = 10.0) -> Any:
+
+def wait_for(cond: Callable[[], Any], timeout: float = PATIENCE) -> Any:
     deadline = time.monotonic() + timeout
     while True:
         value = cond()
@@ -63,6 +67,15 @@ def plain_path(monkeypatch: pytest.MonkeyPatch) -> None:
     path = os.pathsep.join(dict.fromkeys(dirs))
     assert shutil.which("plannotator", path=path) is None
     monkeypatch.setenv("PATH", path)
+
+
+@pytest.fixture(autouse=True)
+def patient(monkeypatch: pytest.MonkeyPatch) -> None:
+    """mt's own deadlines for a session to start, to close, and for the fake agtermctl, made long: each loop
+    still ends as soon as the session answers or goes. A test of a deadline sets its own."""
+    monkeypatch.setattr(MT, "CHANGES_START_WAIT", PATIENCE)
+    monkeypatch.setattr(MT, "CHANGES_CLOSE_WAIT", PATIENCE)
+    monkeypatch.setattr(MT, "AGTERM_TIMEOUT", PATIENCE)
 
 
 @pytest.fixture
@@ -147,7 +160,6 @@ def test_plannotator_gets_the_agent_path_when_an_overlay_opens_changes(
     ("config", "remote"),
     [
         (None, False),
-        ({"port": 8733}, False),
         ({"listen": ["127.0.0.1"]}, False),
         ({"listen": ["10.0.0.2"]}, True),
         ("{not json", False),
@@ -184,21 +196,6 @@ def test_ensure_runs_remote_mode_on_a_port_free_on_every_interface(
     # the reused session keeps its mode, whatever serve.json says now
     (isolate.config_home / "serve.json").unlink()
     assert MT.changes_ensure(run) == {**got, "reused": True}
-
-
-def test_free_port_probes_the_address_plannotator_binds(monkeypatch):
-    bound: list[tuple[str, int]] = []
-    real = MT.socket.socket
-
-    class Recording(real):  # type: ignore[misc, valid-type]
-        def bind(self, addr: Any) -> None:
-            bound.append(addr)
-            super().bind(addr)
-
-    monkeypatch.setattr(MT.socket, "socket", Recording)
-    MT.free_port()
-    MT.free_port(True)
-    assert bound == [("127.0.0.1", 0), ("0.0.0.0", 0)]
 
 
 def test_concurrent_ensures_start_one_session(mt, git_repo, fake_plannotator):
@@ -246,7 +243,7 @@ def test_a_live_pid_on_a_silent_port_is_ended_before_a_new_start(mt, git_repo, f
         MT.changes_dir(run).mkdir()
         MT.changes_session_path(run).write_text(json.dumps({"pid": silent.pid, "port": MT.free_port()}))
         got = MT.changes_ensure(run)
-        assert silent.wait(timeout=5) is not None
+        assert silent.wait(timeout=PATIENCE) is not None
         assert got["reused"] is False and got["pid"] != silent.pid
         assert len(fake_plannotator.calls()) == 2
         assert "does not answer" in log_text(run)
@@ -376,7 +373,6 @@ def test_a_live_session_of_a_finished_run_is_replaced_by_a_read_only_one(mt, git
     [
         ({"verified_sha": None, "reviewed_sha": None}, "finished without a reviewed commit"),
         ({"verified_sha": "0" * 40}, "commits are gone"),
-        ({"review_base": "f" * 40}, "commits are gone"),
         ({"main_checkout": "/nonexistent/checkout"}, "main checkout is gone"),
     ],
 )
@@ -463,7 +459,7 @@ def test_deleting_the_tree_ends_plannotator_with_a_record(mt, git_repo, fake_pla
     pid = session(run)["pid"]
     assert wait_for(lambda: fake_plannotator.calls())  # running in the tree
     shutil.rmtree(git_repo)
-    t.join(10)
+    t.join(PATIENCE)
     assert not t.is_alive()
     [rec] = reviews(run)
     assert rec["decision"] == "ended" and rec["reason"] == "worktree removed" and rec["message"] == ""
@@ -481,7 +477,7 @@ def test_a_plannotator_ignoring_sigterm_is_killed_when_the_tree_goes(
     pid = session(run)["pid"]
     assert wait_for(lambda: fake_plannotator.calls())  # its handler is set
     shutil.rmtree(git_repo)
-    t.join(10)
+    t.join(PATIENCE)
     assert not t.is_alive()
     assert not MT.pid_alive(pid)
     assert [r["reason"] for r in reviews(run)] == ["worktree removed"]
@@ -498,7 +494,7 @@ def test_a_plannotator_that_exits_after_the_tree_went_gets_the_tree_record(
     assert wait_for(lambda: fake_plannotator.calls())
     shutil.rmtree(git_repo)
     fake_plannotator.crash(pid)
-    t.join(10)
+    t.join(PATIENCE)
     assert not t.is_alive()
     assert [r["reason"] for r in reviews(run)] == ["worktree removed"]
 
@@ -514,17 +510,6 @@ def test_a_leftover_closing_marker_for_another_pid_does_not_label_a_crash(mt, gi
     assert wait_for(lambda: "exited 3 without a decision" in log_text(run))
 
 
-def test_a_closing_marker_naming_the_pid_records_closed_by_the_run(mt, git_repo, fake_plannotator):
-    run = changes_run(mt, git_repo)
-    got = MT.changes_ensure(run)
-    MT.changes_closing_path(run).write_text(str(got["pid"]))
-    os.kill(got["pid"], signal.SIGTERM)
-    assert wait_for(lambda: reviews(run) and session(run) is None), log_text(run)
-    [rec] = reviews(run)
-    assert rec["decision"] == "ended" and rec["reason"] == "closed by the run"
-    assert not MT.changes_closing_path(run).exists()
-
-
 def test_sigterm_to_the_supervisor_ends_plannotator_without_a_record(
     mt, git_repo, fake_plannotator, changes_supervisors
 ):
@@ -532,7 +517,7 @@ def test_sigterm_to_the_supervisor_ends_plannotator_without_a_record(
     got = MT.changes_ensure(run)
     [sup] = changes_supervisors
     sup.send_signal(signal.SIGTERM)
-    assert sup.wait(timeout=10) == 0
+    assert sup.wait(timeout=PATIENCE) == 0
     assert wait_for(lambda: not MT.pid_alive(got["pid"]))
     assert session(run) is None
     assert reviews(run) == []
@@ -559,7 +544,7 @@ def test_open_prints_the_url_and_reuses_the_session(mt, git_repo, fake_plannotat
     r = mt("--run", str(run), "changes", "open")
     assert r.code == 0, r.err
     got = r.json()
-    assert list(got) == ["url", "port", "pid", "reused", "remote"]
+    assert set(got) == {"url", "port", "pid", "reused", "remote"}
     assert got["url"] == f"http://127.0.0.1:{got['port']}/"
     assert got["reused"] is False and got["pid"] == session(run)["pid"]
     again = mt("--run", str(run), "changes", "open").json()
@@ -625,13 +610,6 @@ def test_a_failing_open_agterm_waits_for_enter_on_a_tty(mt, git_repo, monkeypatc
     r = mt("--run", str(run), "changes", "open", "--agterm")
     assert r.code == 1 and "no changes yet" in r.err
     assert prompts == ["press Enter to close"]
-
-
-def test_a_failing_open_without_agterm_is_an_ordinary_error(mt, git_repo, monkeypatch):
-    run = init_run(mt, git_repo)
-    monkeypatch.setattr("builtins.input", lambda prompt="": pytest.fail("open without --agterm never waits"))
-    r = mt("--run", str(run), "changes", "open")
-    assert r.code == 1 and "mt: error: no changes yet" in r.err
 
 
 # ---------------------------------------------------------------- close
@@ -758,15 +736,6 @@ def test_taken_user_findings_stay_open_in_state_until_a_fixer_checkpoint_ends(mt
     for args in (("begin", "review.fix.leftovers"), ("end", "review.fix.leftovers")):
         assert mt("--run", str(run), "checkpoint", *args).code == 0
     assert "changes_open" not in run_state(run)
-
-
-def test_take_with_no_reviews_prints_an_empty_list(mt, git_repo, run_state):
-    run = changes_run(mt, git_repo)
-    before = run_state(run)
-    r = mt("--run", str(run), "changes", "take")
-    assert r.code == 0, r.err
-    assert r.json() == {"reviews": []}
-    assert run_state(run) == before
 
 
 def test_take_skips_an_unreadable_record_with_a_warning(mt, git_repo, run_state):

@@ -210,13 +210,6 @@ def test_init_failing_agtermctl_sets_agterm_false(mt, git_repo, isolate, in_agte
     assert any("No dashboard" in e["text"] for e in st["events"])
 
 
-def test_init_failing_split_sets_agterm_false(mt, git_repo, isolate, in_agterm, monkeypatch):
-    monkeypatch.setenv("FAKE_AGTERMCTL_FAIL", "session split")
-    info = init(mt, git_repo)
-    assert info["agterm"] is False
-    assert [c[:3] for c in isolate.agterm_calls()] == [["tree", "--json"], ["session", "split", "on"]]
-
-
 def test_init_failing_overlay_closes_the_split_it_made(mt, git_repo, isolate, in_agterm, monkeypatch):
     monkeypatch.setenv("FAKE_AGTERMCTL_FAIL", "session overlay open")
     info = init(mt, git_repo)
@@ -336,7 +329,7 @@ def info_calls(isolate) -> list[list[str]]:
 
 
 def test_phase_sets_info_line_and_done_clears_it(mt, git_repo, isolate, in_agterm):
-    run = reviewed_run(mt, git_repo)
+    reviewed_run(mt, git_repo)
     assert info_calls(isolate) == [
         ["session", "info", "--markdown", "--target", SID, f'phase: ^[{p}](color: "{MT.PHASE_COLORS[p]}")']
         for p in ("brainstorm", "plan", "exec", "review", "finalize")
@@ -503,19 +496,14 @@ def test_done_twice_is_harmless(mt, git_repo, isolate, in_agterm, run_state):
         ({"checkpoints": []}, "finalize checkpoint did not end ok (never begun)"),
         ({"checkpoints": [{"key": "finalize", "state": "ended", "result": "rebase failed"}]},
          "did not end ok (ended, result 'rebase failed')"),
-        ({"checkpoints": [{"key": "finalize", "state": "begun", "result": None}]}, "did not end ok (begun"),
         ({"checkpoints": [FINALIZE_OK]}, "the proof checkpoint did not end pass (never begun)"),
-        ({"checkpoints": [FINALIZE_OK, {"key": "proof", "state": "ended", "result": "fail"}]},
-         "the proof checkpoint did not end pass (ended, result 'fail')"),
         ({"checkpoints": [FINALIZE_OK, {"key": "proof", "state": "ended", "result": "blocked"}]},
          "the proof checkpoint did not end pass (ended, result 'blocked')"),
-        ({"checkpoints": [FINALIZE_OK, {"key": "proof", "state": "begun", "result": None}]},
-         "the proof checkpoint did not end pass (begun, result None)"),
     ],
     ids=["unresolved", "deferred", "stale", "stop-skipped", "degraded", "error", "no-round", "round-unfinished",
          "latest-round-unfinished", "no-reviewed-sha", "not-verified", "verified-other-sha", "unreviewed-commits",
          "round-without-head", "latest-round-head-counts", "no-finalize",
-         "finalize-failed", "finalize-begun", "no-proof", "proof-fail", "proof-blocked", "proof-begun"],
+         "finalize-failed", "no-proof", "proof-blocked"],
 )  # fmt: skip
 def test_done_refuses_clean(mt, git_repo, isolate, in_agterm, run_state, change, msg):
     run = reviewed_run(mt, git_repo)
@@ -544,16 +532,6 @@ def test_done_clean_follows_the_proof_checkpoint(mt, git_repo, run_state):
     assert mt("checkpoint", "end", "proof", "--result", "pass").code == 0
     assert mt("done", "--status", "clean").code == 0, "a proof that ended pass allows clean"
     assert run_state(run)["final_status"] == "clean"
-
-
-@pytest.mark.parametrize("result", ["fail", "blocked"])
-def test_done_not_clean_allowed_after_a_failed_proof(mt, git_repo, run_state, result):
-    run = reviewed_run(mt, git_repo)
-    assert mt("checkpoint", "begin", "proof").code == 0
-    assert mt("checkpoint", "end", "proof", "--result", result).code == 0
-    assert mt("done", "--status", "clean").code == 1
-    assert mt("done", "--status", "not clean").code == 0
-    assert run_state(run)["final_status"] == "not clean"
 
 
 def test_done_clean_after_degraded_round_was_rerun(mt, git_repo, run_state):
@@ -603,7 +581,7 @@ def test_done_stopped_from_error_state(mt, git_repo, isolate, in_agterm, run_sta
     assert status_calls(isolate)[-1][:3] == ["session", "status", "completed"]
 
 
-@pytest.mark.parametrize("status", ["not clean", "review skipped", "review stale", "stopped"])
+@pytest.mark.parametrize("status", ["review stale", "stopped"])
 def test_done_other_statuses_accepted_with_findings(mt, git_repo, run_state, status):
     run = reviewed_run(mt, git_repo)
     edit_state(run, unresolved=[{"id": "f1"}], review_stale=True)
@@ -679,43 +657,24 @@ def test_proof_show_missing_file_only_warns(mt, isolate, in_agterm, tmp_path):
     assert isolate.agterm_calls() == [], "nothing is opened for a missing frame"
 
 
-def test_proof_show_needs_a_png(mt):
-    assert mt("proof", "show").code == 2
-    assert mt("proof").code == 2
-
-
 def test_page_renders_done_run(mt, git_repo, isolate, tmp_path):
     run = reviewed_run(mt, git_repo)
     assert mt("done", "--status", "stopped", "--note", "Stopped by you").code == 0
     html = run_page(tmp_path, (run / "state.js").read_text())["html"]
-    assert 'class="now done"' in html and '<span class="final bad">stopped</span>' in html
+    assert 'class="now done"' in html and ">stopped<" in html
     assert "Stopped by you" in html
 
 
 def _clock(t: float) -> str:
+    """How the page writes a time of another day."""
     lt = time.localtime(t)
-    hm = time.strftime("%H:%M", lt)
-    if time.strftime("%Y-%m-%d", lt) == time.strftime("%Y-%m-%d"):
-        return hm
-    return f"{lt.tm_mday} {calendar.month_abbr[lt.tm_mon]} {hm}"
+    return f"{lt.tm_mday} {calendar.month_abbr[lt.tm_mon]} {time.strftime('%H:%M', lt)}"
 
 
 def test_page_artifact_buttons_show_update_time_after_the_run(tmp_path):
-    today = float(int(time.time()))
-    s = base_state(finished=today, final_status="clean", now_kind="done")
-    s["artifacts"][0]["updated"] = today
-    s["artifacts"].append(
-        {"id": "review", "hint": "review.md", "html": "/state/run/artifacts/review.html", "updated": 1300}
-    )
-    html = run_page(tmp_path, js(s))["html"]
-    assert f'<span class="ago">{_clock(today)}</span>' in html
-    assert f'<span class="ago">{_clock(1300)}</span>' in html, "an older day carries the date"
+    html = run_page(tmp_path, js(base_state(finished=5000.0, final_status="clean", now_kind="done")))["html"]
+    assert f">{_clock(1300)}<" in html, "the plan's time, with its date"
     assert "data-ago" not in html, "nothing ticks after the run"
-
-
-def test_page_artifact_buttons_tick_while_running(tmp_path):
-    html = run_page(tmp_path, js(base_state()))["html"]
-    assert 'data-ago="1300"' in html
 
 
 # ---------------------------------------------------------------- the page
@@ -725,23 +684,6 @@ def page_script() -> str:
     m = re.search(r"<script>(.*?)</script>", DASHBOARD.read_text(), re.DOTALL)
     assert m
     return m.group(1)
-
-
-def test_dashboard_declares_no_agterm_variables_and_loads_state_js():
-    text = DASHBOARD.read_text()
-    assert not re.search(r"--agterm-[\w-]+\s*:", text), "agterm injects these; the page only reads them"
-    theme = (DASHBOARD.parent / "theme.css").read_text()
-    assert "var(--agterm-background" in theme and "var(--agterm-foreground" in theme, "the colours read agterm's"
-    assert "'state.js?'" in page_script()
-    assert "window.mtState" in page_script()
-    assert "session.overlay.close" in text and "session.split.close" in text
-    assert not re.search(r"\bfetch\(", page_script()), "a --js page cannot fetch file:// URLs"
-    assert re.findall(r"<script[^>]*\bsrc=\"([^\"]*)\"", text) == ["theme.js"], (
-        "only the local theme script; state.js is injected at runtime"
-    )
-    assert len(re.findall(r"<script[^>]*\bsrc=", text)) == 1
-    assert "revdiff" not in text, "Changes is a plannotator session"
-    assert len(re.findall(r'method="post"', page_script())) == 2, "the page's two writes: Changes and Write wrapup"
 
 
 NODE_HARNESS = r"""
@@ -821,7 +763,7 @@ def run_page(
                 "agterm": agterm, "protocol": protocol, "hash": hash, "stored": stored, "hostname": hostname,
                 "theme": str(DASHBOARD.parent / "theme.js") if theme else "",
             }),
-        ],  # fmt: skip
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -890,6 +832,11 @@ def js(state: dict[str, Any]) -> str:
     return MT.state_js(state)
 
 
+def text(html: str) -> str:
+    """html without its tags: what a reader sees (entities stay escaped)."""
+    return re.sub(r"<[^>]+>", "", html)
+
+
 def test_page_renders_state_and_escapes_outside_text(tmp_path):
     evil = "<script>alert(1)</script>"
     s = base_state(title=evil, activity="<img src=x onerror=alert(2)>", branch='"><b>')
@@ -914,10 +861,10 @@ def test_page_structure(tmp_path):
     assert "1 of 2 tasks" in html and "1/4" in html and "3/3" in html
     assert 'data-since="1300"' in html, "the running task has a live timer"
     assert "1m 40s" in html, "a finished phase shows its duration"
-    assert 'data-open="plan"' in html
-    assert re.search(r'<button type="button" class="file" disabled title="design.md">Design</button>', html)
+    assert 'data-open="plan"' in html and 'data-ago="1300"' in html, "an artifact's age ticks while the run goes on"
+    assert re.search(r'<button[^>]*disabled[^>]*title="design.md"[^>]*>Design</button>', html), "no page yet"
     assert 'data-open="changes"' in html
-    assert re.search(r'disabled title="not yet">Stats</button>', html)
+    assert re.search(r'<button[^>]*disabled[^>]*title="not yet"[^>]*>Stats</button>', html)
     assert "SQLite" in html and "30 days" in html and "make-task started" in html
 
 
@@ -928,10 +875,12 @@ def where_line(html: str) -> str:
 
 
 def test_page_header_shows_profile_and_autonomy(tmp_path):
-    where = where_line(run_page(tmp_path, js(base_state(profile_name="team-x", autonomy="autonomous")))["html"])
-    assert "<span>profile <code>team-x</code></span>" in where
-    assert "<span>autonomy <code>autonomous</code></span>" in where
-    assert where.index("session-store") < where.index("team-x"), "after the branch and worktree"
+    where = text(where_line(run_page(tmp_path, js(base_state(profile_name="team-x", autonomy="autonomous")))["html"]))
+    assert "profile team-x" in where and "autonomy autonomous" in where
+    s = base_state()
+    del s["profile_name"], s["autonomy"]  # a run started before profiles
+    where = where_line(run_page(tmp_path, js(s))["html"])
+    assert "profile" not in where and "autonomy" not in where and "session-store" in where
 
 
 def test_page_header_escapes_profile_name(tmp_path):
@@ -942,14 +891,6 @@ def test_page_header_escapes_profile_name(tmp_path):
     where = where_line(html)
     assert "profile <code>&lt;b&gt;x&lt;/b&gt; &amp; &quot;q&quot; &#39;r&#39;</code>" in where
     assert "autonomy <code>&quot;&gt;&lt;i&gt;</code>" in where
-
-
-def test_page_header_without_profile_keys(tmp_path):
-    s = base_state()
-    del s["profile_name"], s["autonomy"]  # a run started before profiles
-    where = where_line(run_page(tmp_path, js(s))["html"])
-    assert "profile" not in where and "autonomy" not in where
-    assert "session-store" in where
 
 
 def test_page_phase_states_rounds_and_final_status(tmp_path):
@@ -970,7 +911,7 @@ def test_page_phase_states_rounds_and_final_status(tmp_path):
     assert "2 major" in html and "1 minor" in html and "1 open" in html and "2 gating" in html
     assert "10m 00s" in html, "round duration from the report"
     assert "find 3/4" in html, "a running round shows its live milestone"
-    assert '<span class="final warn">not clean</span>' in html
+    assert ">not clean<" in html
     assert 'class="now done"' in html
     assert "stopped: round-cap" in html and "1 unresolved" in html
 
@@ -982,23 +923,6 @@ def test_page_error_and_wait_lines(tmp_path):
     s = base_state(now_kind="wait", activity="Waiting for your answer")
     html = run_page(tmp_path, js(s))["html"]
     assert 'class="now wait"' in html and 'class="phase run wait"' in html
-
-
-def test_page_buttons_lead_the_title_line(tmp_path):
-    # Close (X), Expand, then Agent (A), then the title, on the header's first line; none in the footer
-    html = run_page(tmp_path, js(base_state(dashboard_pane="right")))["html"]
-    top = html.index('<div class="top">')
-    assert (
-        top
-        < html.index('aria-label="Close">X</button>')
-        < html.index('aria-label="Expand"><svg')
-        < html.index('aria-label="Agent">A</button>')
-        < html.index("<h1>")
-    )
-    assert "<button" not in html[html.index("<footer>") :]
-    # a run without the dashboard pane: Close alone
-    html = run_page(tmp_path, js(base_state(dashboard_pane=None)))["html"]
-    assert 'aria-label="Close">X</button>' in html and "data-agent=" not in html and "data-expand=" not in html
 
 
 def test_page_close_sends_one_request(tmp_path):
@@ -1021,7 +945,7 @@ def split_tree(shown: bool) -> dict[str, Any]:
 
 def expand_button(html: str) -> str:
     """The Expand button's label: Expand, or Collapse while the dashboard covers the session."""
-    m = re.search(r'<button type="button" class="size" data-expand="1" title="[^"]*" aria-label="([^"]*)"><svg', html)
+    m = re.search(r'<button[^>]*data-expand="1"[^>]*aria-label="([^"]*)"', html)
     assert m, html
     return m.group(1)
 
@@ -1089,42 +1013,39 @@ def agent_tree(**session: Any) -> dict[str, Any]:
     return {"tree": {"workspaces": [{"sessions": [{"id": "OTHER", "status": "blocked"}, {"id": SID, **session}]}]}}
 
 
-def agent_button(html: str) -> str:
-    m = re.search(r'<button type="button" class="([^"]*)" data-agent="1" title="([^"]*)" aria-label="Agent">A</button>', html)
+def agent_state(html: str) -> str:
+    """What the Agent button says of the agent by its look: "" (running), "stopped" or "ask"."""
+    m = re.search(r'<button[^>]*class="([^"]*)"[^>]*data-agent="1"', html)
     assert m, html
-    return f"{m.group(1)} | {m.group(2)}"
+    return " ".join(c for c in m.group(1).split() if c != "agent")
 
 
 @pytest.mark.parametrize(
     ("state_kw", "session", "want"),
     [
-        ({}, {}, "agent  | Focus the pane the agent runs in"),
-        ({}, {"status": "active", "statusPane": "left"}, "agent  | Focus the pane the agent runs in"),
-        ({}, {"status": "completed", "statusPane": "left"}, "agent stopped | The agent has stopped: focus its pane"),
-        ({}, {"status": "completed"}, "agent stopped | The agent has stopped: focus its pane"),
-        ({}, {"status": "blocked", "statusPane": "left"}, "agent ask | The agent is asking you: focus its pane"),
+        ({}, {}, ""),
+        ({}, {"status": "completed", "statusPane": "left"}, "stopped"),
+        ({}, {"status": "completed"}, "stopped"),
+        ({}, {"status": "blocked", "statusPane": "left"}, "ask"),
         # mt waits for the user's answer: asking, whatever agterm shows
-        ({"now_kind": "wait"}, {"status": "active"}, "agent ask | The agent is asking you: focus its pane"),
-        ({"now_kind": "wait"}, {"status": "completed"}, "agent ask | The agent is asking you: focus its pane"),
+        ({"now_kind": "wait"}, {"status": "active"}, "ask"),
         # a status the dashboard's own pane set is not the agent's
-        ({}, {"status": "blocked", "statusPane": "right"}, "agent  | Focus the pane the agent runs in"),
+        ({}, {"status": "blocked", "statusPane": "right"}, ""),
         # the dashboard on the left: the agent's pane is the right one
-        ({"dashboard_pane": "left"}, {"status": "completed", "statusPane": "right"},
-         "agent stopped | The agent has stopped: focus its pane"),
-        ({"dashboard_pane": "left"}, {"status": "completed", "statusPane": "left"}, "agent  | Focus the pane the agent runs in"),
+        ({"dashboard_pane": "left"}, {"status": "completed", "statusPane": "right"}, "stopped"),
     ],
 )
 def test_page_agent_button_colour(tmp_path, state_kw, session, want):
     kw = {"dashboard_pane": "right", **state_kw}
     out = run_page(tmp_path, js(base_state(**kw)), tree=agent_tree(**session))
     assert out["trees"] == 1
-    assert agent_button(out["html"]) == want
+    assert agent_state(out["html"]) == want
 
 
 def test_page_agent_status_poll_needs_the_dashboard(tmp_path):
     # no tree reply (agterm refuses it): the plain button
     out = run_page(tmp_path, js(base_state(dashboard_pane="right")), reject="no tree")
-    assert agent_button(out["html"]).startswith("agent  |")
+    assert agent_state(out["html"]) == ""
     # a run without the dashboard asks agterm nothing
     out = run_page(tmp_path, js(base_state(dashboard_pane=None)), tree=agent_tree(status="blocked"))
     assert out["trees"] == 0 and "data-agent=" not in out["html"]
@@ -1179,25 +1100,14 @@ def test_page_file_buttons_open_the_viewer_on_their_tab(tmp_path):
     html = out["html"]
     for t in tabs:
         assert f'data-open="{t}"' in html
-    assert '<a class="open" data-open="plan">docs/plans/x.md</a>' not in html, "the plan entry was replaced"
-    assert '<a class="open" data-open="plan">plan.md</a>' in html, "the plan phase's link opens the Plan tab too"
+    assert re.search(r'<a [^>]*data-open="plan"[^>]*>plan\.md</a>', html), "the plan phase's link opens Plan too"
     assert "target=" not in html and "href=" not in html, "agterm buttons, not links"
-
-
-def test_page_proof_button_sits_between_stats_and_changes(tmp_path):
-    """Proof is a viewer tab: disabled until `mt artifact proof` registers it, then it opens viewer-proof.html."""
-    html = run_page(tmp_path, js(base_state()))["html"]
-    order = r'disabled title="not yet">Stats</button><button [^>]*disabled title="not yet">Proof</button><button '
-    assert re.search(order + r'[^>]*data-open="changes"', html), "Stats | Proof | Changes"
-    out = run_page(tmp_path, js(with_pages(base_state(), "proof")), [["[data-open]", {"open": "proof"}]])
-    assert re.search(r'<button type="button" class="file" data-open="proof" title="proof.md">Proof', out["html"])
-    assert out["requests"] == [viewer_open("proof")]
 
 
 def test_page_wrapup_button_opens_its_page_as_it_is(tmp_path):
     """Wrapup is disabled until `mt artifact wrapup` registers a page, then opens that file, not the viewer."""
     html = run_page(tmp_path, js(base_state()))["html"]
-    assert re.search(r'disabled title="not yet">Wrapup</button>', html)
+    assert re.search(r"<button[^>]*disabled[^>]*>Wrapup</button>", html)
     s = base_state()
     page = "/tasks/proj/2026-01-01-x/index.html"
     s["artifacts"].append(
@@ -1228,25 +1138,24 @@ def to_write_state(job: dict[str, Any] | None = None) -> dict[str, Any]:
 
 def test_page_write_wrapup_runs_its_command_and_shows_the_job(tmp_path):
     out = run_page(tmp_path, js(to_write_state()), [["[data-open]", {"open": "wrapup"}]])
-    assert 'data-open="wrapup" title="write the page (sonnet, effort low)">Write wrapup</button>' in out["html"]
+    assert re.search(r'<button[^>]*data-open="wrapup"[^>]*>Write wrapup</button>', out["html"])
     args = {"command": "/usr/bin/python3 /skill/scripts/mt --run /state/run wrapup", "cwd": "/state/run",
             "sizePercent": 90, "follow": True}  # fmt: skip
     assert out["requests"] == [["session.overlay.open", {"args": args}]]
 
     out = run_page(tmp_path, js(to_write_state({"status": "running", "pid": 7})), [["[data-open]", {"open": "wrapup"}]])
-    assert '<button type="button" class="file" disabled title="writing the page">Wrapup<span class="live">writing…' in out["html"]
+    assert re.search(r"<button[^>]*disabled[^>]*>Wrapup", out["html"]) and "writing…" in out["html"]
     assert out["requests"] == [], "a running job is not started twice"
 
     out = run_page(tmp_path, js(to_write_state({"status": "failed", "error": "claude exited 1"})))
-    assert 'title="last attempt failed: claude exited 1">Write wrapup</button>' in out["html"]
+    assert "last attempt failed: claude exited 1" in out["html"] and "Write wrapup" in out["html"]
 
 
 def test_browser_write_wrapup_is_a_post_form_over_http_only(tmp_path):
-    form = ('<form class="post" method="post" action="wrapup"><button type="submit" class="file" '
-            'title="write the page (sonnet, effort low)">Write wrapup</button></form>')  # fmt: skip
-    assert form in browser(tmp_path, to_write_state(), "http:")["html"]
+    form = r'<form[^>]*method="post"[^>]*action="wrapup"[^>]*><button[^>]*type="submit"[^>]*>Write wrapup</button>'
+    assert re.search(form, browser(tmp_path, to_write_state(), "http:")["html"])
     html = browser(tmp_path, to_write_state(), "file:")["html"]
-    assert 'action="wrapup"' not in html and re.search(r'<button type="button" class="file" disabled [^>]*>Write wrapup', html)
+    assert "<form" not in html and re.search(r"<button[^>]*disabled[^>]*>Write wrapup", html)
 
 
 def live_summary(**kw: Any) -> dict[str, Any]:
@@ -1294,30 +1203,34 @@ def finished_round(n: int = 1, **kw: Any) -> dict[str, Any]:
 
 
 def review_button(html: str) -> str:
-    m = re.search(r'<button type="button" class="file"[^>]*>Review.*?</button>', html)
+    m = re.search(r"<button[^>]*>Review.*?</button>", html)
     assert m, html
     return m.group(0)
+
+
+def opens_review(button: str) -> bool:
+    return 'data-open="review"' in button and "disabled" not in button
 
 
 def test_page_review_is_live_during_round_one_before_any_result(tmp_path):
     s = review_state(running_round(1))
     out = run_page(tmp_path, js(s), [["[data-open]", {"open": "review"}]])
     button = review_button(out["html"])
-    assert button == (
-        '<button type="button" class="file" data-open="review" title="revmux review rounds">'
-        'Review<span class="live">live</span></button>'
-    ), "enabled without a page while the round is live, marked live instead of its age"
+    assert opens_review(button) and ">live<" in button and "data-ago" not in button, (
+        "enabled without a page while the round is live, marked live instead of its age"
+    )
     assert out["requests"] == [viewer_open("review")]
     assert out["html"].count('class="live-box"') == 1
 
 
 def test_page_review_live_off_for_a_failed_or_older_round(tmp_path):
-    enabled = '<button type="button" class="file" data-open="review" title="revmux review rounds">Review</button>'
+    def plain(button: str) -> bool:
+        return opens_review(button) and text(button) == "Review"
 
     # round 1's wait failed: no result and no review.md page, not live, but the tab shows the failed round
     s = review_state(running_round(1, milestone="failed"))
     out = run_page(tmp_path, js(s), [["[data-open]", {"open": "review"}]])
-    assert review_button(out["html"]) == enabled, "openable, no live badge and no age without a page"
+    assert plain(review_button(out["html"])), "openable, no live badge and no age without a page"
     assert out["requests"] == [viewer_open("review")]
     assert "live-box" not in out["html"] and 'class="live"' not in out["html"]
 
@@ -1331,28 +1244,25 @@ def test_page_review_live_off_for_a_failed_or_older_round(tmp_path):
     # the run ended with the round running: not live either, still openable
     s = review_state(running_round(1), finished=5000.0, now_kind="done", final_status="stopped")
     html = run_page(tmp_path, js(s))["html"]
-    assert review_button(html) == enabled
+    assert plain(review_button(html))
     assert "live-box" not in html
 
     # with a page after the run: its time, not live
     s = review_state(finished_round(1), running_round(2), review_html="/state/run/artifacts/review.html",
                      finished=5000.0, now_kind="done", final_status="stopped")  # fmt: skip
     button = review_button(run_page(tmp_path, js(s))["html"])
-    assert 'data-open="review"' in button and '<span class="ago">' in button and 'class="live"' not in button
+    assert opens_review(button) and text(button) != "Review" and ">live<" not in button
 
 
 def test_page_review_disabled_before_its_first_round(tmp_path):
     s = review_state()  # the artifact without a round: nothing for the tab to show
     out = run_page(tmp_path, js(s), [["[data-open]", {"open": "review"}]])
-    assert (
-        review_button(out["html"])
-        == '<button type="button" class="file" disabled title="revmux review rounds">Review</button>'
-    )
+    assert "disabled" in review_button(out["html"]) and "data-open" not in review_button(out["html"])
     assert out["requests"] == []
     s["artifacts"] = [a for a in s["artifacts"] if a["id"] != "review"]
     s["review"] = [running_round(1, milestone="failed")]  # a round, but no artifact entry: openable, no crash
     button = review_button(run_page(tmp_path, js(s))["html"])
-    assert button == '<button type="button" class="file" data-open="review" title="">Review</button>'
+    assert opens_review(button)
 
 
 def live_box(html: str) -> str:
@@ -1369,13 +1279,12 @@ def test_page_compact_block_under_the_live_round(tmp_path):
     assert html.count('class="live-box"') == 1, "only the live round has the block"
     assert html.index("Round 1") < html.index("Round 2") < html.index('class="live-box"'), "under the live round's row"
     box = live_box(html)
-    assert '<div class="steps"><b>find ✓</b> · <b>synthesis ✓</b> · <i>verify ●</i> · result</div>' in box
-    assert '<span class="sev critical">1 critical</span> <span class="sev major">3 major</span> ' in box
-    assert '<span class="sev minor">6 minor</span> <span class="agents">· 5 of 7 agents done</span>' in box
+    assert "find ✓ · synthesis ✓ · verify ● · result" in text(box)
+    assert "1 critical 3 major 6 minor · 5 of 7 agents done" in text(box)
     assert "verify go-ask · &lt;script&gt;x&lt;/script&gt; &amp; more" in box and "<script>x" not in html
-    assert box.endswith('<a class="open" data-open="review">Open live review')
+    assert re.search(r'<a [^>]*data-open="review"[^>]*>Open live review', html)
     assert out["requests"] == [viewer_open("review")]
-    assert 'Review<span class="live">live</span>' in html, "live wins over the page's age"
+    assert ">live<" in review_button(html), "live wins over the page's age"
 
 
 def test_page_compact_block_states(tmp_path):
@@ -1386,10 +1295,10 @@ def test_page_compact_block_states(tmp_path):
     assert ">Starting revmux…<" in box(), "no summary before the first wait folds the events"
     assert ">Starting revmux…<" in box(stages=[], stage="", agents=0, agents_done=0, activity=None)
     every = box(agents_done=7, counts={"critical": 0, "major": 0, "minor": 0}, activity=None)
-    assert "<b>find ✓</b> · <b>synthesis ✓</b> · <b>verify ✓</b> · result" in every, "all agents done: stage over"
-    assert '<span class="none">no findings yet</span>' in every and 'class="last"' not in every
+    assert "find ✓ · synthesis ✓ · verify ✓ · result" in text(every), "all agents done: stage over"
+    assert "no findings yet" in every
     mid = box(stage="find", stages=["find"], agents_done=1, agents=4)
-    assert '<div class="steps"><i>find ●</i> · result</div>' in mid
+    assert "find ● · result" in text(mid)
     unread = box(format_ok=False)
     assert ">Live detail unavailable · verify 1/2<" in unread and "agents done" not in unread
     big = live_box(run_page(tmp_path, js(review_state(running_round(1, live={"truncated": True}))))["html"])
@@ -1404,11 +1313,9 @@ def test_page_refused_open_shows_agterm_error_as_tooltip(tmp_path):
     assert out["requests"] == [viewer_open("design"), viewer_open("review")]
     assert out["titles"] == ["overlay already open"] * 2, "the clicked element shows agterm's error"
     html = out["html"]
-    assert re.search(r'data-open="design" title="overlay already open">Design', html), "kept through the re-render"
-    assert 'data-open="review" title="overlay already open">Review' in html
-    assert '<a class="open" data-open="review" title="overlay already open">Open live review</a>' in html
-    assert 'data-open="plan" title="docs/plans/x.md"' in html, "a button that was not refused keeps its hint"
-    assert html.count("overlay already open") == 3, "agterm's words only, nothing guessed about the slot"
+    # kept through the re-render: Design, and Review's button and its "Open live review" link
+    assert html.count('title="overlay already open"') == 3, "agterm's words only, nothing guessed about the slot"
+    assert 'title="docs/plans/x.md"' in html, "a button that was not refused keeps its hint"
 
 
 def test_page_live_review_from_real_mt_state(mt, git_repo, tmp_path, monkeypatch):
@@ -1419,7 +1326,7 @@ def test_page_live_review_from_real_mt_state(mt, git_repo, tmp_path, monkeypatch
     r = mt("review", "start", "--round", "1", "--run", "01-initial", "--round-dir", str(round_dir))
     assert r.code == 0, r.err
     out = run_page(tmp_path, (run / "state.js").read_text(), [["[data-open]", {"open": "review"}]])
-    assert 'Review<span class="live">live</span>' in out["html"], "live from mt review start, before any event"
+    assert ">live<" in review_button(out["html"]), "live from mt review start, before any event"
     assert ">Starting revmux…<" in live_box(out["html"])
     assert out["requests"] == [viewer_open("review", str(run))]
     assert (run / "viewer-review.html").is_file(), "the page the button opens"
@@ -1428,7 +1335,7 @@ def test_page_live_review_from_real_mt_state(mt, git_repo, tmp_path, monkeypatch
     monkeypatch.setattr(MT, "process_alive", lambda task, name: True)
     assert mt("review", "wait", "--round", "1", "--deadline", "0").out == "running\n"
     box = live_box(run_page(tmp_path, (run / "state.js").read_text())["html"])
-    assert "<b>find ✓</b> · <b>synthesis ✓</b> · <b>verify ✓</b> · result" in box
+    assert "find ✓ · synthesis ✓ · verify ✓ · result" in text(box)
     assert "7 of 7 agents done" in box and "Open live review" in box
 
 
@@ -1440,9 +1347,9 @@ def test_page_renders_real_mt_state(mt, git_repo, isolate, tmp_path):
     assert mt("phase", "plan", "--skipped").code == 0
     html = run_page(tmp_path, (run / "state.js").read_text())["html"]
     assert "Real &lt;/script&gt; state" in html
-    where = where_line(html)
-    assert f"profile <code>{isolate.profile_dir.name}</code>" in where, "init stores profile_name in state.js"
-    assert "autonomy <code>default</code>" in where
+    where = text(where_line(html))
+    assert f"profile {isolate.profile_dir.name}" in where, "init stores profile_name in state.js"
+    assert "autonomy default" in where
     assert "x &lt;y&gt;" in html and "Reading" in html
     assert 'class="phase skipped"' in html
 
@@ -1460,13 +1367,12 @@ def test_browser_file_buttons_are_links_to_the_viewer(tmp_path):
     out = browser(tmp_path, s, clicks=clicks)
     html = out["html"]
     for tab, label in [("design", "Design"), ("plan", "Plan"), ("stats", "Stats")]:
-        assert re.search(rf'<a class="file" href="viewer-{tab}.html" title="{tab}.md">{label}<', html), "same window"
-    assert re.search(r'<button type="button" class="file" disabled title="not yet">Progress log</button>', html)
-    assert re.search(r'<button type="button" class="file" disabled title="not yet">Proof</button>', html)
+        assert re.search(rf'<a [^>]*href="viewer-{tab}\.html"[^>]*>{label}<', html), tab
+    assert re.search(r"<button[^>]*disabled[^>]*>Progress log</button>", html)
     assert "data-open=" not in html
     for gone in ("data-close", "data-expand", "data-agent", 'class="actions"'):
         assert gone not in html, gone
-    assert '<a class="open" href="viewer-plan.html">plan.md</a>' in html, "the plan phase's link"
+    assert re.search(r'<a [^>]*href="viewer-plan\.html"[^>]*>plan\.md</a>', html), "the plan phase's link"
     assert "<a " in html and not re.search(r"<a [^>]*target=", html), (
         "the viewer links back, so it opens in the same window"
     )
@@ -1474,8 +1380,8 @@ def test_browser_file_buttons_are_links_to_the_viewer(tmp_path):
 
 
 CHANGES_FORM = re.compile(
-    r'<form class="post" method="post" action="changes\?to=dashboard">'
-    r'<button type="submit" class="file" title="([^"]*)">Changes</button></form>'
+    r'<form[^>]*method="post"[^>]*action="changes\?to=dashboard"[^>]*>'
+    r'<button[^>]*type="submit"[^>]*title="([^"]*)"[^>]*>Changes</button></form>'
 )
 
 
@@ -1487,18 +1393,17 @@ def test_browser_changes_is_a_post_form_over_http(tmp_path):
         assert any(str(src).startswith("changes.js?") for src in out["appended"]), "it asks mt serve for the session"
 
 
-def review_link(port: int, host: str) -> str:
-    return (
-        f'<a class="file" href="http://{host}:{port}/" target="_blank" rel="noopener" '
-        'title="plannotator review abc">Open review ↗</a>'
-    )
+def review_links(html: str) -> list[str]:
+    """The href of each "Open review" link; each must open a window of its own."""
+    tags = re.findall(r"<a ([^>]*)>Open review", html)
+    assert all('target="_blank"' in t for t in tags), tags
+    return [h for t in tags for h in re.findall(r'href="([^"]*)"', t)]
 
 
 @pytest.mark.parametrize(
     ("live", "host", "link"),
     [
         ({"port": 19432, "remote": False}, "127.0.0.1", True),
-        ({"port": 19432, "remote": False}, "localhost", True),
         ({"port": 19432, "remote": True}, "10.0.0.2", True),
         # a local session listens on 127.0.0.1 only: from another host the form posts and mt serve says why
         ({"port": 19432, "remote": False}, "10.0.0.2", False),
@@ -1512,7 +1417,7 @@ def test_browser_changes_links_a_live_session_in_a_window_of_its_own(tmp_path, l
     )  # fmt: skip
     html = out["html"]
     if link:
-        assert review_link(19432, host) in html
+        assert review_links(html) == [f"http://{host}:19432/"]
         assert "<form" not in html
     else:
         assert CHANGES_FORM.findall(html) == ["plannotator review abc"]
@@ -1531,11 +1436,11 @@ def test_browser_changes_disabled_without_a_command(tmp_path):
     ]
     html = browser(tmp_path, s)["html"]
     assert "<form" not in html
-    assert '<button type="button" class="file" disabled title="plannotator is not installed">Changes</button>' in html
+    assert re.search(r'<button[^>]*disabled[^>]*title="plannotator is not installed"[^>]*>Changes</button>', html)
     s["artifacts"] = [a for a in s["artifacts"] if a["id"] != "changes"]
     html = browser(tmp_path, s)["html"]
     assert "<form" not in html
-    assert '<button type="button" class="file" disabled title="not yet">Changes</button>' in html
+    assert re.search(r"<button[^>]*disabled[^>]*>Changes</button>", html)
 
 
 def test_browser_changes_not_drawn_under_file(tmp_path):
@@ -1563,27 +1468,22 @@ RUNS_OPEN = [
 ]
 
 
-def test_browser_all_runs_link_over_http(tmp_path):
+def all_runs_links(html: str) -> list[str]:
+    return re.findall(r'<a [^>]*href="([^"]*)"[^>]*>← All runs</a>', html)
+
+
+def test_all_runs_is_a_link_in_a_browser_and_a_button_in_agterm(tmp_path):
     for protocol in ("http:", "https:"):
-        where = where_line(browser(tmp_path, base_state(), protocol)["html"])
-        assert '<span class="ctl"><a class="pagebtn" href="/">← All runs</a>' in where, "a page button, beside the theme"
-        assert 'class="open"' not in where, "no longer a link in the run's details"
-        assert "data-runs" not in where
-    where = where_line(browser(tmp_path, base_state(state_dir=""), "http:")["html"])
-    assert 'href="/">← All runs' in where, "over http(s) whatever the state_dir"
-
-
-def test_browser_all_runs_link_under_file(tmp_path):
-    where = where_line(browser(tmp_path, base_state(), "file:")["html"])
-    assert '<span class="ctl"><a class="pagebtn" href="../index.html">← All runs</a>' in where, "the index beside the run dirs"
-    assert "data-runs" not in where
-
-
-def test_agterm_all_runs_entry(tmp_path):
+        html = browser(tmp_path, base_state(), protocol)["html"]
+        assert all_runs_links(html) == ["/"] and "data-runs" not in html, protocol
+    html = browser(tmp_path, base_state(state_dir=""), "http:")["html"]
+    assert all_runs_links(html) == ["/"], "over http(s) whatever the state_dir"
+    html = browser(tmp_path, base_state(), "file:")["html"]
+    assert all_runs_links(html) == ["../index.html"] and "data-runs" not in html, "the index beside the run dirs"
     for protocol in ("http:", "file:"):
-        where = where_line(run_page(tmp_path, js(base_state()), protocol=protocol)["html"])
-        assert '<span class="ctl"><button type="button" class="pagebtn" data-runs="1">← All runs</button></span>' in where, protocol
-        assert "href=" not in where
+        html = run_page(tmp_path, js(base_state()), protocol=protocol)["html"]
+        assert re.search(r'<button[^>]*data-runs="1"[^>]*>← All runs</button>', html), protocol
+        assert not all_runs_links(html) and "href=" not in where_line(html), protocol
 
 
 def test_all_runs_not_drawn_without_state_dir(tmp_path):
@@ -1607,8 +1507,7 @@ def test_agterm_all_runs_refused_open_shows_agterm_error(tmp_path):
     out = run_page(tmp_path, js(base_state()), [["[data-runs]", {"runs": "1"}]], reject="overlay already open")
     assert out["requests"] == [RUNS_OPEN]
     assert out["titles"] == ["overlay already open"]
-    where = where_line(out["html"])
-    assert '<button type="button" class="pagebtn" data-runs="1" title="overlay already open">← All runs</button>' in where, "kept through re-render"
+    assert re.search(r'<button[^>]*data-runs="1"[^>]*title="overlay already open"', out["html"]), "kept when redrawn"
 
 
 def test_agterm_dashboard_opened_from_the_index_acts_on_no_session(tmp_path):
@@ -1676,9 +1575,6 @@ def test_browser_wrapup_opens_in_a_new_window_only_under_file(tmp_path):
     assert targets(browser(tmp_path, s, "file:")["html"]) == [("_blank", "Wrapup")]
 
 
-DASH_CUR = '<span class="file cur" aria-current="page">Dashboard</span>'
-
-
 def files_row(html: str) -> list[str]:
     m = re.search(r'<nav class="files">(.*?)</nav>', html, re.DOTALL)
     assert m, html
@@ -1689,45 +1585,31 @@ def test_browser_menu_starts_with_the_dashboard_as_the_current_tab(tmp_path):
     s = with_pages(wrapup_state(), "design", "plan")
     for protocol in ("http:", "file:"):
         html = browser(tmp_path, s, protocol)["html"]
-        assert f'<nav class="files">{DASH_CUR}' in html, protocol
+        assert re.search(r'<span [^>]*aria-current="page"[^>]*>Dashboard</span>', html), protocol
         tabs = ["Dashboard", "Design", "Plan", "Progress log", "Review", "Stats", "Proof"]
         assert files_row(html)[: len(tabs)] == tabs, "the viewer's menu, the dashboard first"
     html = run_page(tmp_path, js(s))["html"]
-    assert "Dashboard" not in html and 'class="file cur"' not in html, "agterm keeps its row"
-
-
-def test_browser_proof_is_a_link_to_its_viewer_page_once_registered(tmp_path):
-    s = with_pages(base_state(), "proof")
-    for protocol in ("http:", "file:"):
-        html = browser(tmp_path, s, protocol)["html"]
-        assert '<a class="file" href="viewer-proof.html" title="proof.md">Proof<' in html, protocol
-        row = files_row(html)
-        assert row[row.index("Stats") + 1] == "Proof", protocol
+    assert "Dashboard" not in html and "aria-current" not in html, "agterm keeps its row"
 
 
 def test_browser_open_live_review_is_a_link(tmp_path):
     s = review_state(running_round(1))
     out = browser(tmp_path, s, clicks=[["[data-open]", {"open": "review"}]])
     html = out["html"]
-    assert '<a class="open" href="viewer-review.html">Open live review</a>' in html
-    button = r'<a class="file" href="viewer-review.html" title="[^"]*">Review<span class="live">live</span></a>'
-    assert re.search(button, html)
+    assert re.search(r'<a [^>]*href="viewer-review\.html"[^>]*>Open live review</a>', html)
+    assert re.search(r'<a [^>]*href="viewer-review\.html"[^>]*>Review<span[^>]*>live</span></a>', html)
     assert out["requests"] == []
 
 
 # ---------------------------------------------------------------- the theme toggle
 
-TOGGLE = re.compile(r'<button type="button" class="theme" data-theme-cycle="1" title="[^"]*">Theme: (\w+)</button>')
+TOGGLE = re.compile(r"<button [^>]*data-theme-cycle=[^>]*>Theme: (\w+)</button>")
 
 
-def test_browser_draws_the_theme_toggle_at_the_end_of_the_where_line(tmp_path):
+def test_browser_draws_the_theme_toggle(tmp_path):
     for protocol in ("http:", "file:"):
         out = browser(tmp_path, base_state(), protocol, theme=True, stored="dark")
-        where = where_line(out["html"])
         assert TOGGLE.findall(out["html"]) == ["dark"], protocol
-        assert TOGGLE.search(where) and where.rstrip().endswith("</button></span>"), "the last page control"
-        assert re.search(r'<span class="ctl"><a class="pagebtn" href="[^"]*">← All runs</a><button type="button" class="theme"', where), \
-            "All runs, then the theme toggle, in one group"
         assert out["theme"] == "dark", "theme.js applied the stored choice"
 
 

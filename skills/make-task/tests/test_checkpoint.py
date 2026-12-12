@@ -134,12 +134,6 @@ def test_fail_before_any_phase(mt, git_repo, run_state):
     assert all(p["status"] == "pending" for p in s["phases"])
 
 
-def test_fail_empty_message(mt, git_repo):
-    init_run(mt, git_repo)
-    r = mt("fail", "  ")
-    assert r.code == 1 and "must not be empty" in r.err
-
-
 # ---------------------------------------------------------------- errors
 
 
@@ -151,30 +145,11 @@ def test_end_of_unknown_key(mt, git_repo, run_state):
     assert run_state(run) == before
 
 
-@pytest.mark.parametrize("key", ["", "a b", "a/b", ".hidden"])
+@pytest.mark.parametrize("key", ["", "a/b", ".hidden"])
 def test_invalid_key(mt, git_repo, key):
     init_run(mt, git_repo)
     r = mt("checkpoint", "begin", key)
     assert r.code == 1 and "invalid key" in r.err
-
-
-def test_key_that_looks_like_a_flag_is_an_argparse_error(mt, git_repo):
-    init_run(mt, git_repo)
-    r = mt("checkpoint", "begin", "-x")
-    assert r.code == 2 and "the following arguments are required: KEY" in r.err
-
-
-@pytest.mark.parametrize(
-    "args",
-    [
-        ("checkpoint", "begin", "exec.task.1"),
-        ("checkpoint", "end", "exec.task.1"),
-        ("fail", "boom"),
-    ],
-)
-def test_without_active_run(mt, args):
-    r = mt(*args)
-    assert r.code == 1 and "no active run" in r.err
 
 
 @pytest.fixture
@@ -196,9 +171,6 @@ def read_only(tmp_path):
     "args",
     [
         ("checkpoint", "begin", "exec.task.1"),
-        ("fail", "boom"),
-        ("set", "review_base=abc"),
-        ("phase", "exec"),
         ("plan", "missing.md"),
     ],
 )

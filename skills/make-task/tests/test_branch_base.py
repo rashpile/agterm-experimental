@@ -44,11 +44,13 @@ def worktree(mt, repo: Path, tmp_path: Path, start: str, branch: str = "task") -
     return wt
 
 
-def branch_base(mt, cwd: Path):
+def branch_base(mt, cwd: Path) -> dict:
+    """`mt branch-base` in cwd: the four keys SKILL.md reads from its one JSON line."""
     r = mt("branch-base", cwd=cwd)
     assert r.code == 0, r.err
     assert len(r.out.strip().splitlines()) == 1, "one JSON line"
-    return r.json()
+    out = r.json()
+    return {k: out[k] for k in ("base_ref", "ahead", "behind", "moved")}
 
 
 # ---------------------------------------------------------------- worktree mode

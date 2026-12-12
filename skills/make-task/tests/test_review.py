@@ -8,6 +8,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -49,12 +50,8 @@ def review_run(mt, git_repo, tmp_path) -> tuple[Path, Path]:
 def test_start_opens_round_and_prints_report_path(mt, git_repo, tmp_path, run_state):
     run = init_run(mt, git_repo)
     out = start(mt, 1, "01-initial", tmp_path / "rd")
-    assert out == {
-        "round": 1,
-        "run": "01-initial",
-        "round_dir": str(tmp_path / "rd"),
-        "report": str(run / "revmux" / "round-1.json"),
-    }
+    assert (out["round"], out["run"], out["round_dir"]) == (1, "01-initial", str(tmp_path / "rd"))
+    assert out["report"] == str(run / "revmux" / "round-1.json")
     assert (run / "revmux").is_dir()
     state = run_state(run)
     r = rnd(state, 1)
@@ -146,11 +143,6 @@ def test_start_bad_args(mt, git_repo, argv, msg):
     assert r.code == 1 and msg in r.err
 
 
-def test_start_without_active_run(mt, git_repo):
-    r = mt("review", "start", "--round", "1", "--run", "x", "--round-dir", "/x", cwd=git_repo)
-    assert r.code == 1 and "no active run" in r.err
-
-
 # ---------------------------------------------------------------- result
 
 
@@ -165,13 +157,9 @@ def test_result_counts_verdict_and_unresolved(mt, review_run, run_state):
     assert r1["duration"] == pytest.approx(361.673)
     assert r1["finished"] >= r1["started"] and r1["milestone"] == "done"
     assert [u["id"] for u in state["unresolved"]] == ["bugs+impl-1", "bugs+impl-2", "adversarial-1", "adversarial-2"]
-    assert state["unresolved"][0] == {
-        "id": "bugs+impl-1",
-        "severity": "critical",
-        "file": "src/store.go",
-        "line": 88,
-        "title": "Session map written without the lock",
-    }
+    first = state["unresolved"][0]
+    assert (first["severity"], first["file"], first["line"]) == ("critical", "src/store.go", 88)
+    assert first["title"] == "Session map written without the lock"
     assert state["deferred"] == [] and state["not_gating"] == []
     assert state["activity"] == "Review round 1 · 4 gating"
     assert state["events"][-1]["text"] == "Review round 1: 4 gating"
@@ -194,17 +182,10 @@ def test_not_gating_and_deferred_leave_unresolved(mt, review_run, run_state):
     state = run_state(run)
     assert [u["id"] for u in state["unresolved"]] == ["bugs+impl-1", "bugs+impl-2"]
     assert state["not_gating"] == [{"id": "adversarial-2", "reason": "vendored code is outside scope per goal.md"}]
-    assert state["deferred"] == [
-        {
-            "id": "adversarial-1",
-            "severity": "major",
-            "file": "README.md",
-            "line": 0,
-            "title": "README documents the old flag",
-            "reason": "prose-only; batch fix at the end per loop.md",
-            "round": 1,
-        }
-    ]
+    (d,) = state["deferred"]
+    assert (d["id"], d["severity"], d["round"]) == ("adversarial-1", "major", 1)
+    assert d["title"] == "README documents the old flag"
+    assert d["reason"] == "prose-only; batch fix at the end per loop.md"
     assert rnd(state, 1)["verdict"] == "2 gating"
 
 
@@ -244,22 +225,13 @@ def test_verdict_is_always_computed(mt, review_run):
     assert r.code == 2 and "unrecognized arguments: --verdict" in r.err
 
 
-@pytest.mark.parametrize("flag", ["--not-gating", "--deferred"])
-def test_minor_findings_cannot_be_listed(mt, review_run, run_state, flag):
+def test_minor_findings_cannot_be_listed(mt, review_run, run_state):
     """Only critical/major gate: a deferred minor would block `clean` for the rest of the run."""
     run, _ = review_run
     before = run_state(run)
-    r = mt("review", "result", str(FINDINGS), "--round", "1", flag, "bugs+impl-3=minor")
+    r = mt("review", "result", str(FINDINGS), "--round", "1", "--deferred", "bugs+impl-3=minor")
     assert r.code == 1 and "bugs+impl-3 not critical or major" in r.err
     assert run_state(run) == before
-
-
-def test_result_twice_overwrites(mt, review_run, run_state):
-    run, _ = review_run
-    mt("review", "result", str(FINDINGS), "--round", "1")
-    assert mt("review", "result", str(DEGRADED), "--round", "1").code == 0
-    state = run_state(run)
-    assert len(state["review"]) == 1 and rnd(state, 1)["verdict"] == "degraded"
 
 
 def test_gate_rerecord_takes_findings_out_of_the_round(mt, review_run, run_state):
@@ -381,7 +353,6 @@ def test_review_md_skips_rounds_without_result(mt, review_run, tmp_path):
     "content, msg",
     [
         ("{not json", "is not valid JSON"),
-        ("", "is not valid JSON"),
         ("[]", "has no findings list"),
         ('{"findings": [{"severity": "major"}]}', "a finding without an id"),
     ],
@@ -413,7 +384,6 @@ def test_result_for_round_never_started(mt, review_run, run_state):
 @pytest.mark.parametrize(
     "extra, msg",
     [
-        (["--not-gating", "f99=x"], "no finding f99"),
         (["--deferred", "f98=x", "--not-gating", "f99=y"], "no finding f98, f99"),
         (["--not-gating", "adversarial-1=x", "--deferred", "adversarial-1=y"], "both --not-gating and --deferred"),
         (["--not-gating", "adversarial-1"], "expected --not-gating ID=REASON"),
@@ -489,26 +459,34 @@ def test_wait_running_then_failed_then_done(mt, review_run, spawn, run_state):
     assert rnd(run_state(run), 1)["milestone"] == "report ready"
 
 
-def test_wait_returns_done_when_process_exits(mt, review_run, run_state):
+def test_wait_returns_done_when_process_exits(mt, review_run, tmp_path):
+    """The wait ends when the revmux process does, long before its deadline. The process lives until the `go`
+    file appears, so the wait never starts before pgrep can see it, however loaded the machine is."""
     run, _ = review_run
-    report = run / "revmux" / "round-1.json"
-    proc = subprocess.Popen(
-        [
-            sys.executable,
-            "-c",
-            f"import time, pathlib; time.sleep(0.4); pathlib.Path({str(report)!r}).write_text({FINDINGS.read_text()!r})",
-            "--task",
-            TASK,
-            "--run",
-            "01-initial",
-        ]
+    report, go = run / "revmux" / "round-1.json", tmp_path / "go"
+    code = (
+        "import pathlib, sys, time\n"
+        "end = time.monotonic() + 120\n"
+        "while not pathlib.Path(sys.argv[1]).exists() and time.monotonic() < end:\n"
+        "    time.sleep(0.02)\n"
+        "pathlib.Path(sys.argv[2]).write_text(pathlib.Path(sys.argv[3]).read_text())\n"
     )
+    argv = [sys.executable, "-c", code, str(go), str(report), str(FINDINGS), "--task", TASK, "--run", "01-initial"]
+    proc = subprocess.Popen(argv)
+    release = threading.Timer(0.3, go.write_text, args=("",))
     try:
+        seen = time.monotonic() + 30
+        while not MT.process_alive(TASK, "01-initial") and time.monotonic() < seen:
+            time.sleep(0.02)
+        assert MT.process_alive(TASK, "01-initial"), "pgrep never saw the process"
+        release.start()
         t0 = time.monotonic()
-        r = mt("review", "wait", "--round", "1", "--deadline", "10")
+        r = mt("review", "wait", "--round", "1", "--deadline", "120")
         assert r.out == "done\n", r.err
-        assert time.monotonic() - t0 < 8
+        assert time.monotonic() - t0 < 100, "it returned when the process exited, not at the deadline"
     finally:
+        release.cancel()
+        go.write_text("")
         proc.wait()
 
 
@@ -529,22 +507,16 @@ def test_wait_ignores_longer_run_name(mt, review_run, spawn):
     assert mt("review", "wait", "--round", "1", "--deadline", "0").out == "done\n"
 
 
-def test_wait_escapes_regex_in_task_and_run(mt, git_repo, tmp_path, spawn):
-    init_run(mt, git_repo)
-    mt("set", "revmux_task=pr+1.x")
-    start(mt, 1, "01(a)", tmp_path / "rd")
-    spawn("--task", "pr+1.x", "--run", "01(a)")
-    assert mt("review", "wait", "--round", "1", "--deadline", "0").out == "running\n"
-
-
 def test_wait_pattern_is_escaped_not_a_regex(spawn):
-    """Unescaped, `pr+1.x` would match `prr1x` and `01(a)` would match `01a`."""
+    """Unescaped, `pr+1.x` would match `prr1x` and `01(a)` would match `01a`; escaped, it matches itself."""
     spawn("--task", "prr1x", "--run", "01a")
     assert MT.process_alive("prr1x", "01a")
     assert not MT.process_alive("pr+1.x", "01(a)")
+    spawn("--task", "pr+1.x", "--run", "01(a)")
+    assert MT.process_alive("pr+1.x", "01(a)")
 
 
-@pytest.mark.parametrize("bad", ["soon", "0", "-1"])
+@pytest.mark.parametrize("bad", ["soon", "0"])
 def test_wait_rejects_a_bad_poll_interval(mt, review_run, monkeypatch, bad):
     monkeypatch.setenv("MT_REVIEW_POLL", bad)
     r = mt("review", "wait", "--round", "1", "--deadline", "0")
@@ -563,7 +535,7 @@ def test_wait_deadline_reached(mt, review_run, spawn):
     r = mt("review", "wait", "--round", "1", "--deadline", "0.5")
     took = time.monotonic() - t0
     assert (r.code, r.out) == (0, "running\n")
-    assert 0.4 <= took < 3
+    assert took >= 0.4, "it waits for the deadline while the process lives"
 
 
 def test_wait_milestone_before_any_event_and_partial_line(mt, review_run, spawn, run_state):
@@ -605,11 +577,6 @@ def test_wait_without_revmux_task(mt, git_repo, tmp_path):
     start(mt, 1, "01-initial", tmp_path / "rd")
     r = mt("review", "wait", "--round", "1", "--deadline", "0")
     assert r.code == 1 and "revmux_task is not set" in r.err
-
-
-def test_wait_negative_deadline(mt, review_run):
-    r = mt("review", "wait", "--round", "1", "--deadline", "-1")
-    assert r.code == 1 and "must not be negative" in r.err
 
 
 def test_milestone_unit():
@@ -816,32 +783,17 @@ def test_fold_missing_and_mistyped_fields_read_blank():
     "text, want",
     [
         (r'"\ud800"', "\ufffd"),  # a lone high surrogate
-        (r'"a\udfffb"', "a\ufffdb"),  # a lone low one
         (r'"\uDBFF"', "\ufffd"),  # upper-case hex
-        (r'"\udc00\ud800"', "\ufffd\ufffd"),  # low before high: no pair
         (r'"\ud83d\ude00"', "\U0001f600"),  # a pair is one character and stays
         (r'"\\ud800"', "\\ud800"),  # an escaped backslash, then text: no escape
         ('"x\ud800"', "x\ufffd"),  # the code point itself
         (r'{"\ud800k": [1, {"v": "\udc00"}]}', {"\ufffdk": [1, {"v": "\ufffd"}]}),  # keys and nesting
-        (r'{"n": 1.5, "b": true, "z": null}', {"n": 1.5, "b": True, "z": None}),
     ],
 )
 def test_revmux_json_replaces_unpaired_surrogates(text, want):
     got = MT.revmux_json(text)
     assert got == want
     json.dumps(got, ensure_ascii=False).encode("utf-8")  # strict UTF-8 can write it
-
-
-def test_fold_unpaired_surrogates_read_as_replacement_characters():
-    snap = fold(
-        r'{"kind":"stage","stage":"find\ud800"}',
-        r'{"kind":"agent_started","agent":"a\udc00","text":"bugs"}',
-        r'{"kind":"agent_activity","agent":"a\udc00","text":"\ud800 read"}',
-        r'{"kind":"findings","agent":"a\udc00","findings":[{"id":"x","severity":"minor","title":"t\udfff"}]}',
-    )
-    assert snap["stage"] == "find\ufffd" and snap["agents"][0]["name"] == "a\ufffd"
-    assert snap["activity"]["text"] == "\ufffd read" and snap["findings"][0]["title"] == "t\ufffd"
-    json.dumps(snap, ensure_ascii=False).encode("utf-8")
 
 
 def test_fold_agent_stays_under_the_stage_of_its_start():
@@ -983,11 +935,6 @@ def test_fold_caps():
     assert len(snap["activity"]["text"]) == MT.FOLD_TEXT  # the progress line came last
 
 
-def test_fold_is_pure():
-    lines = round_lines()
-    assert MT.fold_events(iter(lines)) == MT.fold_events(lines)
-
-
 # ---------------------------------------------------------------- review data (artifacts/review.js)
 
 
@@ -1089,16 +1036,12 @@ def test_wait_follows_a_growing_events_file(mt, review_run, alive, run_state):
     assert r1["live"]["stage"] == "find" and r1["live"]["events"] == len(find)
     assert [f["id"] for f in r1["live"]["findings"]] == ["arch+quality-1"]
     state = run_state(run)
-    assert rnd(state, 1)["live"] == {
-        "format_ok": True,
-        "stage": "find",
-        "stages": ["find"],
-        "agents_done": 1,
-        "agents": 4,
-        "counts": {"critical": 0, "major": 0, "minor": 1},
-        "activity": r1["live"]["activity"],
-        "updated": r1["live"]["updated"],
-    }
+    summary = rnd(state, 1)["live"]
+    assert (summary["format_ok"], summary["stage"], summary["stages"]) == (True, "find", ["find"])
+    assert (summary["agents_done"], summary["agents"]) == (1, 4)
+    assert summary["counts"] == {"critical": 0, "major": 0, "minor": 1}
+    assert (summary["activity"], summary["updated"]) == (r1["live"]["activity"], r1["live"]["updated"])
+    assert "findings" not in summary, "the state keeps the summary, never the findings"
     assert rnd(state, 1)["live"]["activity"]["agent"] == "arch+quality"
     assert state["activity"] == "Review round 1 · find 1/4"
 
@@ -1317,7 +1260,6 @@ def test_a_large_events_file_is_not_read(mt, review_run, alive, monkeypatch, run
 
 
 def test_round_snapshot_cap_and_missing_file(tmp_path, monkeypatch):
-    assert MT.EVENTS_CAP == 8 * 1024 * 1024
     assert MT.round_snapshot(None) == MT.fold_events([]) == MT.round_snapshot(tmp_path / "none.jsonl")
     path = tmp_path / "events.jsonl"
     path.write_bytes(b'{"kind":"stage","stage":"find"}\r\n{"kind":"stage","stage":"ver\xff')

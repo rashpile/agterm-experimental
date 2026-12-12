@@ -259,13 +259,20 @@ class FakePlannotator:
             return []
         return [json.loads(line) for line in log.read_text().splitlines() if line]
 
+    def signal_file(self, name: str, text: str) -> None:
+        """Put a file the fake polls for in place whole: written under another name, then renamed, so the fake
+        never reads it between its creation and its content."""
+        tmp = self.dir / f".{name}.tmp"
+        tmp.write_text(text)
+        os.replace(tmp, self.dir / name)
+
     def decide(self, pid: int, text: str) -> None:
         """The fake with this pid prints text and exits 0."""
-        (self.dir / f"decide-{pid}").write_text(text)
+        self.signal_file(f"decide-{pid}", text)
 
     def crash(self, pid: int) -> None:
         """The fake with this pid exits 3 with no output."""
-        (self.dir / f"crash-{pid}").write_text("")
+        self.signal_file(f"crash-{pid}", "")
 
 
 @pytest.fixture

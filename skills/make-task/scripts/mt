@@ -7515,9 +7515,9 @@ class MtHTTPServer(http.server.ThreadingHTTPServer):
 
 
 class ServeHandler(http.server.BaseHTTPRequestHandler):
-    """GET/HEAD over the state root (see MtServe.resolve for the paths) and one POST route, /<run>/changes, which
-    starts or reuses the run's Changes session (do_POST); every other method, and a POST to any other path, is
-    405."""
+    """GET/HEAD over the state root (see MtServe.resolve for the paths) and two POST routes (do_POST):
+    /<run>/changes, which starts or reuses the run's Changes session, and /<run>/wrapup, which starts the wrapup
+    page's writer; every other method, and a POST to any other path, is 405."""
 
     server: MtHTTPServer
     server_version = "mt-serve"

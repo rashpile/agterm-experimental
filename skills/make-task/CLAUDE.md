@@ -17,6 +17,20 @@ Run: `uv run --with pytest --with pytest-xdist --with markdown-it-py --with mdit
 The suite runs in parallel (`-n auto`), so a test never shares a path, a port or a process with another:
 state under `tmp_path`, a free port per server, its own fakes on `PATH`. To debug one test, drop `-n auto`.
 
+What gets a test. The suite was cut on 2026-12-12 from 1002 test functions to the ones below; keep it there:
+- A test names the failure it guards. It is worth writing when that failure would lose or corrupt the user's
+  work (git state, the stash, recorded commits, `.revmux`, a profile's files), open a hole (`mt serve`'s checks,
+  escaping), break what `SKILL.md`, a reference or the template relies on in `mt`, or change what a person or
+  the orchestrator sees a command or a page do.
+- No test for exact markup, CSS, element order, prose wording, argparse's own behaviour, a test fake, or that a
+  removed feature stays removed.
+- One test per behaviour: before adding one, look for the test that already reaches the branch. A parametrize
+  list holds the cases that reach different branches, not every value.
+- Compare the keys that matter, not a whole dict, string or key set, unless the exact set is the contract (a
+  command's JSON that `SKILL.md` reads, a record in `UPDATE.md`).
+- A test that waits polls with a long deadline and returns when the condition holds. It never passes or fails
+  by how fast the machine is. A file another process polls for is written under another name and renamed.
+
 Tests often run inside agterm, so they must never reach the live terminal. An autouse fixture in
 `tests/conftest.py` removes every `AGTERM_*` variable, puts a fake `agtermctl` (`tests/fake_agtermctl.py`)
 first on `PATH` and redirects state to `tmp_path`. The fake logs its argv and returns canned replies per

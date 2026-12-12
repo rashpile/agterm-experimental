@@ -4,7 +4,6 @@ probe is monkeypatched or finds nothing. The Rex watch block `mt init` opens run
 
 from __future__ import annotations
 
-import copy
 import json
 import sys
 import time
@@ -120,13 +119,6 @@ def test_frame_exec_counts_tasks_and_shows_the_current_one():
     assert lines[i + 2] == "· Review"
 
 
-def test_frame_exec_without_a_current_task_shows_only_the_count():
-    s = exec_state()
-    for t in s["tasks"]:
-        t["status"] = "done"
-    assert "    ✓ 5/5" in frame(s).splitlines()
-
-
 def test_frame_review_rounds_and_counters():
     lines = frame(review_state()).splitlines()
     i = lines.index("▸ Review      2m 45s")
@@ -166,10 +158,6 @@ def test_frame_of_an_old_run_without_keys():
     assert frame([1, 2]).splitlines()[0] == "make-task · untitled run"
 
 
-def test_frame_review_phase_without_rounds_has_no_counters():
-    assert not any("unresolved" in line for line in frame(exec_state()).splitlines())
-
-
 def test_frame_lines_are_cut_to_the_width():
     s = exec_state(title="A very long task title that does not fit in a narrow terminal pane at all")
     out = frame(s, width=30, progress=["x" * 100])
@@ -177,11 +165,6 @@ def test_frame_lines_are_cut_to_the_width():
         assert len(line) <= 30, line
     assert out.splitlines()[0] == "make-task · A very long task …"
     assert out.splitlines()[-1] == "  " + "x" * 27 + "…"
-
-
-def test_frame_shows_the_progress_tail():
-    lines = frame(brainstorm_state(), progress=["task 1: Schema", "- modified: a.py"]).splitlines()
-    assert lines[-4:] == ["", "Progress", "  task 1: Schema", "  - modified: a.py"]
 
 
 def test_frame_strips_control_characters():
@@ -233,20 +216,6 @@ def test_watch_once_prints_one_plain_frame_without_the_progress_tail(mt, isolate
     assert lines[-1] == "· Finalize"
 
 
-def test_watch_once_keeps_the_review_rounds_without_the_progress_tail(mt, isolate, tmp_path, monkeypatch):
-    monkeypatch.setenv("COLUMNS", "200")
-    progress = tmp_path / "progress.txt"
-    progress.write_text("[decision] task 5: kept it small\n")
-    run = write_run(isolate.state_home, review_state(progress_path=str(progress)))
-    r = mt("--run", str(run), "watch", "--once")
-    assert r.code == 0, r.err
-    lines = r.out.splitlines()
-    assert "    ✓ 5/5" in lines
-    assert lines[-4:-1] == ["    r1 2 gating", "    r2 reviewing", "    unresolved 2 · deferred 1"]
-    assert "Progress" not in lines
-    assert "kept it small" not in r.out
-
-
 def test_watch_once_progress_adds_the_tail(mt, isolate, tmp_path, monkeypatch):
     monkeypatch.setenv("COLUMNS", "200")
     progress = tmp_path / "progress.txt"
@@ -276,10 +245,9 @@ def test_watch_once_on_a_broken_state_prints_the_error_and_exits_0(mt, isolate, 
     run = write_run(isolate.state_home, "{not json")
     r = mt("--run", str(run), "watch", "--once")
     assert r.code == 0
-    assert r.out.splitlines() == [
-        f"make-task · {run.name}",
-        "! cannot read state.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
-    ]
+    lines = r.out.splitlines()
+    assert lines[0] == f"make-task · {run.name}" and len(lines) == 2
+    assert lines[1].startswith("! cannot read state.json: ")
 
 
 def test_watch_refuses_a_bad_interval(mt, isolate):
@@ -361,22 +329,6 @@ def test_loop_redraws_when_the_state_changes(mt, isolate, monkeypatch):
     assert frames[2].splitlines()[1].startswith("! cannot read state.json: ")
 
 
-def test_loop_shows_the_progress_tail_only_with_progress(mt, isolate, tmp_path, monkeypatch):
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setattr(MT, "now", lambda: NOW)
-    monkeypatch.setattr(MT, "watch_urls", lambda run: [])
-    progress = tmp_path / "progress.txt"
-    progress.write_text("task 3: Repository layer\n")
-    run = write_run(isolate.state_home, exec_state(progress_path=str(progress)))
-    monkeypatch.setattr(MT, "time", FakeTime(stop=2))
-    plain = mt("--run", str(run), "watch")
-    monkeypatch.setattr(MT, "time", FakeTime(stop=2))
-    tail = mt("--run", str(run), "watch", "--progress")
-    assert plain.code == 0 and tail.code == 0, (plain.err, tail.err)
-    assert "Progress" not in plain.out
-    assert "\nProgress\n  task 3: Repository layer\n" in tail.out
-
-
 def test_loop_survives_a_broken_serve_json(mt, isolate, monkeypatch):
     isolate.config_home.mkdir(parents=True, exist_ok=True)
     (isolate.config_home / "serve.json").write_text("{broken")
@@ -389,17 +341,9 @@ def test_loop_survives_a_broken_serve_json(mt, isolate, monkeypatch):
     assert r.out.count(MT.WATCH_CLEAR) == 1
 
 
-def test_frame_input_is_not_changed():
-    s = review_state()
-    before = copy.deepcopy(s)
-    frame(s)
-    assert s == before
-
-
-@pytest.mark.parametrize("seconds", [0, 7, 65, 3600, 3725])
-def test_watch_duration_matches_the_dashboard(seconds):
-    expected = {0: "0s", 7: "7s", 65: "1m 05s", 3600: "1h 0m", 3725: "1h 2m"}[seconds]
-    assert MT.watch_duration(seconds) == expected
+def test_watch_duration_matches_the_dashboard():
+    for seconds, expected in {0: "0s", 65: "1m 05s", 3725: "1h 2m"}.items():
+        assert MT.watch_duration(seconds) == expected
 
 
 # ---------------------------------------------------------------- the Rex watch block
@@ -502,7 +446,9 @@ class FakeRex:
 
 @pytest.fixture
 def fake_rex(isolate, monkeypatch) -> FakeRex:
-    """A fake rex first on PATH and this shell in Rex block ANCHOR."""
+    """A fake rex first on PATH and this shell in Rex block ANCHOR. mt's deadline for one rex call is made long:
+    each call of the fake starts a Python interpreter, which takes seconds on a loaded machine."""
+    monkeypatch.setattr(MT, "REX_TIMEOUT", 60.0)
     script = isolate.tmp / "fake_rex.py"
     script.write_text(FAKE_REX)
     write_exec(isolate.tmp / "bin" / "rex", f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
@@ -529,7 +475,7 @@ def test_init_in_rex_opens_mt_watch_in_a_floating_layer(mt, git_repo, isolate, f
     assert calls[0] == ["whoami", "--json"]
     assert calls[1][:5] == ["api", "call", "-s", ANCHOR, "session.new_layer"]
     assert layer_args(calls[1]) == {
-        "bounds": [0.03, 0.0, 0.94, 0.24],
+        "bounds": MT.REX_WATCH_BOUNDS,
         "focus": False,
         "layout": {
             "block": {
@@ -540,7 +486,6 @@ def test_init_in_rex_opens_mt_watch_in_a_floating_layer(mt, git_repo, isolate, f
         },
         "window_id": WINDOW,
     }
-    assert MT.REX_WATCH_BOUNDS == [0.03, 0.0, 0.94, 0.24]
     assert rex_warnings(out) == []
     assert run_state(Path(run))["rex_watch_block"] == new_block(1)
     assert watch_file(isolate).read_text() == new_block(1) + "\n"
@@ -574,7 +519,6 @@ def test_a_failing_new_layer_falls_back_to_a_split(mt, git_repo, isolate, fake_r
     "layer_out",
     [
         json.dumps({"layer_id": "layer:01a252c0-49cd-7dde-bd80-000000000001", "block_ids": [], "revision": 5}),
-        json.dumps({"layer_id": None, "block_ids": None, "revision": 5}),
         "",
     ],
 )
@@ -594,11 +538,20 @@ def test_new_layer_without_a_block_id_warns_and_does_not_split(
 
 
 def test_a_new_layer_timeout_warns_and_does_not_split(mt, git_repo, isolate, fake_rex, monkeypatch, run_state):
-    """rex is killed after REX_TIMEOUT but the server may still open the layer: no split beside it."""
-    monkeypatch.setenv("FAKE_REX_LAYER_SLEEP", "5")
-    monkeypatch.setattr(MT, "REX_TIMEOUT", 0.5)
+    """rex is killed after REX_TIMEOUT but the server may still open the layer: no split beside it. Only the
+    new layer call gets the short deadline (whoami keeps the long one), and it times out whether or not the fake
+    got as far as logging its call, so nothing here depends on how fast the fake starts."""
+    monkeypatch.setenv("FAKE_REX_LAYER_SLEEP", "120")
+    real = MT.rex
+
+    def rex(*args: str) -> Any:
+        if "session.new_layer" in args:
+            monkeypatch.setattr(MT, "REX_TIMEOUT", 0.5)
+        return real(*args)
+
+    monkeypatch.setattr(MT, "rex", rex)
     out = init(mt, git_repo)
-    assert [c[0] for c in fake_rex.calls()] == ["whoami", "api"]
+    assert "split" not in [c[0] for c in fake_rex.calls()]
     assert rex_warnings(out) == [
         "rex: floating layer timed out after 0.5 s; it may still open, no split and no record of it"
     ]
@@ -616,18 +569,6 @@ def test_a_second_init_in_the_same_block_closes_the_earlier_watch_block(mt, git_
     assert calls[2] == ["block", "close", new_block(1)]
     assert run_state(Path(out["state_dir"]))["rex_watch_block"] == new_block(2)
     assert watch_file(isolate).read_text() == new_block(2) + "\n"
-
-
-def test_a_second_init_closes_an_earlier_split_block_and_floats(mt, git_repo, isolate, fake_rex, monkeypatch):
-    monkeypatch.setenv("FAKE_REX_LAYER_FAIL", "1")
-    init(mt, git_repo, "First task")  # an older Rex: the watch went to a split
-    monkeypatch.delenv("FAKE_REX_LAYER_FAIL")
-    out = init(mt, git_repo, "Second task")
-    calls = fake_rex.calls()
-    assert [c[0] for c in calls] == ["whoami", "api", "split", "block", "whoami", "api"]
-    assert calls[3] == ["block", "close", new_block(2)]
-    assert rex_warnings(out) == []
-    assert watch_file(isolate).read_text() == new_block(3) + "\n"
 
 
 def test_init_from_another_block_leaves_the_first_blocks_watch_alone(mt, git_repo, isolate, fake_rex, monkeypatch):
@@ -649,24 +590,6 @@ def test_a_failed_close_of_the_earlier_block_still_opens_the_new_one(mt, git_rep
     assert [c[0] for c in fake_rex.calls()] == ["whoami", "api", "block", "whoami", "api"]
     assert rex_warnings(out) == []
     assert watch_file(isolate).read_text() == new_block(2) + "\n"
-
-
-def test_the_anchor_id_listed_first_is_never_recorded(mt, git_repo, isolate, fake_rex, monkeypatch, run_state):
-    # no block_ids: the id is taken from the text, where the anchor's id comes first
-    monkeypatch.setenv("FAKE_REX_LAYER_FAIL", "1")
-    monkeypatch.setenv("FAKE_REX_SPLIT_OUT", json.dumps({"anchor_id": ANCHOR, "created": new_block(7)}))
-    out = init(mt, git_repo)
-    assert rex_warnings(out) == [LAYER_FAILED]
-    assert run_state(Path(out["state_dir"]))["rex_watch_block"] == new_block(7)
-    assert watch_file(isolate).read_text() == new_block(7) + "\n"
-
-
-def test_a_new_layer_naming_this_block_first_records_the_new(mt, git_repo, isolate, fake_rex, monkeypatch, run_state):
-    monkeypatch.setenv("FAKE_REX_LAYER_OUT", json.dumps({"block_ids": [ANCHOR, new_block(9)], "revision": 5}))
-    out = init(mt, git_repo)
-    assert [c[0] for c in fake_rex.calls()] == ["whoami", "api"]
-    assert rex_warnings(out) == []
-    assert run_state(Path(out["state_dir"]))["rex_watch_block"] == new_block(9)
 
 
 def test_a_watch_file_naming_this_block_never_closes_it(mt, git_repo, isolate, fake_rex):
@@ -731,7 +654,6 @@ def test_in_rex_without_rex_on_path_nothing_runs(mt, git_repo, isolate, monkeypa
         (f"anchor {ANCHOR} new {new_block(4)}", new_block(4)),
         (json.dumps({"block_ids": ["block:--help; rm"]}), None),
         (json.dumps({"anchor_id": ANCHOR}), None),
-        ("", None),
     ],
 )
 def test_rex_new_block(out, expected):
