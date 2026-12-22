@@ -392,8 +392,10 @@ question stands on its own, in this order:
    earlier message ("as above", "the option we discussed"): restate it.
 4. A concrete case: the starting state, the action, and what each option makes happen. A design-section
    question gives the section's text here; the `Scenarios` question and the `design` gate give the
-   numbered scenarios; the worktree question lists the dirty paths.
-5. The options, numbered.
+   scenarios, each a paragraph that starts with a bold label in the user's language (`**Example 1.** …`);
+   the worktree question lists the dirty paths.
+5. The options, numbered from 1. They are the only numbered list in the message: everything above them uses
+   paragraphs, bold labels or `-` bullets, never lines that start with `1.`.
 6. Last line: the question itself and how to answer (an option number, or own words).
 
 Write it in the language the user writes in. The question ends the message and the turn: nothing after it,
@@ -590,7 +592,8 @@ Inputs: the user's task text (the invocation without `--profile` and `--update`)
      validated above, so they are asked once, in the gate.
    - otherwise, under an autonomy that asks class 3 (`default`, `interactive`) → the `Scenarios` question
      (Questions), before the preflight question (step 3) and the worktree question (step 4): question
-     `Scenarios`, its case the numbered examples ("this is how the result will look for you"); options
+     `Scenarios`, its case the examples, labelled as Chat questions says ("this is how the result will
+     look for you"); options
      "Approve (Recommended)" and "Revise"; the user's own text is edits by example number (`2: …`).
      "Revise" without edits → ask again, now asking for the edits by example number. A revision
      rewrites the examples; the question is asked again only when a revision changed the behavior (a
