@@ -114,29 +114,17 @@ func (s *server) respond(ctx context.Context, _ *mcp.CallToolRequest, in respond
 // delivery the hook removes the record, so a later respond fails the record lookup instead.
 var errAlreadyAnswered = errors.New("this dialog was already answered through respond")
 
-// createReply writes the reply file of dialog id exclusively: a temp file linked to the reply
-// name, so a second respond fails the link instead of replacing the first reply. The temp file is
-// removed either way.
+// createReply writes the reply file of dialog id exclusively, so a second respond fails instead of
+// replacing the first reply.
 func createReply(dir, paneID, id string, data []byte) error {
 	if fileExists(takenPath(dir, paneID, id)) {
 		return errAlreadyAnswered
 	}
-	tmp, err := os.CreateTemp(dialogsDir(dir, paneID), "."+id+".reply.*")
+	err := createFileExclusive(replyPath(dir, paneID, id), append(data, '\n'))
+	if errors.Is(err, fs.ErrExist) {
+		return errAlreadyAnswered
+	}
 	if err != nil {
-		return fmt.Errorf("write the reply: %w", err)
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		tmp.Close()
-		return fmt.Errorf("write the reply: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("write the reply: %w", err)
-	}
-	if err := os.Link(tmp.Name(), replyPath(dir, paneID, id)); err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			return errAlreadyAnswered
-		}
 		return fmt.Errorf("write the reply: %w", err)
 	}
 	return nil

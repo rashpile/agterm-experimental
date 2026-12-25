@@ -423,11 +423,82 @@ Claude asks permission for each tool the first time. To stop the prompts, add th
 ```json
 {"permissions": {"allow": ["mcp__go-ask__sessions", "mcp__go-ask__ask", "mcp__go-ask__answer", "mcp__go-ask__recap",
                            "mcp__go-ask__projects", "mcp__go-ask__start", "mcp__go-ask__focus",
-                           "mcp__go-ask__dialog"]}}
+                           "mcp__go-ask__dialog", "mcp__go-ask__wait_event"]}}
 ```
 
 `respond` approves other agents' tool calls, so it is left out of the list above: Claude asks you
 before each one. Add `mcp__go-ask__respond` only if you want Claude to answer without asking.
+
+## Events
+
+`answer` waits for an agent's turn. An event is for everything that ends later, after the turn: a
+reply in Telegram, a build, a deploy. The agent opens the event, starts a script in the background
+and ends its turn. The client waits with `wait_event`.
+
+For example, you say on the phone:
+
+> ask the diary session to watch for Anna's reply, and tell me when it comes
+
+1. The agent runs `go-ask event open` and starts the script. Without `nohup` and `&` its turn would
+   stay open:
+
+   ```sh
+   id=$(go-ask event open -wait 5m -title "reply from Anna")
+   nohup ./wait-for-file.sh "$id" 300 /tmp/reply.txt >/dev/null 2>&1 &
+   echo "event_id: $id"
+   ```
+
+2. It answers with the `event_id`, and the assistant calls `wait_event` with it:
+
+   ```json
+   {"event_id": "7c1e90ab34df"}
+   ```
+
+3. The call moves to the background and returns once the script has written. In state `waiting` the
+   assistant calls again.
+
+The script waits, then posts what came or the timeout. This one waits for a file; replace the test
+and the text with your own:
+
+```sh
+#!/bin/bash
+# wait-for-file.sh <event-id> <seconds> <file>
+id=$1 seconds=$2 file=$3
+end=$((SECONDS + seconds))
+while [ "$SECONDS" -lt "$end" ]; do
+  if [ -s "$file" ]; then
+    go-ask event post "$id" <"$file"   # the text goes to stdin, never into an argument
+    exit
+  fi
+  sleep 2
+done
+go-ask event timeout "$id"
+```
+
+Give `-wait` the same time the script waits. If the script dies, the event turns `expired` 30
+seconds after that time, so nobody waits forever.
+
+- The text goes through stdin because `ps` shows arguments. The title is an argument: keep private
+  things out of it.
+- An event takes one result. For the next message open a new event.
+- Several events can be open. Each `wait_event` call names its own `event_id`, and calls can wait
+  side by side.
+- Events stay for a day after their deadline and can be read again, so a dropped call loses nothing.
+- If the server runs with `GO_ASK_STATE_DIR`, set the same variable for the script.
+
+### How long a wait can be
+
+`wait_event` waits 30 seconds by default, since a call of about 31 seconds is known to reach
+claude.ai's voice mode. Nobody has measured a longer one. To find your limit, during a call:
+
+1. Ask an agent to run `go-ask event open -wait 15m -title probe` and tell you the id.
+2. Ask the assistant to call `wait_event` with that id and `wait_seconds` 45, and to say what came
+   back. Then 60, 90, 120 and 170.
+3. State `waiting` with `waited_seconds` means that length works. An error or silence means the
+   limit is lower.
+
+Then name the longest that worked when you ask for a wait. go-ask holds a call for at most 170
+seconds, and a gateway in between may allow less.
 
 ## Things to know
 
@@ -441,6 +512,9 @@ before each one. Add `mcp__go-ask__respond` only if you want Claude to answer wi
 - The journal in `~/.local/state/go-ask/turns/` holds the final text of every turn of every hooked
   Claude session in agterm, up to about 1 MiB per pane. Only your user can read it. go-ask never
   deletes the request files in `~/.local/state/go-ask/requests/`.
+- `~/.local/state/go-ask/events/` holds the text of each event until about a day after its deadline.
+  Only your user can read the files, but every client that may call go-ask can read the events
+  through `wait_event`, clients that come through a gateway included.
 - go-ask clears the target's input box before typing. A draft left there unsent is lost.
 - The text is submitted, so the other agent starts working on it right away.
 - go-ask won't send to your own pane, to a pane at a bare shell, or to an agent whose status is
@@ -536,6 +610,11 @@ with a `ready` record that comes late, comes from before the call or never comes
 shows up late, a `blocked` pane, a wrapped Claude, another agent, a cancelled call and the focus
 default over stdio and HTTP. For `ask` they cover the focus calls, the default by transport and by
 session header, and a failed focus after a good send.
+
+For `wait_event` and `go-ask event` they cover an event that came before, during and after a wait, a
+timeout, a dead script, a late result, writers racing for the one result, several waits at once, a
+call without an id, a broken connection with a server restart, a log without the text, file modes,
+deletion, long texts and progress notifications.
 
 For `dialog` and `respond` they cover the dialog store: its order, stale and invalid records, the
 input hash and each way a record is closed. They cover every answer rule and validation error, the

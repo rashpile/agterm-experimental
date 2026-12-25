@@ -172,6 +172,25 @@ func writeFileAtomic(path string, data []byte) error {
 	return nil
 }
 
+// createFileExclusive writes data to a temp file next to path (0600) and hard-links it to path, so
+// a reader never sees half a file and a second writer gets fs.ErrExist. The temp file is removed
+// either way.
+func createFileExclusive(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Link(tmp.Name(), path)
+}
+
 // readTurns returns the journal's records in file order, skipping lines that do not parse.
 // A missing file is no records and no error; any other read failure is an error.
 func readTurns(path string) ([]turnRecord, error) {

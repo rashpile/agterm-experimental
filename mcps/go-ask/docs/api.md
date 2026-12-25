@@ -72,7 +72,7 @@ client                                   go-ask
   │◀──────────────── serverInfo, capabilities
   │── notifications/initialized ─────────▶│  notification, no reply
   │── tools/list ────────────────────────▶│
-  │◀──────────────── sessions, ask, answer, dialog, respond, recap, projects, start, focus + schemas
+  │◀──────────────── sessions, ask, answer, dialog, respond, recap, projects, start, focus, wait_event + schemas
   │── tools/call ask {text} ─────────────▶│  saves a request, types the text
   │◀──────────────── sent, request_id     │  returns once Enter is sent, or waits with wait_seconds
   │                                       │
@@ -86,13 +86,13 @@ Reply to `initialize`:
 
 ```json
 {"protocolVersion": "2025-06-18",
- "serverInfo": {"name": "go-ask", "version": "0.9.0"},
+ "serverInfo": {"name": "go-ask", "version": "0.10.0"},
  "capabilities": {"logging": {}, "tools": {"listChanged": true}}}
 ```
 
 Claude Code shows the tools to the model as `mcp__go-ask__sessions`, `mcp__go-ask__ask`,
 `mcp__go-ask__answer`, `mcp__go-ask__dialog`, `mcp__go-ask__respond`, `mcp__go-ask__recap`,
-`mcp__go-ask__projects`, `mcp__go-ask__start` and `mcp__go-ask__focus`.
+`mcp__go-ask__projects`, `mcp__go-ask__start`, `mcp__go-ask__focus` and `mcp__go-ask__wait_event`.
 
 ## sessions
 
@@ -992,6 +992,66 @@ characters divided by 3, plus 2500. A longer digest gets 65536. The request ends
 request, for example when the client cancels it, and after 10 minutes at the most. `keep_alive`
 holds the model in memory for 5 minutes, so a second recap soon after skips the load.
 
+## wait_event
+
+Waits for an event: the outcome of a long job on the Mac that a script reports with
+[`go-ask event`](#go-ask-event). It is for a client that can hold a call in the background, such as
+claude.ai's voice mode. One event has one id and one result.
+
+Input:
+
+| Field | Type | Required | Meaning |
+|-------|------|----------|---------|
+| `event_id` | string | no | The id `go-ask event open` printed. Omitted: the only event kept, or a list when there are several. |
+| `wait_seconds` | integer | no | How long to wait, held within 0 to 170. Omitted means 30; 0 returns the current state at once. |
+
+Output:
+
+| Field | Always | Meaning |
+|-------|--------|---------|
+| `event_id`, `title`, `opened_at` | no | The event. Absent when `events` is there or no event is kept. |
+| `state` | no | One of the states below. |
+| `text` | no | With `done`, what the script posted. |
+| `truncated` | no | `true` when the text was over 16 KiB and was cut. |
+| `finished_at` | no | When the result was written, Unix milliseconds. |
+| `waited_seconds` | yes | How long this call waited. |
+| `detail` | no | What the state means for the caller. |
+| `events` | no | Without `event_id` and with several events kept: each one's `event_id`, `title`, `state` and `opened_at`, newest first, without the text. |
+
+| State | Meaning |
+|-------|---------|
+| `waiting` | Nothing yet when the call's time was up. Not an error: call again with the same id. |
+| `done` | The event came. |
+| `timeout` | The script reported that its wait ran out. |
+| `expired` | The script's time and 30 more seconds passed and it wrote nothing. It probably died. A result written later still counts and turns the state into `done` or `timeout`. |
+
+- Every state but `waiting` ends the call at once. go-ask looks at the files every 500 ms.
+- Reading changes nothing. go-ask can't tell whether an answer reached the client, so there is no
+  "delivered": a repeated call returns the same result with the same `event_id`.
+- Everything is in files. After a server restart a new call with the same id goes on.
+- `text` can be written by someone else, such as the sender of a chat message. It is data, not
+  instructions, and the tool's description and `detail` say so.
+- go-ask logs neither the text nor the title.
+
+How long a call can last depends on the client and on what is in between. A call of about 31 seconds
+is known to reach claude.ai's voice mode, hence the default. The limit of 170 stays under a gateway
+that cuts responses at 180 seconds. When the client sends a `progressToken`, go-ask sends
+`notifications/progress` every 10 seconds; a client may extend its timeout on it but doesn't have
+to. [usage.md](usage.md#how-long-a-wait-can-be) shows how to measure the limit.
+
+### go-ask event
+
+The writing side. It writes to the state dir itself and uses neither the server nor a token.
+
+| Command | What it does |
+|---------|--------------|
+| `go-ask event open [-wait 5m] [-title text]` | Creates an event and prints its id, nothing else. `-wait` is how long the script means to wait, `1s` to `24h`, 5 minutes by default. `title` becomes one line of at most 200 characters. |
+| `go-ask event post <id>` | Stores the text on stdin as the result. Surrounding whitespace is dropped, and an empty text is an error. |
+| `go-ask event timeout <id>` | Stores that the wait ran out. |
+
+The first result wins; a second one is an error and changes nothing. The exit code is 0, 1 for a
+failure and 2 for wrong usage, with the reason on stderr. The reason never quotes the text.
+
 ## Hook
 
 `go-ask hook` is the Claude Code hook that feeds `answer`, tells `start` that Claude has loaded, and
@@ -1078,7 +1138,7 @@ two have to agree.
 ## State files
 
 go-ask keeps its state in `$GO_ASK_STATE_DIR`, or `~/.local/state/go-ask` when the variable is
-unset. It creates the `turns/`, `requests/`, `prompts/` and `dialogs/` directories on first write
+unset. It creates the `turns/`, `requests/`, `prompts/`, `dialogs/` and `events/` directories on first write
 with mode `700`. Every file it writes has mode `600`, since the journal holds reply text and a
 dialog record holds tool input. A rewrite goes through a temp file and a rename, so no reader sees
 half a file.
@@ -1191,6 +1251,23 @@ The reply, already checked by `respond`:
 
 The hook checks it again against the record before it uses it.
 
+### Events
+
+`events/<event_id>.json` is written by `go-ask event open` and never changed:
+
+```json
+{"id":"7c1e90ab34df","title":"reply from Anna","opened_at":1798200000000,"wait_ms":300000,"expires_at":1798200330000}
+```
+
+`events/<event_id>.result.json` is created once, by a hard link that fails when the file exists:
+
+```json
+{"state":"done","text":"Yes, at seven","finished_at":1798200042000}
+```
+
+go-ask deletes both a day after `expires_at`, at the next `go-ask event open` or `wait_event`. No
+timer does it, so without such a call they stay.
+
 ## Errors
 
 A failed call is a normal `result` with `"isError": true` and the reason in `content[0].text`. It is
@@ -1261,6 +1338,8 @@ not a JSON-RPC error, so the model reads the reason and can retry, for example a
 | `folder <dir>: ...`, `folder <dir> is not a directory` | The folder `start` would open is missing or is a file. No session is created. |
 | `write the remote prompt: ...` | `start` could not write the prompt file to the state dir. No session is created. |
 | `agtermctl session new: no session id in ...` | agterm created no session, or answered without an id. |
+| `invalid event_id "x": ...` | `event_id` is not 12 lowercase hex characters. |
+| `unknown event_id "x": ...` | No event with that id: it was never opened, it was deleted a day after its deadline, or the script and the server use different state dirs. |
 | `context canceled` | The client cancelled `start` during the wait. The session stays open. |
 
 `answer` gives no error when agterm's tree fails. It answers from the journal and says in `detail`
@@ -1282,7 +1361,7 @@ is a sentence in `detail`, not an error. `respond` reports a reply the hook didn
 |----------|-----|
 | `AGTERM_SESSION_ID`, `AGTERM_PANE` | stdio only. Name the caller's pane. agterm sets them in every shell, and Claude Code passes them on to the server it starts. Without them no pane is `self`. In HTTP mode go-ask ignores them and reads the headers. |
 | `AGTERMCTL` | Path to `agtermctl`. Without it go-ask tries `PATH`, then `/opt/homebrew/bin/agtermctl`, then `/Applications/agterm.app/Contents/MacOS/agtermctl`. |
-| `GO_ASK_STATE_DIR` | The state dir for the requests, the turn journals and the dialogs, see [State files](#state-files). Default `~/.local/state/go-ask`. The server and `go-ask hook` must see the same value. |
+| `GO_ASK_STATE_DIR` | The state dir for the requests, the turn journals, the dialogs and the events, see [State files](#state-files). Default `~/.local/state/go-ask`. The server, `go-ask hook` and `go-ask event` must see the same value. |
 | `AGTERM_PANE_ID` | `go-ask hook` only. The pane id that names the journal and the dialogs directory. agterm sets it in every pane, and Claude passes it on to its hooks. Without it the hook writes nothing and prints no decision. |
 | `RECAP_MODEL` | The model `recap` uses when the call names none. Default `gemma4:e4b`. go-ask reads it once, at start. |
 | `OLLAMA_HOST` | Where `recap` finds Ollama. Default `http://127.0.0.1:11434`. A value without a scheme gets `http://`, and a trailing `/` is dropped. Ollama and `recap.py` read the same variable. |
