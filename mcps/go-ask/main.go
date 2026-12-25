@@ -4,9 +4,11 @@
 // Tools:
 //
 //	sessions(agents?)      list panes that can be addressed
-//	ask(text, session_id?, focus?)
-//	                       paste text into a pane's input and press Enter; returns a request_id at once
-//	answer(request_id?)    the reply to an ask, or the state saying why there is none yet; never waits
+//	ask(text, session_id?, focus?, wait_seconds?)
+//	                       paste text into a pane's input and press Enter; returns a request_id
+//	answer(request_id?, wait_seconds?)
+//	                       the reply to an ask, or the state saying why there is none yet
+//	                       ask and answer wait for the reply only with wait_seconds, at most 30 s
 //	recap(session_id?, turns?, model?)
 //	                       a recap of a Claude pane's last turns, written by a local Ollama model
 //	projects()             the projects start can open, from ~/.config/goask/config.yaml
@@ -43,7 +45,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const version = "0.8.0"
+const version = "0.9.0"
 
 type server struct {
 	ctl  agtermctl
@@ -98,6 +100,8 @@ type askIn struct {
 	Text      string `json:"text" jsonschema:"message to type into the session and submit"`
 	SessionID string `json:"session_id,omitempty" jsonschema:"focused for the pane the user has focus on in agterm; or a session id, unique id prefix or exact session name, with :right appended for the split pane. Omitted: the focused pane"`
 	Focus     *bool  `json:"focus,omitempty" jsonschema:"bring the session into view in agterm after sending. Default: true for a remote client (HTTP without an agterm session header), false for local ones"`
+
+	WaitSeconds int `json:"wait_seconds,omitempty" jsonschema:"seconds to wait for the reply after sending, at most 30 (a larger value counts as 30; the whole call, sending included, stays within 30). Omitted or 0: return once the text is sent"`
 }
 
 type askOut struct {
@@ -107,10 +111,14 @@ type askOut struct {
 	Agent     string `json:"agent,omitempty"`
 	RequestID string `json:"request_id" jsonschema:"pass to answer to get the reply to this message"`
 	Detail    string `json:"detail,omitempty" jsonschema:"what went wrong after the text was sent, such as a failed focus"`
+
+	Answer *answerOut `json:"answer,omitempty" jsonschema:"with wait_seconds: what answer returned when the wait ended. State running or pending means no reply yet: call answer with the request_id"`
 }
 
 type answerIn struct {
 	RequestID string `json:"request_id,omitempty" jsonschema:"the request_id ask returned. Omitted: the last ask of this MCP session"`
+
+	WaitSeconds int `json:"wait_seconds,omitempty" jsonschema:"seconds to wait for the reply, at most 30 (a larger value counts as 30). Omitted or 0: return the current state at once"`
 }
 
 type answerOut struct {
@@ -147,6 +155,7 @@ func (s *server) sessions(ctx context.Context, _ *mcp.CallToolRequest, in sessio
 }
 
 func (s *server) ask(ctx context.Context, _ *mcp.CallToolRequest, in askIn) (*mcp.CallToolResult, askOut, error) {
+	start := time.Now()
 	if in.Text == "" {
 		return nil, askOut{}, errors.New("text is empty")
 	}
@@ -171,6 +180,17 @@ func (s *server) ask(ctx context.Context, _ *mcp.CallToolRequest, in askIn) (*mc
 		// The text is already sent: a failed focus does not fail ask.
 		if err := s.ctl.focus(ctx, p, hasSplit(panes, p.sessionID)); err != nil {
 			out.Detail = "sent, but focusing failed: " + err.Error()
+		}
+	}
+	if wait := waitDuration(in.WaitSeconds); wait > 0 {
+		// Neither does a failed or cancelled wait: an error here would make the caller send the
+		// text again.
+		ans, err := s.awaitAnswer(ctx, id, askDeadline(start, time.Now(), wait))
+		if err != nil {
+			out.Detail = joinDetail(out.Detail, "The message was sent, but waiting for the reply failed: "+err.Error()+
+				". Do not send it again; call answer with the request_id.")
+		} else {
+			out.Answer = &ans
 		}
 	}
 	return nil, out, nil
@@ -215,9 +235,16 @@ func (s *server) answer(ctx context.Context, _ *mcp.CallToolRequest, in answerIn
 	if id == "" {
 		return nil, answerOut{}, errors.New("no request_id and no ask in this session; pass the request_id ask returned")
 	}
+	out, err := s.awaitAnswer(ctx, id, time.Now().Add(waitDuration(in.WaitSeconds)))
+	return nil, out, err
+}
+
+// checkAnswer reads the state of request id once. ok says whether that result ends a wait for the
+// reply, see settled.
+func (s *server) checkAnswer(ctx context.Context, id string) (out answerOut, ok bool, err error) {
 	r, err := loadRequest(s.dir, id)
 	if err != nil {
-		return nil, answerOut{}, err
+		return answerOut{}, false, err
 	}
 	var recs []turnRecord
 	target, tree := Pane{}, treeUnavailable
@@ -227,7 +254,7 @@ func (s *server) answer(ctx context.Context, _ *mcp.CallToolRequest, in answerIn
 	if r.Agent == "claude" {
 		if recs, err = readTurns(journalPath(s.dir, r.PaneID)); err != nil {
 			if !r.Final {
-				return nil, answerOut{}, fmt.Errorf("read the turn journal of %s: %w", r.Target, err)
+				return answerOut{}, false, fmt.Errorf("read the turn journal of %s: %w", r.Target, err)
 			}
 			recs, journalNote = nil, "Whether the session went on after this reply was not checked: reading its turn journal failed: "+err.Error()
 		}
@@ -243,7 +270,7 @@ func (s *server) answer(ctx context.Context, _ *mcp.CallToolRequest, in answerIn
 			log.Printf("answer %s: store the result: %v", r.ID, err)
 		}
 	}
-	out := answerOut{
+	out = answerOut{
 		RequestID:  r.ID,
 		State:      res.State,
 		Reply:      res.Reply,
@@ -271,7 +298,7 @@ func (s *server) answer(ctx context.Context, _ *mcp.CallToolRequest, in answerIn
 			out.Dialogs = views
 		}
 	}
-	return nil, out, nil
+	return out, settled(res, r.SentAt, time.Now().UnixMilli()), nil
 }
 
 // findTarget looks up the pane with agterm pane id paneID in the tree. A failing tree is not an
@@ -301,8 +328,12 @@ func newMCPServer(s *server) *mcp.Server {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "ask",
 		Description: "Type text into another agterm session's input and press Enter, as if a user sent it. " +
-			"Returns as soon as the text is submitted, with a request_id; it does not wait for the reply. " +
-			"Pass the request_id to answer later to get the reply. " +
+			"Returns a request_id. By default it returns as soon as the text is submitted; pass the request_id to answer later to get the reply. " +
+			"With wait_seconds (at most 30) it also waits for the reply and returns it in answer. Pass 30 when the user " +
+			"expects the reply in this conversation, above all in a voice conversation; omit it when the user only wants the " +
+			"message sent or the task is long. The wait ends early when the reply is there or the agent is blocked on a dialog. " +
+			"answer.state running or pending means there is no reply yet, not a failure: never send the text again, " +
+			"call answer with the request_id. " +
 			"Without session_id it goes to the pane the user has focus on in agterm. " +
 			"Whatever was already typed in the target's input is cleared first. " +
 			"focus brings the target into view in agterm after sending; default true for a remote client " +
@@ -313,9 +344,13 @@ func newMCPServer(s *server) *mcp.Server {
 	}, s.ask)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "answer",
-		Description: "Get the reply to a message sent with ask. Returns at once and never waits: state done with the reply, " +
+		Description: "Get the reply to a message sent with ask: state done with the reply, " +
 			"or a state saying why there is none yet (running, blocked, pending, lost, interrupted, unsupported) " +
-			"with a detail sentence. Call it once when the user asks for the answer, not in a loop. " +
+			"with a detail sentence. By default it returns the current state at once. With wait_seconds (at most 30) it waits " +
+			"while the state is running or pending, and returns as soon as the reply is there, the agent is blocked or the " +
+			"state can't change by waiting. Pass 30 when the user is waiting for the reply, above all in a voice conversation; omit " +
+			"it for a quick check of the state. When the wait ends in running or pending, tell the user the agent is still working " +
+			"and call answer again with wait_seconds if they still want the reply. Don't call it in a loop without wait_seconds. " +
 			"Without request_id it answers the last ask of this MCP session. " +
 			"final says the result can no longer change; once any message reached the agent while it was busy, " +
 			"no result from that Claude session is final, and the reply is the best guess. " +

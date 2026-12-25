@@ -74,19 +74,19 @@ client                                   go-ask
   │── tools/list ────────────────────────▶│
   │◀──────────────── sessions, ask, answer, dialog, respond, recap, projects, start, focus + schemas
   │── tools/call ask {text} ─────────────▶│  saves a request, types the text
-  │◀──────────────── sent, request_id     │  returns once Enter is sent
+  │◀──────────────── sent, request_id     │  returns once Enter is sent, or waits with wait_seconds
   │                                       │
   │   the caller carries on               │  the target Claude's hooks journal its turn
   │                                       │
   │── tools/call answer {request_id} ────▶│  reads the request and the journal
-  │◀──────────────── state, reply         │  returns at once, never waits
+  │◀──────────────── state, reply         │  returns at once, or waits with wait_seconds
 ```
 
 Reply to `initialize`:
 
 ```json
 {"protocolVersion": "2025-06-18",
- "serverInfo": {"name": "go-ask", "version": "0.8.0"},
+ "serverInfo": {"name": "go-ask", "version": "0.9.0"},
  "capabilities": {"logging": {}, "tools": {"listChanged": true}}}
 ```
 
@@ -150,7 +150,8 @@ for clients that don't read structured output.
 
 ## ask
 
-Types `text` into a pane's input and submits it. Returns once Enter is sent.
+Types `text` into a pane's input and submits it. Returns once Enter is sent, or with `wait_seconds`
+once the reply is there or the wait ends.
 
 Input:
 
@@ -159,6 +160,7 @@ Input:
 | `text` | string | yes | The message. Newlines are kept. |
 | `session_id` | string | no | Which pane to send to, see below. Omitted means `focused`. |
 | `focus` | bool | no | Bring the target into view in agterm after the send. Omitted means `true` for a remote client and `false` for a local one, see [Transports](#transports). |
+| `wait_seconds` | integer | no | How long to wait for the reply after the send, at most 30, see [Waiting for the reply](#waiting-for-the-reply). Omitted or 0 means no wait. |
 
 go-ask resolves `session_id` in this order:
 
@@ -195,7 +197,8 @@ Every send is three writes through `agtermctl session type --stdin`:
    paste as a newline, so a multi-line message arrives as one message.
 3. One second later, `\r` submits it. agconv's `agent-conversation` waits the same second.
 
-go-ask doesn't read the target's screen after that and doesn't wait for a reply.
+go-ask doesn't read the target's screen after that, and without `wait_seconds` it doesn't wait for a
+reply.
 
 With `focus` on, after the last write go-ask runs `agtermctl session select --target <session>`,
 which also switches agterm to the session's workspace. When the session has a right split, it then
@@ -218,7 +221,8 @@ Output:
 | `name` | yes | Session name. |
 | `agent` | no | Agent CLI found in the target pane. |
 | `request_id` | yes | 12 lowercase hex characters. Pass it to `answer` to get the reply. |
-| `detail` | no | What went wrong after the send, such as a failed focus. |
+| `detail` | no | What went wrong after the send, such as a failed focus or a failed wait. |
+| `answer` | no | With `wait_seconds`, the output of [answer](#answer) for this message when the wait ended. Absent without `wait_seconds` and when the wait failed. |
 
 Example:
 
@@ -380,9 +384,9 @@ Any other agent runs its command unchanged too, and when the config has a prompt
 
 ## answer
 
-Returns the reply to a message sent with `ask`, or the state that says why there is none yet. It
-returns at once. It doesn't wait for the turn to end and doesn't poll. Call it when you want to
-know, and call it again later for a newer state.
+Returns the reply to a message sent with `ask`, or the state that says why there is none yet. Without
+`wait_seconds` it checks once and returns at once. Call it when you want to know, and call it again
+later for a newer state.
 
 `answer` works for Claude agents only, and only when the target Claude runs the go-ask hooks, see
 [Hook](#hook). For any other agent it returns `unsupported`.
@@ -392,6 +396,7 @@ Input:
 | Field | Type | Required | Meaning |
 |-------|------|----------|---------|
 | `request_id` | string | no | The `request_id` that `ask` returned. Omitted means the last `ask` of this MCP session. |
+| `wait_seconds` | integer | no | How long to wait for the reply, at most 30, see [Waiting for the reply](#waiting-for-the-reply). Omitted or 0 means no wait. |
 
 The MCP session keeps its last `request_id` in memory. A stdio process keeps it until it exits. An
 HTTP MCP session keeps it until the session closes or the server restarts. After that, pass the id.
@@ -413,6 +418,35 @@ Output:
 | `later_turns` | no | In state `done` or `interrupted`, how many turns the pane ran after the answered one, see [Later turns](#later-turns). Absent when there are none. |
 | `running` | no | With `later_turns`, `true` when a turn runs in the pane now: its agterm status is `active` or `blocked`. |
 | `last_activity_at` | no | With `later_turns`, the time of the last of those turns' records, Unix milliseconds. |
+
+### Waiting for the reply
+
+`ask` and `answer` take `wait_seconds` for a caller that wants the reply in the same call, such as a
+voice assistant. Without it, or with 0, neither waits.
+
+- The value is held within 0 to 30: a larger one counts as 30 and a negative one as 0, with no
+  error. A call of about 31 seconds is known to reach claude.ai's voice mode; nothing longer was
+  tried. So `ask` also counts the send, which takes a second or more, and its whole wait ends 30
+  seconds after the call started.
+- While the state is `running` or `pending`, go-ask checks again every 500 ms, the way a plain
+  `answer` does. Any other state ends the wait: `done`, `interrupted`, `blocked` with its `dialogs`,
+  `lost` and `unsupported`. A state that is there at the first check returns at once.
+- Two results can be replaced a moment later, so go-ask returns them only once they are 3 seconds
+  old, or at the end of the wait: `lost`, counted from `sent_at`, and the reply of the turn the
+  message was queued into, counted from `finished_at`, since Claude may run the message as its own
+  turn next. See [Messages sent while a turn runs](#messages-sent-while-a-turn-runs).
+- When the time is up, the result is the usual one with state `running` or `pending` and the
+  `request_id`. It is not an error. Call `answer` again, with or without `wait_seconds`.
+- When the client cancels the call with `notifications/cancelled`, the wait ends. `answer` then
+  returns the context's error.
+- Once `ask` has sent the text, neither a cancel nor an error during the wait makes it fail: `sent`
+  stays `true`, `request_id` is there, and `detail` says what happened. The request is saved, so
+  `answer` still gets the reply. Don't send the text again. A cancel before the Enter is out fails
+  the `ask` instead.
+- A waiting call holds up no other call, in its own MCP session or in another one.
+
+A first `done` ends the wait even when `final` is `false`. A `Stop` hook that makes Claude carry on
+can still change that reply, and a later `answer` returns the newer one.
 
 ### Later turns
 
@@ -572,6 +606,16 @@ Example:
                         "reply": "All 42 tests pass.", "final": true, "target": "7E1C11A9-3D4B-4609-AFAB-0DFD423D961C",
                         "name": "agent", "sent_at": 1793987000000, "finished_at": 1793987041250},
   "content": [{"type": "text", "text": "{\"request_id\":\"3f9a0c1b2d4e\",...}"}]}}
+```
+
+`ask` with `{"text": "run the tests", "session_id": "agent", "wait_seconds": 30}` when the reply took
+longer than that:
+
+```json
+{"sent": true, "target": "7E1C11A9-3D4B-4609-AFAB-0DFD423D961C", "name": "agent", "agent": "claude",
+ "request_id": "3f9a0c1b2d4e",
+ "answer": {"request_id": "3f9a0c1b2d4e", "state": "running", "final": false,
+            "target": "7E1C11A9-3D4B-4609-AFAB-0DFD423D961C", "name": "agent", "sent_at": 1793987000000}}
 ```
 
 A call before the turn started:

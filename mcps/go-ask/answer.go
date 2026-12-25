@@ -38,6 +38,9 @@ type requestResult struct {
 	EndedBy string
 	Detail  string
 	Final   bool // the result can no longer change
+	// HostTurn: the result is that of the turn the message was queued into, and Claude may still
+	// run the message as a turn of its own.
+	HostTurn bool
 }
 
 // Details of a done or interrupted result that can never become final.
@@ -238,6 +241,7 @@ func matchedTurnState(earlier, window []turnRecord, m int, target Pane, tree tre
 	case lastStop == nil:
 		res.Detail = noStopDetail
 	}
+	res.HostTurn = queued && !ownTurn && next == nil
 	res.Final = !queued && lastStop != nil && next != nil && queue == ""
 	return res
 }

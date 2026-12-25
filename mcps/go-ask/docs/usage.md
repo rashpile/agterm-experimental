@@ -288,9 +288,27 @@ want the reply, ask for it:
 > is the agent in sh:kobo done with the tests?
 
 Claude calls `answer` once, with the `request_id` its `ask` got back, or with none for the last
-`ask` of its MCP session. `answer` returns at once and never waits for the agent, so each check is
-one call. Ask again later if the reply isn't there yet. After go-ask restarts, Claude has to pass
+`ask` of its MCP session. By default `answer` returns at once with the current state. Ask
+again later if the reply isn't there yet. After go-ask restarts, Claude has to pass
 the `request_id`. It still has it from the `ask` result.
+
+To get the reply in the same call, let Claude wait for it:
+
+> ask sh:kobo which branch it is on and wait for the answer
+
+Claude passes `wait_seconds` to `ask`, or to `answer` for a message already sent:
+
+```json
+{"text": "which branch are you on?", "session_id": "sh:kobo", "wait_seconds": 30}
+{"request_id": "3f9a0c1b2d4e", "wait_seconds": 30}
+```
+
+The call returns as soon as the reply is there or the agent is `blocked`, and after 30 seconds at the
+latest. A larger number counts as 30. If the agent still works by then, the state is `running` or
+`pending`, and Claude can call `answer` again. The message is sent once, whatever happens to the wait.
+This suits a voice conversation on the phone: claude.ai's voice mode moves a call to the background
+after about 10 seconds, so you keep talking while it waits. For a long task leave the wait out and
+ask later.
 
 The state tells you where the message is:
 
@@ -413,7 +431,7 @@ before each one. Add `mcp__go-ask__respond` only if you want Claude to answer wi
 
 ## Things to know
 
-- `ask` doesn't wait for the reply. The other agent gets the text as a user message and answers in
+- `ask` doesn't wait for the reply unless the call has `wait_seconds`. The other agent gets the text as a user message and answers in
   its own session. From a Claude agent with the hooks installed, `answer` fetches that reply later.
 - A message sent while the agent is in the middle of a turn waits in Claude's queue. go-ask then
   can't be sure which turn answers which message, so from then on no result from that Claude
@@ -496,7 +514,9 @@ token file checks and the refusal to listen off loopback without a token. For `a
 the text normalization with the shapes Claude was seen to send, the journal with its trim and file
 modes, `go-ask hook` with good and bad input, the request store, every row of the state rules,
 messages queued while a turn runs, Stop hook continuations, when a result becomes final, `ask`
-saving its request, and `answer` over stdio and over two HTTP sessions.
+saving its request, and `answer` over stdio and over two HTTP sessions. For `wait_seconds` they cover
+the limits, an early reply, the end of the wait, each state that ends it at once, a cancel, an error
+after the send, a hanging agtermctl, and other calls served over HTTP during a wait.
 
 For `recap` they cover the digest and its limits, with Cyrillic text at the cut points, and compare
 it with the output of `commands/recap/recap.py --digest` on a shared fixture when `python3` is on
